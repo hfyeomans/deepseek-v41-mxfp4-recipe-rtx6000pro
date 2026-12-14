@@ -55,7 +55,7 @@ OWNED_PREFIXES = (
     "KT_", "DSPARK", "NGRAM", "ENGRAM_", "SGLANG_DSV41_", "SGLANG_BCG_", "SGLANG_LOGPROB_",
     "CUDA_GRAPH_", "EXTRA_", "ALLOW_", "MEM_FRACTION", "CONTEXT_LENGTH", "CHUNKED_PREFILL",
     "MAX_RUNNING", "MAX_TOTAL", "CONTAINER_NAME", "SERVED_MODEL", "BIND_ADDRESS", "API_KEY_FILE",
-    "HF_MODEL_DIR", "OVERLAY_DIR", "KERNEL_CACHE_DIR", "MANIFEST_DIR", "BIOS_SLOT", "HOST_THREAD_CPUS",
+    "HF_MODEL_DIR", "OVERLAY_DIR", "KERNEL_CACHE_DIR", "MANIFEST_DIR", "BIOS_SLOT", "HOST_THREAD_CPUS", "TP_GPU_",
 )
 # Host CPU topology (HOST_THREAD_CPUS=auto). DSV41_SYSFS_CPU points it at a fake tree so the goldens
 # (captured on the 9955WX: core i = {i, i+16}) stay byte-identical on a CI runner with another topology.
@@ -129,6 +129,10 @@ REGISTRY: tuple[Knob, ...] = (
          "(what the `resolved:` line prints as overrides=[...] and the launch manifest records)."),
     # ---- image / paths / network --------------------------------------------------------
     Knob("IMAGE", "str", "dsv41-kt:recipe", "Image built by config/Dockerfile.dsv41-kt (dev-dsv41 + pruned kt-kernel)."),
+    Knob("TP_GPU_IDS", "str", "0,1",
+         "Two ascending host nvidia-smi indices (e.g. 0,2). Docker exposes only this pair to TP2. "
+         "Check PCI bus IDs after a hardware change. Release smoke takes the pair from the launch manifest.",
+         evidence="evidence/e49/"),
     Knob("CONTAINER_NAME", "str", "dsv41-kt", "docker container name; `docker rm -f` it to stop."),
     Knob("SERVED_MODEL_NAME", "str", "dsv41-flash-hybrid", "Name the OpenAI-compatible API serves.", sink=SERVER_ARG),
     Knob("BIND_ADDRESS", "str", "127.0.0.1",
@@ -677,6 +681,9 @@ def warnings(r: dict[str, str], env: dict[str, str] | None = None) -> list[str]:
 
 def guards(r: dict[str, str]) -> None:
     """Refuse combinations the evidence condemned (T3.16b / E34d / T3.29), each with an override."""
+    pair = re.fullmatch(r"(0|[1-9][0-9]*),([1-9][0-9]*)", r["TP_GPU_IDS"])
+    if not pair or int(pair[1]) >= int(pair[2]):
+        raise ConfigError("TP_GPU_IDS must be two distinct ascending host GPU indices, e.g. 0,1 or 0,2")
     experts = int(r["KT_NUM_GPU_EXPERTS"]); chunk = int(r["CHUNKED_PREFILL_SIZE"])
     ctx = int(r["CONTEXT_LENGTH"]); slots = int(r["MAX_RUNNING_REQUESTS"]); d = int(r["KT_MAX_DEFERRED"])
     if d >= 5 and r["KT_ALLOW_UNSAFE_DEFERRAL"] != "1":
@@ -782,7 +789,7 @@ def resolved_line(r: dict[str, str]) -> str:
             f"fused_finalize={r['SGLANG_FLASHINFER_MOE_FUSED_FINALIZE']} sort_decode_topk={r['SGLANG_DSV41_SORT_DECODE_TOPK']} "
             f"fp8_gemv={r['SGLANG_DSV41_FP8_GEMV']} host_thread_cpus={r['HOST_THREAD_CPUS'] or 'floating'} "
             f"engram_prefetch={r['ENGRAM_FILE_PREFETCH']} engram_chunk_ahead={r['ENGRAM_CHUNK_AHEAD']} "
-            f"expert_map={emap} image={r['IMAGE']} profile={r['PROFILE']} overrides=[{r['PROFILE_OVERRIDES']}]")
+            f"expert_map={emap} tp_gpu_ids={r['TP_GPU_IDS']} image={r['IMAGE']} profile={r['PROFILE']} overrides=[{r['PROFILE_OVERRIDES']}]")
 
 
 def diagnostic_env(r: dict[str, str], env: dict[str, str]) -> list[str]:

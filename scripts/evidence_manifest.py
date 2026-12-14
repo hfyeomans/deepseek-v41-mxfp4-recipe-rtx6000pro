@@ -211,6 +211,7 @@ def collect(env: dict[str, str], *, container: str | None = None, collectors: di
             return None
 
     resolved = serve_config.resolve(env)
+    selected = resolved["TP_GPU_IDS"].split(",")
     config = {k.name: resolved[k.name] for k in serve_config.REGISTRY if not k.removed and k.sink != serve_config.GUARD}
     recipe = recipe_dir or HERE.parent
     m = {
@@ -223,7 +224,7 @@ def collect(env: dict[str, str], *, container: str | None = None, collectors: di
         "config": config,
         "resolved_line": serve_config.resolved_line(resolved),
         "bios": {"slot_declared": resolved["BIOS_SLOT"], "hsmp": attempt("hsmp", c["hsmp_sample"])},
-        "gpus": attempt("gpus", c["gpu_state"]),
+        "gpus": attempt("gpus", lambda: [g for g in c["gpu_state"]() if str(g["index"]) in selected]),
         "kernel": platform.release(),
         "box": {
             "note": "sampled when docker run returned, before the server loaded weights",
@@ -337,7 +338,7 @@ CONTAINER_CHECK_CUTOVER = "2026-10-12"  # stamps before this could record "unava
 
 
 SHAPE_KNOBS = {"MF_CONTEXT": "CONTEXT_LENGTH", "MF_SLOTS": "MAX_RUNNING_REQUESTS", "MF_EXPERTS": "KT_NUM_GPU_EXPERTS",
-               "MF_CHUNK": "CHUNKED_PREFILL_SIZE", "MF_EXPERT_MAP": "KT_EXPERT_MAP"}
+               "MF_CHUNK": "CHUNKED_PREFILL_SIZE", "MF_EXPERT_MAP": "KT_EXPERT_MAP", "MF_TP_GPU_IDS": "TP_GPU_IDS"}
 
 
 def serve_shape_lines(m: dict) -> list[str]:

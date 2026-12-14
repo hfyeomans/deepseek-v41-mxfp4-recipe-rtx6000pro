@@ -88,7 +88,6 @@ else
   mkdir -p "$OUT"
   python3 "$ROOT/scripts/wait-ready.py" --url "$URL" --container "$CONTAINER" --timeout "${WAIT_TIMEOUT:-1800}" > "$OUT/wait.txt" 2>&1 \
     || { echo "server at $URL not ready (see $OUT/wait.txt)" >&2; docker logs "$CONTAINER" > "$OUT/launch-container.txt" 2>&1; exit 2; }
-  nvidia-smi --query-gpu=memory.used,memory.total --format=csv > "$OUT/vram-after-capture.txt" 2>&1 || true
   # The shape this directory will claim must be the shape that is serving (R12): the launch manifest
   # must describe the running container, its CONTEXT_LENGTH / MAX_RUNNING_REQUESTS must equal
   # --context / --slots, and the server must report that ceiling. Anything else is a mislabelled
@@ -106,6 +105,9 @@ print(m.get("max_model_len", ""))' "$URL" "$MODEL" "$ROOT/scripts" 2>/dev/null |
   [[ "$MF_SLOTS" == "$SLOTS" ]] || { echo "manifest MAX_RUNNING_REQUESTS=$MF_SLOTS but --slots $SLOTS" >&2; shape_ok=0; }
   [[ "$model_len" == "$CONTEXT" ]] || { echo "/v1/models max_model_len='$model_len' but --context $CONTEXT" >&2; shape_ok=0; }
   [[ $shape_ok -eq 1 ]] || { echo "release-smoke serve: shape mismatch; pass the launch's --context/--slots or serve the rung you mean" >&2; exit 2; }
+  [[ -n "$MF_TP_GPU_IDS" ]] || { echo "manifest lacks TP_GPU_IDS; relaunch with serve-hybrid.sh" >&2; exit 2; }
+  export TP_GPU_IDS="$MF_TP_GPU_IDS"
+  nvidia-smi -i "$TP_GPU_IDS" --query-gpu=index,memory.used,memory.total --format=csv > "$OUT/vram-after-capture.txt" || exit 2
   echo "context=$CONTEXT slots=$SLOTS full=$FULL url=$URL model=$MODEL out=$OUT experts=$MF_EXPERTS chunk=$MF_CHUNK expert_map=${MF_EXPERT_MAP##*/} manifest=${MF_HASH:0:12}" > "$OUT/smoke-args.txt"
   started_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 

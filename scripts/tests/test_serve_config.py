@@ -25,6 +25,7 @@ implementations these are written against:
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -58,6 +59,19 @@ def fake_sysfs_9955wx(tmp: str) -> None:
         d = Path(tmp) / f"cpu{cpu}/topology"
         d.mkdir(parents=True)
         (d / "thread_siblings_list").write_text(f"{cpu % 16},{cpu % 16 + 16}\n")
+
+
+def test_explicit_tp_pair() -> None:
+    for env, pair in [({}, "0,1"), ({"TP_GPU_IDS": "0,2"}, "0,2")]:
+        p = launcher(["--print"], **env)
+        assert p.returncode == 0, p.stderr
+        line, command = p.stdout.splitlines()
+        args = shlex.split(command)
+        assert args[args.index("--gpus") + 1] == f'"device={pair}"', command
+        assert f"tp_gpu_ids={pair} " in line and args[args.index("--tp") + 1] == "2"
+    for bad in ("", "all", "1", "1,1", "01,1", "1,0", "0,1,2", "0,-1", "0, 2"):
+        p = launcher(["--print"], TP_GPU_IDS=bad)
+        assert p.returncode == 2 and "TP_GPU_IDS" in p.stderr, (bad, p.stderr)
 
 
 def test_goldens() -> None:

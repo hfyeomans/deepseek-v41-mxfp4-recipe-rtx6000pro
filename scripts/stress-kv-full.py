@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import subprocess
 import sys
@@ -37,9 +38,10 @@ def make_prompt(tokens: int, rng: random.Random) -> str:
 
 
 def sample_vram(stop: threading.Event, out: list[dict]) -> None:
+    devices = ["-i", os.environ["TP_GPU_IDS"]] if os.environ.get("TP_GPU_IDS") else []
     while not stop.is_set():
         try:
-            txt = subprocess.run(["nvidia-smi", "--query-gpu=index,memory.used,memory.total", "--format=csv,noheader,nounits"],
+            txt = subprocess.run(["nvidia-smi", *devices, "--query-gpu=index,memory.used,memory.total", "--format=csv,noheader,nounits"],
                                  capture_output=True, text=True, timeout=5).stdout
             row = {"t": time.time()}
             for line in txt.strip().splitlines():

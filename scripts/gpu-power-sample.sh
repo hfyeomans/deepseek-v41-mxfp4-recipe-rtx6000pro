@@ -14,7 +14,7 @@ set -uo pipefail
 [[ $# -ge 3 && "$2" == "--" ]] || { sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 csv="$1"; shift 2
 mkdir -p "$(dirname "$csv")"
-nvidia-smi --query-gpu=timestamp,index,power.draw,clocks.current.sm,clocks.current.memory,temperature.gpu,utilization.gpu,fan.speed,clocks_event_reasons.active \
+nvidia-smi ${TP_GPU_IDS:+--id="$TP_GPU_IDS"} --query-gpu=timestamp,index,power.draw,clocks.current.sm,clocks.current.memory,temperature.gpu,utilization.gpu,fan.speed,clocks_event_reasons.active \
   --format=csv,nounits -lms 500 > "$csv" &
 sampler=$!
 trap 'kill "$sampler" 2>/dev/null || true' EXIT

@@ -2,7 +2,9 @@
 
 ## Goal
 
-Produce a revision-pinned, benchmarked recipe for the best DeepSeek FP4 model this host can serve, with honest statistics, and push the 2-GPU boundary as far as it measurably goes. "Best" means: V4.1-Flash if it can be made to run; otherwise the qualified V4-Flash-0731 NVFP4 baseline, improved.
+Ship two independently qualified DeepSeek-V4.1-Flash MXFP4 configurations on the existing 9955WX: TP2 and TP2 plus a third GPU for whole experts. Keep one launcher, one measurement protocol and separate results. The two-card path must work without the third card. Migrate 1017 to 1214 on two cards before changing placement.
+
+**Current plan (2026-12-14):** [P5–P10 and results](ROADMAP.md#active-roadmap), [ordered work](TASKS.md#dual-profile-tasks), [experiment protocols](EXPERIMENTS.md#dual-profile-experiments). P0–P4 below preserve the original assumptions and alternatives; their estimates are not current targets.
 
 ## Scope decision (Phase 0 result)
 

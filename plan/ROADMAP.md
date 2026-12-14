@@ -6,7 +6,48 @@ Conventions: one row per experiment; `Result so far` is a measured number with i
 
 Status vocabulary (same as TASKS.md): `done`, `ready`, `quiet-host`, `gpu-window`, `blocked`, `decision`, plus `partial` when a stage has run.
 
-## Where we are (2026-10-09)
+## Active roadmap
+
+**2026-12-14: qualify two profiles in sequence.** P5 is active. Keep 1017 available until 1214 passes on two cards. Keep TP2 independently usable after adding a third card. The model has 64 attention heads, so the three-card design uses **TP2 plus a whole-expert worker**, never `--tp 3`. Hardware selection is independent of `PROFILE=qualified` / `developer` and of the context ladder. No automatic promotion based on card count.
+
+| Phase | Deliverable and exit decision |
+|---|---|
+| 5. Control and migration | Inventory all links, isolate two cards, repeat 1017 on driver 620, change only the checkpoint, then qualify 1214. Switch pins, release baselines and generated headline together only after the gates pass. |
+| 6. Shared work | Verify overlay capabilities, measure Engram page coverage and storage options separately, collect fresh 1214 routing and quality fixtures. Freeze a reproducible control. |
+| 7. Best two-card recipe | Static before live placement, then measure residual CPU stalls, kernels and single-stream speculation. Freeze the best qualified two-card result even if the third card never wins. |
+| 8. Three-card recipe | Reopen T4.1b and the T3.22 ownership boundary. Measure a static expert tier before moving any experts live. Require separate power, memory, correctness and performance evidence. |
+| 9. Advanced tuning | Retest transferable wins on both profiles, including long coding sessions. Keep an improvement specific to one profile local to it. |
+| 10. Release | Reproduce both profiles from clean installs; publish separate defaults, rungs, limitations, downgrade instructions and results. Defer history cleanup to this point. |
+
+October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, TP2 el8 219/165, D4, chunk 8192, CPUINFER 16, speculation off, 262K × 4. [Headline](../docs/BENCHMARKS.md): C1/C4 **wall** 57.7/118.7 tok/s, fresh-prompt 16K/32K TTFT 3.7/7.1 s. Do not credit the checkpoint or third card for driver, topology or cache changes.
+
+### Active experiment readout
+
+[Protocols and thresholds](EXPERIMENTS.md#dual-profile-experiments) · [task dependencies](TASKS.md#dual-profile-tasks). A dash means unmeasured. The October queue below is historical, including its hardware blockers and the superseded E35-ii candidate.
+
+| E | Name | Needs | Status | Result so far | Decision fed |
+|---|---|---|---|---|---|
+| E49 | Topology, power and isolation | T5.1 | partial | [Six directions 54.09–54.61 GB/s; two senders into card 2 share 54.46–54.60 GB/s](../evidence/e49/README.md) | Keep pair 0,1; power clearance before E62 |
+| E50 | 1017 control | T5.2 | gpu-window | — | Current driver reference |
+| E51 | 1214 pin, tensors and encoding | T5.3 | partial | [Index names match; literal marker prompt 19 vs 14 tokens](../evidence/e51/README.md) | Isolate encoder fix before promotion |
+| E52 | 1214 qualification | T5.4 | gpu-window | — | Pin or hold 1017 |
+| E53 | Capability and workload checks | T6.1 | ready | — | Reject inert controls |
+| E54 | Complete Engram page coverage | T6.2 | gpu-window | — | mmap control |
+| E55 | Scales, cache, admission and direct reads | T6.3 | gpu-window | — | Cold TTFT vs RAM |
+| E56 | Routing and static placement | T6.4 | gpu-window | — | Freeze held-out maps |
+| E57 | Static two-card coding map | T7.1 | gpu-window | — | General or workload-specific |
+| E58 | Runtime placement | T7.2 | gpu-window | — | Pay for swaps or stay static |
+| E59 | CPU handoff and rank ownership | T7.3 | gpu-window | — | Split only residual work |
+| E60 | CPU and GPU kernels | T7.4 | gpu-window | — | End-to-end payoff |
+| E61 | DSpark K=2 | T7.5 | gpu-window | — | Opt-in C1 or off |
+| E62 | Third-card cost model and worker | T8.1 | gpu-window | — | Fit and break-even |
+| E63 | Three-card placement and ladder | T8.2 | gpu-window | — | Independent qualification |
+| E64 | Cross-profile optimization | T9.1 | gpu-window | — | Backport or specialize |
+| E65 | Effort and agent quality | T9.2 | gpu-window | — | Quality per minute |
+| E66 | Alternative engines and upstream | T9.3 | ready | — | Isolate replacement candidates |
+| E67 | Clean deployment and rollback | T10.1 | gpu-window | — | Ship only reproducible profiles |
+
+## Historical roadmap (2026-10-09 through 2026-10-23)
 
 ```diagram
 P0 research ──▶ P1 host micro ──▶ P2 baseline ──▶ P3 2-GPU hybrid ──▶ P4 3/4-GPU
@@ -84,7 +125,7 @@ Goal: bring the system to its maximum potential and document every experiment, w
 | T3.35 | code-review exercise at 262K × 4 (several sessions, one pool, chunk 4096) | ~~a multi-slot rung above 64K~~ unblocked 2026-10-09; after ~~T3.9h~~ ~~the idea 8 serve~~ the 64K × 4 lever soak; run at chunk 8192 with the lever | low |
 | ~~E32~~ | **done 2026-10-09**: 161/164 pass@1 greedy (mlx-stream 3.0 bpw 158/164), decode median 42.2 tok/s | — | done |
 | E31 | CPU-tier route lookahead (predict layer L+1 experts from layer L; CPU-pool idle) | GPU, opt-in log | **done 2026-10-23, offline — closed with no build (`evidence/e31-lookahead/`)**: consecutive-layer top-6 overlap is 2.2 % over 767 single-token decode passes (chance 1.6 %, best pair 8.2 %) vs the 90 % go bar; also kills BINDER idea 12 (staging slot) and re-confirms no lookahead predictor on this stack. Idea-11 lite (D=0 serve + HSMP DDR readout): deferral is worth +2 % C1 / +14-17 % C4 on 1017; the overlap is measured, no timestamp work | `evidence/e31-lookahead/` |
-| E35-ii | exact bounded replay (tail = late layers' receptive field) | candidate, not scheduled | low |
+| E35-ii | exact bounded replay (tail = late layers' receptive field) | ~~candidate~~ rejected 2026-10-23, short extensions and speed (`evidence/e35ii/`) | off |
 | ~~T3.8 / E7~~ | ~~phase-aware per-(layer, expert) routing counts on real traffic → placement (sidecar note)~~ done 2026-10-10: positional split = uniform 43 % CPU share, el8 mix map 12–15 % (`evidence/t38/`) | done | — |
 | ~~T3.8b~~ | ~~per-layer expert remap at load from the el8 mix map (≈ 2.8× fewer decode CPU-expert reads, exact permutation, no VRAM); go = C1 wall + kt bytes/step on held-out text, NLL 0~~ done 2026-10-10: C1 +37 %, C4 +120 %, kt CPU-s/step −27…−44 %, CPU share 42 → 15 %, prefill / NLL / stress / VRAM gates held (`evidence/t38b/`); `KT_EXPERT_MAP` default flip = owner decision | ~~gpu-window; owner decision~~ | done |
 | ~~T3.36~~ | NUMA / THP / thread placement for kt-kernel (sidecar note) — closed 2026-10-11 | — | — |

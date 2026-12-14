@@ -61,6 +61,15 @@ def make_manifest(home: str, container: str | None = "dsv41-kt", **overrides) ->
                                   now=lambda: FIXED_NOW, recipe_dir=pathlib.Path(home) / "recipe"))
 
 
+def test_smoke_uses_launch_pair_not_idle_card():
+    with tempfile.TemporaryDirectory() as home:
+        env = {**base_env(home), "TP_GPU_IDS": "0,2"}
+        cards = [{"index": i} for i in range(3)]
+        m = em.finalize(em.collect(env, collectors=fake_collectors(gpu_state=lambda: cards)))
+        assert [g["index"] for g in m["gpus"]] == [0, 2]
+        assert 'MF_TP_GPU_IDS="0,2"' in em.serve_shape_lines(m)
+
+
 def test_hash_round_trip_and_tamper():
     with tempfile.TemporaryDirectory() as home:
         m = make_manifest(home)

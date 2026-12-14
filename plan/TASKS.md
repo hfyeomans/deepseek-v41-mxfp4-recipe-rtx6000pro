@@ -177,11 +177,37 @@ Status: `done`, `ready` (can run now), `quiet-host` (GPU-free but needs the host
 | ID | Task | Status | Output |
 |---|---|---|---|
 | T4.0 | Power policy | **revised 2026-09-21 (owner):** no 4-GPU future-proofing — run at the 300 W default and use **325 W** wherever a phase is cap-pinned *and* `temp_max_c` stays under ~85 °C (prefill on both models; GLM decode C2+; V4-Flash decode C8+). 250 W is no longer recommended for anything; it only ever mattered as a 4-card PSU budget (still true: 4 × 300 W + CPU > 1,500 W, revisit if cards are added). 325 W measured so far: V4-Flash C1 229 tok/s (cap-insensitive), 32K prefill +4 % (8,770 vs 8,428); GLM untested at 325 | HARDWARE.md power table, T2.9 |
-| T4.1 | Acquire and install one or two more RTX PRO 6000 (Max-Q preferred for power); verify P2P OK and x16 on all slots | blocked on T4.0 | HARDWARE.md |
+| T4.1 | Acquire and install one or two more RTX PRO 6000 (Max-Q preferred for power); verify P2P OK and x16 on all slots | Third card installed 2026-12-14; follow T5.1 for loaded measurements. Four cards out of scope. | E49 |
 | T4.1b | 3-GPU profile: ~~EP3 or PP layout (TP3 invalid), 91% experts resident + hybrid remainder; llama.cpp layer-split as the simple variant~~ **rewritten 2026-09-24 to the HETEROGENEOUS-ROUTING §2 design:** TP2 on GPU0/1 as today (64 heads → TP3 invalid) + asymmetric EP on GPU3 holding 90–120 experts/layer, CPU tier shrinks to ≈ 40–70 experts; requires the T3.22 dispatch/ownership seams (a third owner is the same problem as a second rank). Projected C1 wall 60–80; verify P2P/x16 first (T4.1) | after T4.1 with a third card **and** T3.22 | `scripts/serve-hybrid.sh`, HETEROGENEOUS-ROUTING §2 |
 | T4.2 | `preflight.sh` passes the memory gate on 4 GPUs | after T4.1 | — |
 | T4.3 | E9 serve + verify + benchmark, Engram-in-DRAM and NVMe modes | after T4.2 | BENCHMARKS.md, PROVENANCE.md pins |
 | T4.4 | README verdict update; systemd unit qualified | after T4.3 | README.md |
+
+## Dual-profile tasks
+
+Work top to bottom. [Protocols](EXPERIMENTS.md#dual-profile-experiments) define the stop conditions; [roadmap](ROADMAP.md#active-roadmap) holds results. Each task ends with evidence, a decision and the next eligible task. Keep failed arms and the exact pins. Do not restart an unrelated service that was already stopped.
+
+| ID | Work | Dependency / handoff |
+|---|---|---|
+| T5.1 | E49: measure each directed PCIe link and simultaneous transfers. Pin the two host indices in `scripts/serve_config.py` and `serve-hybrid.sh`, including busy check, manifest, stress and power sampling. Test a nonadjacent pair and refusals. | Hardware present (#5). Confirm PSU/cabling before sustained three-card work, not a blocker for TP2. |
+| T5.2 | E50: run `scripts/release-smoke.sh units`, then fresh 1017 TP2 controls with `serve --full`. Record driver, overlay, image, topology and cache state. | T5.1 pair selected; no competing downloads or inference. |
+| T5.3 | E51: stage 1214 in a separate Hub cache entry. Verify hashes, headers, index and the actual prompt/loader paths. | Metadata can overlap planning. Schedule bulk I/O outside timed runs. Keep 1017. |
+| T5.4 | E52: build fresh 1214 NLL anchors, rerun E50 and the ladder, verify coding quality. Update registry, `load-env.sh`, smoke defaults, goldens, CONFIG, README, PROVENANCE and generated benchmarks as one promotion. | T5.2 + T5.3. On failure keep 1017 and isolate the failing case. |
+| T6.1 | E53: validate experimental knobs against the mounted overlay, freeze task scoring and missing-fact fixtures. | Before trusting any optimized arm. |
+| T6.2 | E54: repair page spans in `scripts/engram-working-set.py` and overlay; export patch, compare to current mmap. | T6.1. |
+| T6.3 | E55: isolate T3.48/49/50, resident scales, aligned reads and graph-compatible staging. | T6.2 control. |
+| T6.4 | E56: record 1214 routes; fit maps and reserve unseen families before tuning. | Freeze shared control. |
+| T7.1 | E57: serve el8 vs balanced static placement. | T6.4. |
+| T7.2 | E58: T3.8d / #6, 3b reversible arena swap then 3c cadence. | Only if benefit exceeds copy cost. |
+| T7.3 | E59: reprofile T3.57, skip empty handoffs, then kt per-rank prototype if justified. | Independent of a live-swap win. |
+| T7.4 | E60: profile remaining CPU/GPU hot paths, TK.3b and kernel candidates. | Best static or dynamic control. |
+| T7.5 | E61: retest DSpark separately; freeze release-worthy two-card recipe. | No speculation dependency for P8. |
+| T8.1 | E62: T4.1b / #5, reopen T3.22 only for the third owner. Validate power, replay and prototype one layer. | Frozen TP2 + T5.1 power clearance. |
+| T8.2 | E63: integrate third worker, explicit hardware selection, defaults, fit and safety tests, full gates. | E62 break-even; no silent fallback. |
+| T9.1 | E64: tune both, reprofile after each win. | Independent baselines. |
+| T9.2 | E65: T3.54 / T3.55 client mapping and coding comparison. | Same tasks on each profile. |
+| T9.3 | E66: T3.7 / #1 and newer SGLang comparison; revisit T3.51 only on reproduction. | Separate builds; no changes to qualified images. |
+| T10.1 | E67: clean-room reproduction, downgrade drill, release docs, T3.16i and T3.45 review. | No history rewrite or artifact deletion without separate approval. |
 
 ## Standing rules
 

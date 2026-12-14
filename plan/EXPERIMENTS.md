@@ -4,6 +4,50 @@ Each experiment states the question, the hypothesis with a number attached, the 
 
 Legend: **GPU-free** experiments do not touch the cards but still need a quiet host (no GLM benchmark in flight) for CPU/DRAM/NVMe numbers to mean anything. **GPU** experiments need `docker stop glm53-flash-2x-rtxpro6000` first and `docker start` afterwards. Torch-based GPU-free benches run as `docker run --rm -v "$PWD:/w" -w /w --entrypoint python3 dsv4-nvfp4:recipe scripts/<bench>.py` (no `--gpus`).
 
+## Dual-profile experiments
+
+Run E49–E67 in [task order](TASKS.md#dual-profile-tasks). Preserve raw runs under `results/eNN/`, promote reviewed evidence under `evidence/eNN/` and update the [readout](ROADMAP.md#active-roadmap) even on a negative result. Report missing data explicitly. Neither route replay nor a kernel microbenchmark is a served speedup.
+
+**Common protocol.** Keep GPU pair, caps, CPU settings, image, overlay, checkpoint, shape, fixtures, seeds and cache state fixed except for the named variable. Record the manifest, PCI locations and idle host checks. Separate cold storage, fresh prompts and warm repeats. Compare at least two fresh launches per arm, three paired runs per workload, alternating order for optimization tests. Report individual launches, medians, uncertainty by independent launch/task, C1 wall first, C2 and C4 wall/aggregate, p95 inter-token gap, 16K/32K TTFT, per-card VRAM floor, power and temperature. Never count repeated tokens as independent trials.
+
+**Promotion rule.** Stop on batch disagreement, OOM, NaN, Xid or corrupt output. Require E24 soak (≥20K mixed tokens), same-prompt checks for every captured batch, stress, ≥95% context and 6/6 retrieval, tool and reasoning checks. Within one checkpoint require ΔNLL ≤0.002 nats/token and |z| ≤2; require identity for unchanged arithmetic. For speed changes target ≥5% in the named metric outside run noise, no >5% regressions in C1, C4, TTFT or p95 gaps and no quality loss. Repeat borderline results or keep the control. No C1-for-aggregate default trade. Checkpoint changes use E52 instead of cross-weight identity.
+
+### E49 — Is the third link usable without changing TP2?
+
+Check PCI bus IDs, loaded Gen5 x16, P2P reads/writes, NUMA and caps. Time verified small peer copies and large sustained copies on six directions, then concurrent streams into each destination. Report host-visible latency and aggregate bandwidth separately. Select the historical PCI pair if healthy. Verify Docker exposes exactly two cards and the release sampler excludes the spare. Do not raise caps; confirm supply, cabling and thermal margin before E62.
+
+### E50 — Can 1017 reproduce the October control on driver 620?
+
+Use 1017 `1bae0e1088993b9b82de08f59de5be5a34e42170`, TP2, 219/165 el8, D4, 16 CPU workers, chunk 8192, no speculation, 300 W/card. Run `bash scripts/release-smoke.sh units`, `bash scripts/serve-hybrid.sh`, then `bash scripts/release-smoke.sh serve --full --output-dir results/e50/a` (fresh directory per launch). Repeat on 262K × 4, refresh 64K × 4 with `CONTEXT_LENGTH=65536` and `--context 65536`. Compare to October 57.7/118.7 wall and fresh-prompt 3.7/7.1 s. Investigate >5% drift or any identity movement before attributing differences to 1214. Record mixed coding, absent facts and HumanEval for the E52 comparison.
+
+### E51 — Can the unchanged loader and chat API accept 1214?
+
+Pin `deepseek-ai/DeepSeek-V4.1-Flash-1214` at `1589ebaad349c28fa53ee02584ff0b48c1728522`. Use `hf download` and `hf cache verify --fail-on-missing-files` with that revision and `--cache-dir /models_engrams/huggingface/hub`. Compare the 48 headers to the index and 1017 by tensor **name, shape, dtype and length**, not shard number. Verify both Engram offsets, vision relocations and 96,085 names. Compare the official `encoding/` fixtures and intact `tokenize_prompt` control boundaries to the actual API path, including literal special tokens, effort, streamed parallel tools and image handling. Explicitly label unsupported modalities; do not claim image support from loader success.
+
+### E52 — Should 1214 replace 1017?
+
+Change only `HF_MODEL_DIR` and `SNAPSHOT` from E50. Score `scripts/nll-score.py --corpus scripts/fixtures/nll-corpus` three times with separate output directories; freeze one independent 1214 reference and require the other two to reproduce it. Set both `BASELINE_CORPUS` and `IDENTITY_CORPUS` to that reference for new smokes. Compare cross-weight NLL descriptively. Repeat E50 plus 512K × 1 and 1M × 1 (`MAX_RUNNING_REQUESTS=1 MEM_FRACTION_STATIC=0.962`, matching `--slots 1 --context`); stop at first failed rung. Compare greedy 164-task HumanEval (1017: 158, investigate >2 lost or new systematic failures), 40 absent-fact probes at each of 32K/262K, fixed C1/C4 code tasks, completion time and tool success. Keep 1017 on unresolved quality or >5% speed regressions. Repeat the promoted default without overrides.
+
+### P6–P10 protocols
+
+| ID | Controlled comparison and go/no-go test (in addition to common gates) |
+|---|---|
+| E53 | Enable row cache, admission, replay tail and both runtime-mask settings one at a time on shipped and experimental overlays. Require a real reader and observable effect or launch refusal. Pin coding, parallel-tool, cancellation and absent-key fixtures with positive controls. Keep both E35 variants off. |
+| E54 | Replay all 16 row alignments, including last bytes on the next 4 KiB page. Compare first-page only vs full spans in analysis and production. Require exact page-set agreement and byte identity. Measure major faults and worker waits, not just TTFT. |
+| E55 | Against fixed mmap, isolate 5.72 GiB resident scales, 0/8 GiB row cache, queued vs idle admission, per-shard eviction, batched direct reads vs repacked rows and double-buffered staging. Read the full aligned span across 512 B boundaries. Record cold/warm/pressure TTFT, hit rate, IOPS, bytes, p99 waits and swap. Reject eviction of CPU experts or a win limited to synthetic repeats. |
+| E56 | Compare 1214 el8 with equal-family training on early coding and distinct windows. Undo recorder remap to checkpoint IDs. Score **before** updating, measure CPU share and touched layers on later windows and unseen languages/repos. Reserve fresh tasks for E57. |
+| E57 | Hold 219 slots and compare el8 vs frozen E56 map on C1/C4 coding, reasoning and mixed prefill. Target <8% CPU routes with served gains on both. Reject a general refit if it regresses an unseen family. |
+| E58 | Replay 0/2/4 swaps per layer per window, 0/16-route margin; charge both directions, repacking and synchronization. If profitable, rebuild kt patch 0004; test one reversible pair at a safe boundary, both ranks, deferred rows and graphs before cadence sweeps. Require <8% CPU routes, faster C1 and C4 than best static and no tail regression on alternating workloads. |
+| E59 | Remeasure E48 export/wait after placement. Skip handoff only when current and deferred queues are empty. If >1.5 ms/step remains, compare one pool to per-rank workers on different CCDs, same total threads, then batched expert reuse. Require parity and measured step savings. |
+| E60 | Profile C1/C4 and prefill separately; compare CPU packing/worker count, FP8 GEMV/GEMM and native MXFP4 vs current kernels one at a time only where time remains. TK.3b uses real weights/activations. Reject micro-only wins and precision regressions. |
+| E61 | Paired independent tasks: DSpark off vs K=2 at identical 64K/4096 fit first. Advance only for ≥10% C1 wall gain with paired 95% interval above parity, correct emitted tokens, faster completed tasks and VRAM headroom. Then climb the ladder. Test rejection state; prefill NLL alone is insufficient. NGRAM stays off until E43 state errors have a fix. |
+| E62 | Replay 0/90/100/120 extra experts per layer, count remote layers, traffic and residual CPU work. Start at 219+100+65 if fit. Measure one layer including packing, P2P, execution, reduction, overlap and outstanding deferrals. Require parity and lower exposed time than the displaced path before integration. |
+| E63 | Compare frozen TP2 to TP2 + static expert worker at 300 W/card. Test missing/busy third card, mixed batches, cancellation, restart and all E52 rungs. Require measurable wall gain, independent soak and safe sustained power/temperatures. Publish joules/token and each failing rung. Never infer qualification from TP2. |
+| E64 | Reprofile each topology. Independently vary expert budget, chunk, deferral, CPU workers, graph overlap, cache allocation and speculation where fit allows. Test interactions only between winners. Retain a change only on profiles that reproduce it. |
+| E65 | Compare effort 50/75/100 and client tier mapping on fixed long coding/review tasks at C1/C4. Verify rendered budget, tool correctness, interruption and slot release. Prefer more tasks solved per hour at equal accuracy, not longer reasoning. |
+| E66 | Check llama.cpp after #31086 including short extensions, and newer SGLang separately against patched TP2. Record conversion/precision differences. Require correctness before speed comparisons. Reproduce #35257 on current upstream before any public report. |
+| E67 | Fresh checkout and documented install per supported topology. Verify pins, patch replay, effective knobs, isolation, full ladder and rollback to the previous known-good pin. Require zero undocumented setup steps and regenerate headline rows from those runs. |
+
 ## E1 — Host DRAM bandwidth (GPU-free)
 
 - Question: how much of the 409.6 GB/s theoretical does the 16-core 9955WX reach?

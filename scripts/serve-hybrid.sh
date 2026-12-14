@@ -41,7 +41,7 @@ declare SNAPSHOT SERVED_MODEL_NAME KT_NUM_GPU_EXPERTS KT_EXPERT_MAP KT_CPUINFER 
   MEM_FRACTION_STATIC CHUNKED_PREFILL_SIZE CONTEXT_LENGTH MAX_RUNNING_REQUESTS CUDA_GRAPH_MAX_BS DECODER_SWA_BOUNDED_REPLAY \
   CUDA_GRAPH_BS MAX_TOTAL_TOKENS EXTRA_SERVER_ARGS EXTRA_DOCKER_ENV EXTRA_DOCKER_ARGS DRY_RUN \
   CONTAINER_NAME BIND_ADDRESS API_KEY_FILE PORT HF_MODEL_DIR OVERLAY_DIR KERNEL_CACHE_DIR IMAGE MANIFEST_DIR HOST_THREAD_CPUS \
-  RESOLVED_LINE CONTAINER_ENV DIAG_ENV
+  TP_GPU_IDS RESOLVED_LINE CONTAINER_ENV DIAG_ENV
 eval "$cfg"
 
 # T3.52: with HOST_THREAD_CPUS set the whole server process tree (both TP ranks, tokenizer, HTTP)
@@ -151,7 +151,7 @@ extra_docker_args=($EXTRA_DOCKER_ARGS)
 # `docker rm -f` fail ("PID ... is zombie and can not be killed", seen twice 2026-10-11; R22).
 docker_cmd=(
   docker run -d --init --name "$CONTAINER_NAME"
-  --gpus all
+  --gpus "\"device=${TP_GPU_IDS}\""
   --ipc=host --shm-size 32g
   --ulimit memlock=-1 --ulimit stack=67108864
   --security-opt label=disable
@@ -172,7 +172,7 @@ docker_cmd=(
 
 if [[ $print_only -eq 1 ]]; then
   # EXTRA_SERVER_ARGS may still carry a literal --api-key; keep it out of the printed line.
-  printf '%q ' "${docker_cmd[@]}" | sed "s/--api-key [^ ]*/--api-key <redacted>/"; echo
+  printf '%q ' "${docker_cmd[@]}" | sed 's/--api-key [^ ]*/--api-key <redacted>/; s/ $//'; echo
   exit 0
 fi
 
@@ -198,10 +198,12 @@ case "$state" in
     echo "removing exited container $CONTAINER_NAME ($state)"
     docker rm -f "$CONTAINER_NAME" >/dev/null || docker rm -f "$CONTAINER_NAME" >/dev/null ;;
 esac
-# Both cards must be free: TP2 takes all of them, and a legacy serve or a stale process holding
-# VRAM would OOM minutes into the weight load instead of failing here (R2 / R22).
-busy="$(nvidia-smi --query-gpu=index,memory.used --format=csv,noheader,nounits 2>/dev/null \
-        | awk -F', *' '$2 > 1024 { printf "GPU%s=%sMiB ", $1, $2 }')"
+# nvidia-smi can return success with only one row for a partially missing pair.
+cards="$(nvidia-smi -i "$TP_GPU_IDS" --query-gpu=index,memory.used --format=csv,noheader,nounits)"
+if [[ $(cut -d, -f1 <<<"$cards" | paste -sd, -) != "$TP_GPU_IDS" ]]; then
+  echo "FAIL cannot find both GPUs in TP_GPU_IDS=$TP_GPU_IDS" >&2; exit 1
+fi
+busy="$(awk -F', *' '$2 > 1024 { printf "GPU%s=%sMiB ", $1, $2 }' <<<"$cards")"
 if [[ -n "$busy" ]]; then
   echo "FAIL GPU memory in use: ${busy}(another serve up? scripts/stop.sh, then nvidia-smi)"; exit 1
 fi
