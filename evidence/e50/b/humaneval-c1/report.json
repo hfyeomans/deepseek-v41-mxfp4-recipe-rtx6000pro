@@ -1,0 +1,94 @@
+{
+  "url": "http://127.0.0.1:8000",
+  "model": "dsv41-flash-hybrid",
+  "dataset": "~/.cache/dsv41-recipe/humaneval/HumanEval.jsonl.gz",
+  "dataset_sha256": "b796127e635a67f93fb35c04f4cb03cf06f38c8072ee7cee8833d7bee06979ef",
+  "n_problems": 164,
+  "method": "chat completion, greedy (temperature 0), one sample, thinking off, last fenced block (+ dataset prompt when the block lacks the entry point) run against check() in a no-network container",
+  "generate": {
+    "wall_s": 526.1303302300003,
+    "n": 164,
+    "concurrency": 1,
+    "max_tokens": 4096,
+    "seed": 0,
+    "temperature": 0.0,
+    "thinking": false,
+    "median_reasoning_chars": 0.0,
+    "median_decode_tps": 63.69028651325182,
+    "min_decode_tps": 60.393559609087845,
+    "max_decode_tps": 66.06011040546785,
+    "median_ttft_s": 0.4052648335000413,
+    "max_ttft_s": 0.8349627149982553,
+    "median_completion_tokens": 160.0,
+    "total_completion_tokens": 29133,
+    "finish_reasons": {
+      "stop": 164
+    },
+    "modes": {
+      "full-function": 164,
+      "completion": 0
+    }
+  },
+  "timestamp": "2026-12-14T20:28:35-0500",
+  "evidence": {
+    "tool": "bench-humaneval.py",
+    "recorded_utc": "2026-12-15T01:28:35Z",
+    "manifest_hash": "348a57bb1b5de8613b315ff7828a0f21f47a58ac38e84736bcd9d946ac3ddf18",
+    "manifest_file": "manifest.json",
+    "container_check": "match",
+    "container_id": "ae5beb1df72e694e7d9affa0e1fc1926a0288aeb572692b1ae72165d24daffa8"
+  },
+  "score": {
+    "image": "dsv41-kt:recipe",
+    "timeout_s": 20.0,
+    "n": 164,
+    "passed": 158,
+    "failed": [
+      32,
+      50,
+      103,
+      132,
+      140,
+      145
+    ],
+    "pass_at_1": 0.9634146341463414,
+    "mlx_stream_fails": {
+      "ids": [
+        32,
+        83,
+        132,
+        140,
+        145,
+        163
+      ],
+      "ours_passed": [
+        83,
+        163
+      ]
+    },
+    "excluding_mlx_stream_fails": {
+      "n": 158,
+      "passed": 156
+    },
+    "failed_detail": {
+      "32": [
+        "AssertionError"
+      ],
+      "50": [
+        "NameError: name 'encode_shift' is not defined. Did you mean: 'decode_shift'?"
+      ],
+      "103": [
+        "AssertionError"
+      ],
+      "132": [
+        "AssertionError"
+      ],
+      "140": [
+        "AssertionError: This prints if this assert fails 4 (good for debugging!)"
+      ],
+      "145": [
+        "AssertionError"
+      ]
+    }
+  }
+}

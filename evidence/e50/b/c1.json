@@ -1,0 +1,153 @@
+{
+  "url": "http://127.0.0.1:8000",
+  "model": "dsv41-flash-hybrid",
+  "max_tokens": 512,
+  "runs": 6,
+  "warmup": 1,
+  "distinct_prompts": true,
+  "fixture_offset": 6,
+  "fixture_set": "distinct",
+  "method": "per-sequence first-to-last-token rate summed (median_tps); total tokens / batch wall time incl. TTFT (median_wall_tps)",
+  "levels": [
+    {
+      "concurrency": 1,
+      "median_tps": 60.55151296668872,
+      "min_tps": 59.42969626416079,
+      "max_tps": 61.37271295932395,
+      "median_wall_tps": 58.613365495081425,
+      "median_ttft_s": 0.29493760150035087,
+      "median_spec_acceptance": null,
+      "runs": [
+        {
+          "aggregate_decode_tps": 60.291864479811146,
+          "wall_tps": 58.37778809783162,
+          "wall_s": 8.770459051000216,
+          "per_seq_tps": [
+            60.291864479811146
+          ],
+          "ttft_s": [
+            0.29452067600141163
+          ],
+          "stream_gap_count": 511,
+          "p95_stream_gap_ms": 18.607801001053303,
+          "completion_tokens": [
+            512
+          ],
+          "finish_reasons": [
+            "length"
+          ],
+          "spec_acceptance": null
+        },
+        {
+          "aggregate_decode_tps": 61.37271295932395,
+          "wall_tps": 59.397901916418384,
+          "wall_s": 8.61983308300114,
+          "per_seq_tps": [
+            61.37271295932395
+          ],
+          "ttft_s": [
+            0.29319243299687514
+          ],
+          "stream_gap_count": 508,
+          "p95_stream_gap_ms": 17.806226998800412,
+          "completion_tokens": [
+            512
+          ],
+          "finish_reasons": [
+            "length"
+          ],
+          "spec_acceptance": null
+        },
+        {
+          "aggregate_decode_tps": 59.42969626416079,
+          "wall_tps": 57.574467130076165,
+          "wall_s": 8.892830894001236,
+          "per_seq_tps": [
+            59.42969626416079
+          ],
+          "ttft_s": [
+            0.29394405000130064
+          ],
+          "stream_gap_count": 511,
+          "p95_stream_gap_ms": 19.497795001370832,
+          "completion_tokens": [
+            512
+          ],
+          "finish_reasons": [
+            "length"
+          ],
+          "spec_acceptance": null
+        },
+        {
+          "aggregate_decode_tps": 61.02147924757257,
+          "wall_tps": 59.05330637643496,
+          "wall_s": 8.670132654999179,
+          "per_seq_tps": [
+            61.02147924757257
+          ],
+          "ttft_s": [
+            0.29553805199975614
+          ],
+          "stream_gap_count": 511,
+          "p95_stream_gap_ms": 18.18406500024139,
+          "completion_tokens": [
+            512
+          ],
+          "finish_reasons": [
+            "length"
+          ],
+          "spec_acceptance": null
+        },
+        {
+          "aggregate_decode_tps": 59.973936742522405,
+          "wall_tps": 58.07502094387546,
+          "wall_s": 8.81618278699898,
+          "per_seq_tps": [
+            59.973936742522405
+          ],
+          "ttft_s": [
+            0.2953545269992901
+          ],
+          "stream_gap_count": 511,
+          "p95_stream_gap_ms": 19.15143600126612,
+          "completion_tokens": [
+            512
+          ],
+          "finish_reasons": [
+            "length"
+          ],
+          "spec_acceptance": null
+        },
+        {
+          "aggregate_decode_tps": 60.8111614535663,
+          "wall_tps": 58.84894289233123,
+          "wall_s": 8.70024124200063,
+          "per_seq_tps": [
+            60.8111614535663
+          ],
+          "ttft_s": [
+            0.2966384530009236
+          ],
+          "stream_gap_count": 511,
+          "p95_stream_gap_ms": 18.381170000793645,
+          "completion_tokens": [
+            512
+          ],
+          "finish_reasons": [
+            "length"
+          ],
+          "spec_acceptance": null
+        }
+      ]
+    }
+  ],
+  "timestamp": "2026-12-14T20:11:38-0500",
+  "evidence": {
+    "tool": "bench-decode.py",
+    "recorded_utc": "2026-12-15T01:11:38Z",
+    "manifest_hash": "348a57bb1b5de8613b315ff7828a0f21f47a58ac38e84736bcd9d946ac3ddf18",
+    "manifest_file": "manifest.json",
+    "container_check": "match",
+    "container_id": "ae5beb1df72e694e7d9affa0e1fc1926a0288aeb572692b1ae72165d24daffa8"
+  }
+}

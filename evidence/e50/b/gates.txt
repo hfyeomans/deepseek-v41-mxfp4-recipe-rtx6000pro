@@ -1,0 +1,14 @@
+PASS stress 4x260096
+PASS same-prompt C4
+PASS NLL corpus run
+  pooled dNLL -0.00000 +/- 0.00000 nats/tok, z +0.00, cluster-robust z +0.00, n 65653, texts 8, moved 0, recorded 2026-12-15T01:09:33Z
+  identity: 0 of 65653 tokens moved vs evidence/t1017/nll/baseline
+PASS NLL corpus dNLL <= 0.002, |z| <= 2.0, identical
+PASS needles at 262144
+PASS decode C1
+PASS decode C4
+PASS prefill 16K
+PASS prefill 32K
+PASS power summary (4 sampled benches)
+PASS container log readable (dsv41-kt)
+PASS health (0 error lines in the container log)
