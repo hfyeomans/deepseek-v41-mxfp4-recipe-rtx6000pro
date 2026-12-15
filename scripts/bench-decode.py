@@ -7,6 +7,8 @@ Method (matches the GLM and V4-Flash sibling recipes so numbers are comparable):
   - --warmup runs discarded, then --runs measured runs per concurrency level
   - each sequence is timed from its own first to last streamed token; aggregate
     decode = sum of per-sequence rates; TTFT excluded and reported separately
+  - nearest-rank p95 of within-stream event gaps pooled per run. A server can
+    batch multiple tokens per event; this measures pauses seen by the client.
   - median / min / max across runs
 
 If the server exposes Prometheus /metrics with spec-decode counters, the
@@ -17,6 +19,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures as cf
 import json
+import math
 import re
 import statistics
 import sys
@@ -130,6 +133,7 @@ def one_run(url: str, model: str, concurrency: int, max_tokens: int, seed: int, 
     wall_s = time.perf_counter() - t0
     after = spec_counters(url)
     rates = [r.decode_tps() or 0.0 for r in results]
+    gaps = sorted(gap for r in results for gap in r.stream_gaps_ms)
     # Wall-clock aggregate: honest when the server queues requests (e.g. max-num-seqs
     # below the concurrency level); the summed per-sequence rate is not, because
     # queued sequences run one after another yet each still reports its own full rate.
@@ -146,6 +150,8 @@ def one_run(url: str, model: str, concurrency: int, max_tokens: int, seed: int, 
         "wall_s": wall_s,
         "per_seq_tps": rates,
         "ttft_s": [r.ttft_s for r in results],
+        "stream_gap_count": len(gaps),
+        "p95_stream_gap_ms": gaps[math.ceil(0.95 * len(gaps)) - 1] if gaps else None,
         "completion_tokens": [r.completion_tokens for r in results],
         "finish_reasons": [r.finish_reason for r in results],
         "spec_acceptance": acc,

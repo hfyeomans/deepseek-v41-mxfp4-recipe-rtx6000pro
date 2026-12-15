@@ -57,6 +57,7 @@ class StreamResult:
     stream_token_events: int
     raw_usage: dict = field(default_factory=dict)
     reasoning: str = ""  # reasoning_content deltas (thinking on); counted in ttft_s and stream_token_events, not in text
+    stream_gaps_ms: list[float] = field(default_factory=list)
 
     @property
     def decode_s(self) -> float:
@@ -109,7 +110,8 @@ def chat_stream(base_url: str, model: str, messages: list[dict], *, max_tokens: 
     ttft = None
     text_parts: list[str] = []
     reasoning_parts: list[str] = []
-    events = 0
+    last_event = None
+    gaps_ms = []
     usage: dict = {}
     finish = None
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -129,17 +131,18 @@ def chat_stream(base_url: str, model: str, messages: list[dict], *, max_tokens: 
                 # reasoning tokens are decode tokens too (usage counts them), so decode_tps
                 # must span them.
                 reasoning = delta.get("reasoning_content")
-                if reasoning:
-                    if ttft is None:
-                        ttft = time.perf_counter() - t0
-                    reasoning_parts.append(reasoning)
-                    events += 1
                 content = delta.get("content")
+                if reasoning or content:
+                    now = time.perf_counter()
+                    if last_event is None:
+                        ttft = now - t0
+                    else:
+                        gaps_ms.append((now - last_event) * 1000)
+                    last_event = now
+                if reasoning:
+                    reasoning_parts.append(reasoning)
                 if content:
-                    if ttft is None:
-                        ttft = time.perf_counter() - t0
                     text_parts.append(content)
-                    events += 1
                 if choice.get("finish_reason"):
                     finish = choice["finish_reason"]
     total = time.perf_counter() - t0
@@ -150,7 +153,8 @@ def chat_stream(base_url: str, model: str, messages: list[dict], *, max_tokens: 
         completion_tokens=usage.get("completion_tokens"),
         prompt_tokens=usage.get("prompt_tokens"),
         finish_reason=finish,
-        stream_token_events=events,
+        stream_token_events=len(gaps_ms) + int(last_event is not None),
+        stream_gaps_ms=gaps_ms,
         raw_usage=usage,
         reasoning="".join(reasoning_parts),
     )

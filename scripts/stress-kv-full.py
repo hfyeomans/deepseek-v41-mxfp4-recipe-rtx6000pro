@@ -3,9 +3,10 @@
 
 Sends N concurrent requests, each with a unique ~T-token prompt and M output
 tokens, so all N KV slots are near their cap while chunked prefill and decode
-run together. Samples `nvidia-smi` memory.used once a second during the run and
-reports the peak per GPU. Use it after any change that spends VRAM (expert
-placement, chunk size, capture list) - a single 32K prefill at C1 is not the
+run together. Samples `nvidia-smi` once a second and reports peak use and
+minimum free per GPU. Total minus used includes driver reservations. Use it
+after any change that spends VRAM (expert placement, chunk size, capture
+list) - a single 32K prefill at C1 is not the
 worst case a served config admits.
 """
 from __future__ import annotations
@@ -41,13 +42,14 @@ def sample_vram(stop: threading.Event, out: list[dict]) -> None:
     devices = ["-i", os.environ["TP_GPU_IDS"]] if os.environ.get("TP_GPU_IDS") else []
     while not stop.is_set():
         try:
-            txt = subprocess.run(["nvidia-smi", *devices, "--query-gpu=index,memory.used,memory.total", "--format=csv,noheader,nounits"],
-                                 capture_output=True, text=True, timeout=5).stdout
+            txt = subprocess.run(["nvidia-smi", *devices, "--query-gpu=index,memory.used,memory.total,memory.free",
+                                  "--format=csv,noheader,nounits"], check=True, capture_output=True, text=True, timeout=5).stdout
             row = {"t": time.time()}
             for line in txt.strip().splitlines():
-                idx, used, total = [x.strip() for x in line.split(",")]
+                idx, used, total, free = [x.strip() for x in line.split(",")]
                 row[f"gpu{idx}_used_mib"] = int(used)
                 row[f"gpu{idx}_total_mib"] = int(total)
+                row[f"gpu{idx}_free_mib"] = int(free)
             out.append(row)
         except Exception as exc:  # noqa: BLE001 - sampling must never abort the stress run
             out.append({"t": time.time(), "error": str(exc)})
@@ -87,10 +89,13 @@ def main() -> int:
     sampler.join(timeout=5)
 
     peak = {}
+    min_free = {}
     for s in samples:
         for k, v in s.items():
             if k.endswith("_used_mib"):
                 peak[k] = max(peak.get(k, 0), v)
+            elif k.endswith("_free_mib"):
+                min_free[k] = min(min_free.get(k, v), v)
     first_good = next((s for s in samples if "error" not in s), {})
     totals = {k: v for k, v in first_good.items() if k.endswith("_total_mib")}
     # Fail closed (R14): every slot must have finished, prefilled at least 95 % of the target
@@ -104,7 +109,8 @@ def main() -> int:
     report = {"url": args.url, "model": model, "concurrency": args.concurrency, "prompt_tokens_target": args.prompt_tokens,
               "prompt_tokens_min": min_prompt,
               "max_tokens": args.max_tokens, "seed": args.seed, "wall_s": wall, "all_finished": ok,
-              "peak_vram_used_mib": peak, "vram_total_mib": totals, "results": results, "vram_samples": samples,
+              "peak_vram_used_mib": peak, "min_vram_free_mib": min_free, "vram_total_mib": totals,
+              "results": results, "vram_samples": samples,
               "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     print(f"{'stream':>6} {'prompt tok':>10} {'out tok':>7} {'TTFT s':>8} {'total s':>8} finish  ok (prompt >= {min_prompt:,}, out >= 1)")
     for r in results:
@@ -112,9 +118,8 @@ def main() -> int:
               f"{r['finish_reason']}  {'ok' if r['ok'] else 'FAIL'}")
     for k in sorted(peak):
         g = k.split("_")[0]
-        tot = totals.get(f"{g}_total_mib")
-        free = f", min free {tot - peak[k]:,} MiB" if tot else ""
-        print(f"peak {g}: {peak[k]:,} MiB used{free}")
+        free = min_free[f"{g}_free_mib"]
+        print(f"peak {g}: {peak[k]:,} MiB used, min free {free:,} MiB")
     print(f"wall {wall:.1f} s, all slots finished and filled: {ok}")
     if args.output:
         stamp_or_exit(report, args.output, "stress-kv-full.py")

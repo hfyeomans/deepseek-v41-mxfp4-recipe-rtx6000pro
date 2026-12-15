@@ -107,7 +107,7 @@ print(m.get("max_model_len", ""))' "$URL" "$MODEL" "$ROOT/scripts" 2>/dev/null |
   [[ $shape_ok -eq 1 ]] || { echo "release-smoke serve: shape mismatch; pass the launch's --context/--slots or serve the rung you mean" >&2; exit 2; }
   [[ -n "$MF_TP_GPU_IDS" ]] || { echo "manifest lacks TP_GPU_IDS; relaunch with serve-hybrid.sh" >&2; exit 2; }
   export TP_GPU_IDS="$MF_TP_GPU_IDS"
-  nvidia-smi -i "$TP_GPU_IDS" --query-gpu=index,memory.used,memory.total --format=csv > "$OUT/vram-after-capture.txt" || exit 2
+  nvidia-smi -i "$TP_GPU_IDS" --query-gpu=index,memory.used,memory.total,memory.free --format=csv > "$OUT/vram-after-capture.txt" || exit 2
   echo "context=$CONTEXT slots=$SLOTS full=$FULL url=$URL model=$MODEL out=$OUT experts=$MF_EXPERTS chunk=$MF_CHUNK expert_map=${MF_EXPERT_MAP##*/} manifest=${MF_HASH:0:12}" > "$OUT/smoke-args.txt"
   started_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 

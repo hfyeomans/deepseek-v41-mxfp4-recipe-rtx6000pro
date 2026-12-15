@@ -14,8 +14,14 @@ Wrong implementations these are written against:
 from __future__ import annotations
 
 import importlib.util
+import io
+import json
 import pathlib
 import sys
+import tempfile
+from contextlib import redirect_stdout
+from types import SimpleNamespace
+from unittest.mock import patch
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -64,6 +70,21 @@ def test_reserved_allocated_inactive():
     # R26: every block lands in exactly one bucket, so the buckets account for the reservation
     assert s["pending_free_bytes"] == 60
     assert s["allocated_bytes"] + s["inactive_bytes"] + s["pending_free_bytes"] == s["reserved_bytes"]
+
+
+def test_stress_does_not_count_driver_reservations_as_free():
+    def samples(stop, out):
+        out.extend([{"gpu2_total_mib": 97887, "gpu2_used_mib": 97208, "gpu2_free_mib": 102},
+                    {"gpu2_total_mib": 97887, "gpu2_used_mib": 97200, "gpu2_free_mib": 95}])
+
+    result = SimpleNamespace(prompt_tokens=30000, completion_tokens=1, finish_reason="stop", ttft_s=1, total_s=1)
+    with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as log:
+        output = pathlib.Path(tmp) / "stress.json"
+        with patch.object(sys, "argv", ["stress", "--model", "m", "--concurrency", "1", "--output", str(output)]), \
+             patch.multiple(tpm._skf, sample_vram=samples, chat_stream=lambda *a, **kw: result, stamp_or_exit=lambda *a: None):
+            assert tpm._skf.main() == 0
+        assert "min free 95 MiB" in log.getvalue(), log.getvalue()
+        assert json.loads(output.read_text())["min_vram_free_mib"] == {"gpu2_free_mib": 95}
 
 
 def test_site_attribution():

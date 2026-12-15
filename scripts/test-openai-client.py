@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import runpy
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from openai_client import StreamResult, auth_headers, chat_stream  # noqa: E402
@@ -67,6 +69,22 @@ def test_stream_parsing_and_request_shape():
     assert body["min_tokens"] == 8 and body["max_tokens"] == 8
 
 
+def test_decode_gaps_exclude_ttft_and_usage():
+    bench = runpy.run_path(str(Path(__file__).with_name("bench-decode.py")))
+    with HTTPServer(("127.0.0.1", 0), Handler) as srv:
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            # Batch start, request start, four streamed events, request end, batch end.
+            with patch("time.perf_counter", side_effect=[0, 1, 4, 4.125, 4.625, 4.875, 6, 7]):
+                row = bench["one_run"](f"http://127.0.0.1:{srv.server_port}", "m", 1, 5, 0)
+        finally:
+            srv.shutdown()
+    assert row["ttft_s"] == [3]
+    assert row["stream_gap_count"] == 3
+    assert row["p95_stream_gap_ms"] == 500
+
+
 def test_api_key_file_sets_bearer_on_every_request():
     """T3.35: a serve launched with API_KEY_FILE answers 401 to bare calls, so the evidence
     scripts must send the file's token (whitespace-stripped); a literal API_KEY wins over the
@@ -108,6 +126,6 @@ def test_decode_tps_uses_usage_and_excludes_ttft():
 
 if __name__ == "__main__":
     for fn in (test_stream_parsing_and_request_shape, test_api_key_file_sets_bearer_on_every_request,
-               test_decode_tps_uses_usage_and_excludes_ttft):
+               test_decode_tps_uses_usage_and_excludes_ttft, test_decode_gaps_exclude_ttft_and_usage):
         fn()
         print(f"ok {fn.__name__}")
