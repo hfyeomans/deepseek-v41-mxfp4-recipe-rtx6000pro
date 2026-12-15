@@ -164,15 +164,19 @@ PY
     sampled() { bash "$ROOT/scripts/gpu-power-sample.sh" "$OUT/power-$1.csv" -- "${@:2}"; }
     gate "decode C1" sampled decode-c1 python3 "$ROOT/scripts/bench-decode.py" --url "$URL" --model "$MODEL" --concurrency 1 --fixture-offset 6 \
       --max-tokens 512 --runs 6 --warmup 1 --distinct-prompts --seed 4242 --output "$OUT/c1.json" > "$OUT/c1.txt" 2>&1
-    gate "decode C$SLOTS" sampled "decode-c$SLOTS" python3 "$ROOT/scripts/bench-decode.py" --url "$URL" --model "$MODEL" --concurrency "$SLOTS" --fixture-offset 6 \
-      --max-tokens 512 --runs 3 --warmup 1 --distinct-prompts --seed 4242 --output "$OUT/c$SLOTS.json" > "$OUT/c$SLOTS.txt" 2>&1
+    labels=decode-c1,prefill-16k,prefill-32k
+    if [[ $SLOTS -gt 1 ]]; then
+      gate "decode C$SLOTS" sampled "decode-c$SLOTS" python3 "$ROOT/scripts/bench-decode.py" --url "$URL" --model "$MODEL" --concurrency "$SLOTS" --fixture-offset 6 \
+        --max-tokens 512 --runs 3 --warmup 1 --distinct-prompts --seed 4242 --output "$OUT/c$SLOTS.json" > "$OUT/c$SLOTS.txt" 2>&1
+      labels+=",decode-c$SLOTS"
+    fi
     gate "prefill 16K" sampled prefill-16k python3 "$ROOT/scripts/bench-prefill.py" --url "$URL" --model "$MODEL" --tokens 16384 --runs 3 --seed 777 \
       --output "$OUT/prefill-16k.json" > "$OUT/prefill-16k.txt" 2>&1
     gate "prefill 32K" sampled prefill-32k python3 "$ROOT/scripts/bench-prefill.py" --url "$URL" --model "$MODEL" --tokens 32768 --runs 3 --seed 777 \
       --output "$OUT/prefill-32k.json" > "$OUT/prefill-32k.txt" 2>&1
     # One sampled entry per bench or the smoke fails (R10): before T3.43b this was `|| true`.
-    gate "power summary (4 sampled benches)" python3 "$ROOT/scripts/summarize-power.py" --smoke "$OUT" \
-      --expect-labels "decode-c1,decode-c$SLOTS,prefill-16k,prefill-32k" > "$OUT/power.txt" 2>&1
+    gate "power summary ($labels)" python3 "$ROOT/scripts/summarize-power.py" --smoke "$OUT" \
+      --expect-labels "$labels" > "$OUT/power.txt" 2>&1
   fi
   # The health gate reads the real container log or fails: a missing container is a failed gate, not a
   # clean one (R3).
