@@ -192,7 +192,7 @@ Work top to bottom. [Protocols](EXPERIMENTS.md#dual-profile-experiments) define 
 | T5.1 | E49: measure each directed PCIe link and simultaneous transfers. Pin the two host indices in `scripts/serve_config.py` and `serve-hybrid.sh`, including busy check, manifest, stress and power sampling. Test a nonadjacent pair and refusals. | Hardware present (#5). |
 | T5.2 | E50: run `scripts/release-smoke.sh units`, then fresh 1017 TP2 controls with `serve --full`. Record driver, overlay, image, topology and cache state. | T5.1 pair selected; no competing downloads or inference. |
 | T5.3 | E51: stage 1214 in a separate Hub cache entry. Verify hashes, headers, index and the actual prompt/loader paths. | Metadata can overlap planning. Schedule bulk I/O outside timed runs. Keep 1017. |
-| T5.4 | E52: build fresh 1214 NLL anchors, rerun E50 and the ladder, verify coding quality. Update registry, `load-env.sh`, smoke defaults, goldens, CONFIG, README, PROVENANCE and generated benchmarks as one promotion. | T5.2 + T5.3. On failure keep 1017 and isolate the failing case. |
+| T5.4 | E52: build 1214 NLL anchors, qualify the ladder and verify coding quality. Update registry, `load-env.sh`, smoke defaults, goldens, CONFIG, README, PROVENANCE and generated benchmarks. Rerun without overrides. | T5.3. Only 1214 correctness, stability and capacity gate migration. |
 | T6.1 | E53: validate experimental knobs against the mounted overlay, freeze task scoring and missing-fact fixtures. | Before trusting any optimized arm. |
 | T6.2 | E54: repair page spans in `scripts/engram-working-set.py` and overlay; export patch, compare to current mmap. | T6.1. |
 | T6.3 | E55: isolate T3.48/49/50, resident scales, aligned reads and graph-compatible staging. | T6.2 control. |

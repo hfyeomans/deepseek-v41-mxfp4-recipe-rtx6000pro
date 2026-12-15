@@ -1,0 +1,72 @@
+{
+  "label": "",
+  "url": "http://127.0.0.1:8000",
+  "model": "dsv41-flash-hybrid",
+  "concurrency": 2,
+  "max_tokens": 96,
+  "seed": 0,
+  "pass": true,
+  "same_prompt": true,
+  "flush_cache": true,
+  "rows_identical": true,
+  "min_pairwise_row_prefix": 512,
+  "references": {
+    "Explain, in three short paragraphs, why the sky appears blue during the day and red at sunset.": {
+      "text": "Sunlight contains all colors of visible light, but they don't all travel through the atmosphere the same way. Air molecules are much smaller than the wavelength of visible light, so they scatter short wavelengths (blue and violet) far more strongly than long ones (red and orange)\u2014a process called Rayleigh scattering. This scattered blue light bounces around the sky and reaches your eyes from every direction, making the sky look blue. (Violet is scattered even more, but our eyes are",
+      "completion_tokens": 96,
+      "ttft_s": 0.17442353200749494,
+      "total_s": 1.571615581997321,
+      "wall_s": 1.5717652159946738,
+      "finish_reason": "length",
+      "gibberish": 0.05063291139240506
+    }
+  },
+  "slots": [
+    {
+      "slot": 0,
+      "prompt": "Explain, in three short paragraphs, why the sky appears blue during the day and red at sunset.",
+      "exact": false,
+      "prefix_chars": 45,
+      "ref_chars": 486,
+      "conc_chars": 512,
+      "gibberish": 0.0375,
+      "ok": true,
+      "concurrent": {
+        "text": "Sunlight contains all colors of visible light mixed together. When it enters Earth's atmosphere, it collides with gas molecules that are much smaller than the wavelength of light. This causes a process called Rayleigh scattering, in which shorter wavelengths (blue and violet) scatter far more strongly than longer ones (red and orange)\u2014roughly inversely proportional to the fourth power of wavelength. The scattered blue light reaches our eyes from all directions across the sky, so we perceive the sky as blue.",
+        "completion_tokens": 96,
+        "ttft_s": 0.3144478499889374,
+        "total_s": 1.9591356319870101,
+        "wall_s": 1.959254030007287,
+        "finish_reason": "length",
+        "gibberish": 0.0375
+      }
+    },
+    {
+      "slot": 1,
+      "prompt": "Explain, in three short paragraphs, why the sky appears blue during the day and red at sunset.",
+      "exact": false,
+      "prefix_chars": 45,
+      "ref_chars": 486,
+      "conc_chars": 512,
+      "gibberish": 0.0375,
+      "ok": true,
+      "concurrent": {
+        "text": "Sunlight contains all colors of visible light mixed together. When it enters Earth's atmosphere, it collides with gas molecules that are much smaller than the wavelength of light. This causes a process called Rayleigh scattering, in which shorter wavelengths (blue and violet) scatter far more strongly than longer ones (red and orange)\u2014roughly inversely proportional to the fourth power of wavelength. The scattered blue light reaches our eyes from all directions across the sky, so we perceive the sky as blue.",
+        "completion_tokens": 96,
+        "ttft_s": 0.292485879996093,
+        "total_s": 1.95919333799975,
+        "wall_s": 1.959262092001154,
+        "finish_reason": "length",
+        "gibberish": 0.0375
+      }
+    }
+  ],
+  "evidence": {
+    "tool": "verify-batch-consistency.py",
+    "recorded_utc": "2026-12-15T13:28:20Z",
+    "manifest_hash": "ce97db11d9429b052e36f2457e83bd0b56d246c3494a900aba90ac7e9d5a24ca",
+    "manifest_file": "manifest.json",
+    "container_check": "match",
+    "container_id": "4c7a2b8205ff0d0644a60fd0fc2d9721b50cd0bbe5da88a6e7b2e311767d21ed"
+  }
+}

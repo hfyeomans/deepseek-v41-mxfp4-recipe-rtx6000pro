@@ -4,7 +4,7 @@ Repository: `github.com/hfyeomans/deepseek-v41-mxfp4-recipe-rtx6000pro` (private
 
 A measured answer to "can two RTX PRO 6000 Blackwell 96 GB serve DeepSeek-V4.1-Flash at 262K context, and if not, what would?" — plus a phased plan to benchmark what does run, and the scripts to do it. Modeled on the [GLM-5.3 Flash dual-RTX-PRO-6000 recipe](https://github.com/samuelcardillo/glm-5.3-flash-2x-rtx-pro-6000-blackwell): pinned revisions, fail-closed preflight, reproducible tables, no host identifiers in public evidence.
 
-**Model update 2026-10-23:** the default checkpoint is now `deepseek-ai/DeepSeek-V4.1-Flash-1017@1bae0e10...` (structurally identical to the pin below - config, index, tokenizers, license byte-identical; new weights; E47, `evidence/t1017/`). The original `dba1be0a...` pin remains one env override away (`HF_MODEL_DIR` / `SNAPSHOT`).
+**TP2 checkpoint:** `deepseek-ai/DeepSeek-V4.1-Flash-1214@8108c1f4…` with native MXFP4 experts. The default serves four 262K slots on GPUs 0 and 1. See the [checkpoint comparison](evidence/e52/README.md), [current benchmarks](docs/BENCHMARKS.md) and [1017 rollback](docs/CONFIG.md#using-a-cached-checkpoint).
 
 ## Verdict
 
@@ -105,6 +105,17 @@ Need a GPU window (stop the GLM container first):
 
 ## Quick start (what you can do today)
 
+With the recipe image, overlay and pinned 1214 snapshot already installed, start the two-card server and wait for its readiness check:
+
+```bash
+bash scripts/serve-hybrid.sh
+python3 scripts/wait-ready.py
+```
+
+The second command primes the running server. It does not start another container. Use `http://127.0.0.1:8000/v1` and model `dsv41-flash-hybrid`. See [configuration](docs/CONFIG.md) for other cache locations and context sizes.
+
+### Offline feasibility checks
+
 ```bash
 git clone <this repo> && cd deepseek-v41-fp4-recipe-rtx6000pro
 scripts/ci.sh                                   # tests + consistency + identifier scan
@@ -115,7 +126,9 @@ scripts/bench-engram-gather.py --backend dram --rows 20000000
 scripts/bench-engram-gather.py --backend nvme --path results/engram-nvme0.bin --rows 20000000   # results/ lives on nvme0; the file is created and deleted by the run (--keep-file keeps it; an existing foreign file is refused unless --force)
 ```
 
-When two more cards are installed:
+### Legacy four-card experiment
+
+This separate experiment is not part of the TP2 setup:
 
 ```bash
 cp config/example.env .env && $EDITOR .env      # MODEL_DIR on nvme0, GPU_DEVICES=0,1,2,3

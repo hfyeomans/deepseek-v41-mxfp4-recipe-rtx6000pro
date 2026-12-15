@@ -1,10 +1,11 @@
 # Frozen provenance
 
-Every artifact this plan reasons about is identified by an immutable revision. Byte totals were read from the safetensors shard headers at these revisions on 2026-09-20 by [`scripts/checkpoint-budget.py`](scripts/checkpoint-budget.py) and are committed in [`evidence/`](evidence/).
+The original [checkpoint budget](scripts/checkpoint-budget.py) uses safetensors shard headers from September 20. [E51](evidence/e51/README.md) verified the December 1214 snapshot and compared its tensor layouts to 1017. The byte totals below exclude file headers.
 
 | Layer | Immutable identity | Bytes |
 |---|---|---:|
-| Target model (pinned in `scripts/load-env.sh`; default since 2026-10-23, E47) | `deepseek-ai/DeepSeek-V4.1-Flash-1017@1bae0e1088993b9b82de08f59de5be5a34e42170` | 510,286,023,000 (475.24 GiB, 48 shards, 96,085 tensors) |
+| Target model ([E52](evidence/e52/README.md), `scripts/serve_config.py` and `scripts/load-env.sh`) | `deepseek-ai/DeepSeek-V4.1-Flash-1214@8108c1f477ea07125394e8be834696f6f9b13cfe` | 510,286,023,000 (475.24 GiB, 48 shards, 96,085 tensors) |
+| Previous target (E47, [rollback](docs/CONFIG.md#using-a-cached-checkpoint)) | `deepseek-ai/DeepSeek-V4.1-Flash-1017@1bae0e1088993b9b82de08f59de5be5a34e42170` | 510,286,023,000 (475.24 GiB, 48 shards, 96,085 tensors) |
 | Previous target (E1–E46 history; one env override away) | `deepseek-ai/DeepSeek-V4.1-Flash@dba1be0a40aa45a94ad051997016db3960a90277` | 510,286,023,000 (475.24 GiB, 48 shards, 96,085 tensors — config/index/tokenizers identical to the row above; weights differ) |
 | NVIDIA NVFP4 re-quantization (evaluated, not selected) | `nvidia/DeepSeek-V4.1-Flash-NVFP4@3431dde3247c13b5957f682b1e3c6fcae2566079` | 491.06 GiB (188,245 tensors) |
 | LibertAI FP4-Engram variant (evaluated, not selected) | `LibertAIDAI/DeepSeek-V4.1-Flash-NVFP4@dfce15b92ed1fa76e80e2a46ba847e5b5451f12c` | 399.90 GiB |
@@ -20,15 +21,15 @@ Every artifact this plan reasons about is identified by an immutable revision. B
 
 Why the upstream checkpoint and not an NVFP4 re-quantization: experts in the upstream checkpoint are already FP4 (MXFP4, UE8M0 block-32 scales). NVIDIA's NVFP4 is 15.8 GiB larger (g16 FP8 scales) and offers kernel compatibility rather than size; LibertAI's FP4 Engram is lossy and unevaluated, and Engram size is not the constraint on this host (246.8 GiB DRAM holds the FP8 tables). The upstream checkpoint is also the one SGLang's `dev-dsv41` cookbook targets.
 
-## Qualified stack at a glance (T3.24d, 2026-10-10)
+## TP2 stack at a glance (E52, 2026-12-15)
 
 The six identities a reproduction needs, in one place; each also appears in the detailed rows above and in every launch `manifest.json` under `evidence/`.
 
 | Identity | Value | Where it is enforced / recorded |
 |---|---|---|
-| Model snapshot | `deepseek-ai/DeepSeek-V4.1-Flash@dba1be0a40aa45a94ad051997016db3960a90277` | `scripts/load-env.sh` `MODEL_REVISION`; `scripts/preflight.sh` checks `RECIPE_PIN.txt` and the 48 shards |
+| Model snapshot | `deepseek-ai/DeepSeek-V4.1-Flash-1214@8108c1f477ea07125394e8be834696f6f9b13cfe` | `scripts/serve_config.py` `SNAPSHOT`, `scripts/load-env.sh` `MODEL_REVISION`; [loader checks](evidence/e51/README.md) |
 | SGLang base | `sgl-project/sglang@da64c5cbb8cf6bfd39be19da43573fdfd484c43a` = `lmsysorg/sglang:dev-dsv41@sha256:4a5d132a06a77c8331e15845f2e925adc788b00105097ad55409afa3f4fa4860` | `config/Dockerfile.dsv41-kt` FROM; `patches/sglang/SERIES.env` `OVERLAY_BASE` |
-| SGLang overlay | branch `dsv41-kt-hybrid` head `deec7a6fb4c25f96549fe685f880f47ef33255d8` (T3.51, cluster-path refinement fix for the exact `topk_v2` tie handling, on top of T3.41's opt-in decode-shape FP8 GEMV `d00e8e30`, T3.9h-b's NGRAM chain-only verify `0887a342`, T3.15e's opt-in step-fingerprint recorder `3caa0182` and T3.15d's exact deterministic decode top-k `a8804318`; tag `recipe-2026-10` = `682fc6a0`, the qualified head, T3.24e), tree `adfc1b0f2a9df32b6ee7a7159258adfbc3910172`, 61 patches | `patches/sglang/` (`ci.sh` re-applies and hashes it); bind-mounted `:ro` by `scripts/serve-hybrid.sh`; `manifest.json` `overlay` |
+| SGLang overlay | branch `dsv41-kt-hybrid` head `ffd2f9de75ed11dda8b57fa841f0041ff0d21ddf`, tree `b591dbea1006b4a460f430531ab4a5ee38b8eb9c`, 62 patches. [E51](evidence/e51/README.md) adapted the 1214 encoder under the [DeepSeek MIT license](THIRD_PARTY_LICENSES/DeepSeek-V4.1-Flash-MIT.txt). | `patches/sglang/` (`ci.sh` re-applies and hashes it); bind-mounted `:ro` by `scripts/serve-hybrid.sh`; `manifest.json` `overlay` |
 | Runtime image | `dsv41-kt:recipe` id `sha256:314749b5a268817b3f2be0664845df8a584d8d7a27cfb40c750d476aec95f04a` (51.84 GB, built 2026-10-10) | `docker image inspect`; `manifest.json` `image` |
 | CPU expert kernel | PyPI `kt-kernel==0.7.0.post4` pruned (`config/prune_wheel.py`) + `config/kt-kernel-patches/0001-experts-base-temp-buffer-lifetime.patch`, `0002-experts-base-capture-assertions.patch`, `0003-weight-arena.patch`; the `avx512_bf16` extension rebuilt from `kvcache-ai/ktransformers@5632f7197e7a9898f0723755c2fc187a946a85a6` with 0003 | `config/Dockerfile.dsv41-kt` (applies in order; `kt_smoke.py` at build); `scripts/tests/run-kt-buffer-tests.sh` verifies the patched file |
 | Expert placement | `config/expert-map-el8-mix-219.json` sha256 `c5ab1ac7832ce07a68ee67ad70536ed5f94ea0eb7aad6d993eab8f18c46ab046` (219 GPU / 165 CPU per layer, `KT_EXPERT_MAP` launcher default since T3.8b) | `scripts/serve_config.py` default; `manifest.json` `knobs.KT_EXPERT_MAP` |
@@ -50,7 +51,7 @@ Recorded in [`evidence/hardware-inventory.json`](evidence/hardware-inventory.jso
 
 ## Overlay commits (`~/dev/src/sglang-dsv41-overlay`, branch `dsv41-kt-hybrid`, local only)
 
-Base: upstream `sgl-project/sglang` commit `da64c5cb` ("[DSV4.1] Support raw-index output in TopK v2 (port of #33672) (#39098)"), the commit the `dev-dsv41` image above was built from. Nothing is pushed; no fork or tag exists. **Since 2026-10-10 (T3.24c) the complete series is in this repository as [`patches/sglang/`](patches/sglang/README.md): 61 patches, head `deec7a6f` (50 = `682fc6a0`, the `recipe-2026-10` tag; 0051 = T3.35's max_new_tokens clamp; 0052 = T3.43c's SGLANG_API_KEY_FILE; 0053 = T3.15b's opt-in `SGLANG_DSV41_SORT_DECODE_TOPK`, default off; 0054 = T3.15c's logical-position sort behind the same lever; 0055 = T3.15d's exact deterministic `topk_v2` tie handling; 0056–0058 = T3.15e's opt-in step-fingerprint recorder; 0059 = T3.9h-b's NGRAM chain-only verify, inert unless `NGRAM=1`; 0060 = T3.41's opt-in FP8 GEMV, inert unless `SGLANG_DSV41_FP8_GEMV=1`; 0061 = T3.51's cluster-path refinement fix for 0055's exact top-k, plus its regression test), tree `adfc1b0f2a9df32b6ee7a7159258adfbc3910172` (`patches/sglang/SERIES.env`); `scripts/ci.sh` re-applies them onto `da64c5cb` and checks the tree hash, and fails if the overlay branch moves without `scripts/export-sglang-series.sh`. The README's index maps every patch to its recipe task; the narrative list below stops at E34a and is kept as written.** Series on top of the base, oldest first (state 2026-09-22; per-commit upstream candidacy in [docs/research/OPEN-SOURCE-PLAN.md](docs/research/OPEN-SOURCE-PLAN.md)):
+Base: upstream `sgl-project/sglang` commit `da64c5cb`, the commit the `dev-dsv41` image above was built from. The [series index](patches/sglang/README.md) maps each patch to its recipe task. `scripts/ci.sh` reapplies the series, checks the [tree hash](patches/sglang/SERIES.env) and detects a branch change without a matching export. The historical list below stops at E34a (2026-09-22; see [upstream candidates](docs/research/OPEN-SOURCE-PLAN.md)):
 
 - `3805730e` compact CPU expert view in the kt-kernel loader (E17).
 - `a1ca246a` Engram `file` layout (E18).

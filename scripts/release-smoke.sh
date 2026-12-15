@@ -35,8 +35,9 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 # legacy CONTAINER_NAME (exported by load-env.sh) made `units` miss the running hybrid and `serve`
 # scan docker's "no such container" text as a clean log (T3.43a / R3).
 eval "$(python3 "$ROOT/scripts/serve_config.py" endpoint)" || { echo "serve_config.py endpoint failed; pass --url/--model/--container" >&2; exit 2; }
-BASELINE_CORPUS="${BASELINE_CORPUS:-$ROOT/evidence/t1017/nll/baseline}"   # quality anchor: the 1017 model's own corpus baseline (E47); the pre-flip anchor was evidence/t328/default-219-8192/corpus
-IDENTITY_CORPUS="${IDENTITY_CORPUS:-$ROOT/evidence/t1017/nll/baseline}"      # bit-identity baseline: the 1017 launcher default (el8-mix map, 219/8192); pre-flip it was evidence/t315c/default-flip/corpus
+# E52: 1214's own reference, el8-mix map at 219/8192. Keep the two overrides independent.
+BASELINE_CORPUS="${BASELINE_CORPUS:-$ROOT/evidence/e52/a/nll/baseline}"
+IDENTITY_CORPUS="${IDENTITY_CORPUS:-$ROOT/evidence/e52/a/nll/baseline}"
 NLL_Z_MAX="${NLL_Z_MAX:-2.0}"
 NLL_DELTA_MAX="${NLL_DELTA_MAX:-0.002}"
 NLL_REQUIRE_IDENTICAL="${NLL_REQUIRE_IDENTICAL:-1}"   # 0 for a serve whose expert map / experts / chunk differ from IDENTITY_CORPUS

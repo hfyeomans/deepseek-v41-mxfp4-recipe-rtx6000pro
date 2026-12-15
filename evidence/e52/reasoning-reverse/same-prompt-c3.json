@@ -1,0 +1,91 @@
+{
+  "label": "",
+  "url": "http://127.0.0.1:8000",
+  "model": "dsv41-flash-hybrid",
+  "concurrency": 3,
+  "max_tokens": 96,
+  "seed": 0,
+  "pass": true,
+  "same_prompt": true,
+  "flush_cache": true,
+  "rows_identical": false,
+  "min_pairwise_row_prefix": 257,
+  "references": {
+    "Explain, in three short paragraphs, why the sky appears blue during the day and red at sunset.": {
+      "text": "During the day, sunlight enters Earth's atmosphere and interacts with gas molecules that are much smaller than the wavelengths of visible light. This causes Rayleigh scattering, in which shorter wavelengths\u2014blue and violet\u2014are scattered far more strongly than longer wavelengths like red. Since blue light is scattered in all directions across the sky, it reaches your eyes from everywhere overhead, making the sky appear blue (violet is largely absorbed and our eyes are less sensitive to it).\n\nAt sunset, the Sun sits",
+      "completion_tokens": 96,
+      "ttft_s": 0.16463510198809672,
+      "total_s": 1.563653612989583,
+      "wall_s": 1.5638038189936196,
+      "finish_reason": "length",
+      "gibberish": 0.037037037037037035
+    }
+  },
+  "slots": [
+    {
+      "slot": 0,
+      "prompt": "Explain, in three short paragraphs, why the sky appears blue during the day and red at sunset.",
+      "exact": false,
+      "prefix_chars": 55,
+      "ref_chars": 519,
+      "conc_chars": 545,
+      "gibberish": 0.024096385542168676,
+      "ok": true,
+      "concurrent": {
+        "text": "During the day, sunlight enters Earth's atmosphere and encounters gas molecules that are much smaller than the wavelengths of visible light. These molecules scatter shorter wavelengths\u2014blue and violet\u2014much more strongly than longer wavelengths like red, a phenomenon called Rayleigh scattering. This scattered blue light reaches our eyes from all directions across the sky, making it appear blue; violet is scattered even more but is partly absorbed by the upper atmosphere and our eyes are less sensitive to it.\n\nAt sunset, sunlight must travel",
+        "completion_tokens": 96,
+        "ttft_s": 0.3827613530011149,
+        "total_s": 2.3071827669919003,
+        "wall_s": 2.3073095670115435,
+        "finish_reason": "length",
+        "gibberish": 0.024096385542168676
+      }
+    },
+    {
+      "slot": 1,
+      "prompt": "Explain, in three short paragraphs, why the sky appears blue during the day and red at sunset.",
+      "exact": false,
+      "prefix_chars": 55,
+      "ref_chars": 519,
+      "conc_chars": 540,
+      "gibberish": 0.024390243902439025,
+      "ok": true,
+      "concurrent": {
+        "text": "During the day, sunlight enters Earth's atmosphere and encounters gas molecules that are much smaller than the wavelengths of visible light. These molecules scatter shorter wavelengths\u2014blue and violet\u2014much more strongly than longer wavelengths like red, a process called Rayleigh scattering. This scattered blue light reaches our eyes from all directions, making the sky appear blue.\n\nAt sunset, sunlight must travel through a much longer path of atmosphere to reach us. Along that extended path, the blue and violet light is scattered away",
+        "completion_tokens": 96,
+        "ttft_s": 0.3969701250025537,
+        "total_s": 2.306600062001962,
+        "wall_s": 2.306659951005713,
+        "finish_reason": "length",
+        "gibberish": 0.024390243902439025
+      }
+    },
+    {
+      "slot": 2,
+      "prompt": "Explain, in three short paragraphs, why the sky appears blue during the day and red at sunset.",
+      "exact": false,
+      "prefix_chars": 55,
+      "ref_chars": 519,
+      "conc_chars": 540,
+      "gibberish": 0.024390243902439025,
+      "ok": true,
+      "concurrent": {
+        "text": "During the day, sunlight enters Earth's atmosphere and encounters gas molecules that are much smaller than the wavelengths of visible light. These molecules scatter shorter wavelengths\u2014blue and violet\u2014much more strongly than longer wavelengths like red, a process called Rayleigh scattering. This scattered blue light reaches our eyes from all directions, making the sky appear blue.\n\nAt sunset, sunlight must travel through a much longer path of atmosphere to reach us. Along that extended path, the blue and violet light is scattered away",
+        "completion_tokens": 96,
+        "ttft_s": 0.39686549799807835,
+        "total_s": 2.3066099569987273,
+        "wall_s": 2.306707171999733,
+        "finish_reason": "length",
+        "gibberish": 0.024390243902439025
+      }
+    }
+  ],
+  "evidence": {
+    "tool": "verify-batch-consistency.py",
+    "recorded_utc": "2026-12-15T13:45:45Z",
+    "manifest_hash": "633669c6d6031b32e2f16a4de807ef451a55f88b25983c3e118bb4df1634b7ef",
+    "manifest_file": "manifest.json",
+    "container_check": "match",
+    "container_id": "52188031af2a6b5bb09d788050ba16c0461bc76660573fdee7e845dbe9799deb"
+  }
+}

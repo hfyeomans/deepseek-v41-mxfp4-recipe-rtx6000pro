@@ -1,0 +1,198 @@
+{
+  "url": "http://127.0.0.1:8000",
+  "model": "dsv41-flash-hybrid",
+  "runs": 3,
+  "seed": 9100,
+  "method": "unique prompts; prompt_tokens/TTFT; TTFT includes tokenization; sizes = cold pass",
+  "sizes": [
+    {
+      "target_tokens": 16384,
+      "median_prompt_tokens": 15910,
+      "median_prefill_tps": 4356.99770616531,
+      "median_ttft_s": 3.650798426999245,
+      "runs": [
+        {
+          "prompt_tokens": 15971,
+          "ttft_s": 3.6927622239891207,
+          "prefill_tps": 4324.946755642248
+        },
+        {
+          "prompt_tokens": 15851,
+          "ttft_s": 3.6380556220101425,
+          "prefill_tps": 4356.99770616531
+        },
+        {
+          "prompt_tokens": 15910,
+          "ttft_s": 3.650798426999245,
+          "prefill_tps": 4357.950820384554
+        }
+      ]
+    },
+    {
+      "target_tokens": 32768,
+      "median_prompt_tokens": 31956,
+      "median_prefill_tps": 4499.345676199311,
+      "median_ttft_s": 7.118861944007222,
+      "runs": [
+        {
+          "prompt_tokens": 31945,
+          "ttft_s": 7.118861944007222,
+          "prefill_tps": 4487.374562291076
+        },
+        {
+          "prompt_tokens": 32060,
+          "ttft_s": 7.125480527000036,
+          "prefill_tps": 4499.345676199311
+        },
+        {
+          "prompt_tokens": 31956,
+          "ttft_s": 7.098945695004659,
+          "prefill_tps": 4501.513516646084
+        }
+      ]
+    }
+  ],
+  "passes": [
+    {
+      "pass": "cold",
+      "seed": 9100,
+      "engram_residency_before": [
+        {
+          "shard": "model-00047-of-00048.safetensors",
+          "resident_bytes": 40991686656,
+          "size_bytes": 101535150936,
+          "resident_pct": 40.37
+        },
+        {
+          "shard": "model-00048-of-00048.safetensors",
+          "resident_bytes": 40995954688,
+          "size_bytes": 101537926640,
+          "resident_pct": 40.38
+        }
+      ],
+      "sizes": [
+        {
+          "target_tokens": 16384,
+          "median_prompt_tokens": 15910,
+          "median_prefill_tps": 4356.99770616531,
+          "median_ttft_s": 3.650798426999245,
+          "runs": [
+            {
+              "prompt_tokens": 15971,
+              "ttft_s": 3.6927622239891207,
+              "prefill_tps": 4324.946755642248
+            },
+            {
+              "prompt_tokens": 15851,
+              "ttft_s": 3.6380556220101425,
+              "prefill_tps": 4356.99770616531
+            },
+            {
+              "prompt_tokens": 15910,
+              "ttft_s": 3.650798426999245,
+              "prefill_tps": 4357.950820384554
+            }
+          ]
+        },
+        {
+          "target_tokens": 32768,
+          "median_prompt_tokens": 31956,
+          "median_prefill_tps": 4499.345676199311,
+          "median_ttft_s": 7.118861944007222,
+          "runs": [
+            {
+              "prompt_tokens": 31945,
+              "ttft_s": 7.118861944007222,
+              "prefill_tps": 4487.374562291076
+            },
+            {
+              "prompt_tokens": 32060,
+              "ttft_s": 7.125480527000036,
+              "prefill_tps": 4499.345676199311
+            },
+            {
+              "prompt_tokens": 31956,
+              "ttft_s": 7.098945695004659,
+              "prefill_tps": 4501.513516646084
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "pass": "warm",
+      "seed": 9600,
+      "engram_residency_before": [
+        {
+          "shard": "model-00047-of-00048.safetensors",
+          "resident_bytes": 43152617472,
+          "size_bytes": 101535150936,
+          "resident_pct": 42.5
+        },
+        {
+          "shard": "model-00048-of-00048.safetensors",
+          "resident_bytes": 43240480768,
+          "size_bytes": 101537926640,
+          "resident_pct": 42.59
+        }
+      ],
+      "sizes": [
+        {
+          "target_tokens": 16384,
+          "median_prompt_tokens": 15956,
+          "median_prefill_tps": 4362.771588010134,
+          "median_ttft_s": 3.6687687349913176,
+          "runs": [
+            {
+              "prompt_tokens": 15956,
+              "ttft_s": 3.6509613419912057,
+              "prefill_tps": 4370.355779033728
+            },
+            {
+              "prompt_tokens": 16006,
+              "ttft_s": 3.6687687349913176,
+              "prefill_tps": 4362.771588010134
+            },
+            {
+              "prompt_tokens": 15947,
+              "ttft_s": 3.7120537259906996,
+              "prefill_tps": 4296.004631706657
+            }
+          ]
+        },
+        {
+          "target_tokens": 32768,
+          "median_prompt_tokens": 31966,
+          "median_prefill_tps": 4272.46130556256,
+          "median_ttft_s": 7.485614897988853,
+          "runs": [
+            {
+              "prompt_tokens": 31966,
+              "ttft_s": 7.433910112013109,
+              "prefill_tps": 4300.025090207014
+            },
+            {
+              "prompt_tokens": 31982,
+              "ttft_s": 7.485614897988853,
+              "prefill_tps": 4272.46130556256
+            },
+            {
+              "prompt_tokens": 31880,
+              "ttft_s": 8.08892182901036,
+              "prefill_tps": 3941.192741616637
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "timestamp": "2026-12-15T08:19:18-0500",
+  "evidence": {
+    "tool": "bench-prefill.py",
+    "recorded_utc": "2026-12-15T13:19:18Z",
+    "manifest_hash": "16e493dafe12bdcc6c9af9205e139b4d08d30b326ddaf2318467f84e4790383c",
+    "manifest_file": "manifest.json",
+    "container_check": "match",
+    "container_id": "33b8e6df09fdb3ec9cf5457a4a6eff74bfc8256b83c4e347e4016f6db2225632"
+  }
+}

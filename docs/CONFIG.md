@@ -26,21 +26,30 @@ below with `python3 scripts/serve_config.py markdown`; `scripts/ci.sh` fails whe
 
 ## Using a cached checkpoint
 
-Export **both** `HF_MODEL_DIR` (the Hub repository directory, not its `snapshots` subdirectory)
-and `SNAPSHOT` (the revision) in the shell running the launcher and readiness checks. `wait-ready.py`
-uses these to release cached pages from the correct shards. For [the 1214 experiment](../evidence/e51/README.md):
+The launcher expects [1214](../evidence/e51/README.md) at
+`$HOME/.cache/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash-1214`, revision
+`8108c1f477ea07125394e8be834696f6f9b13cfe`. For the same revision in a different cache, set
+`HF_MODEL_DIR` to the Hub repository directory, not its `snapshots` subdirectory.
+
+To roll back to 1017, stop the current server and export the matching path and revision in
+the shell running both the launcher and `wait-ready.py`. The readiness check uses these
+values to release cached pages from the correct shards. The last two variables select the
+1017 numerical references if you run `release-smoke.sh`.
 
 ```bash
-export HF_MODEL_DIR="$HOME/.cache/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash-1214"
-export SNAPSHOT=8108c1f477ea07125394e8be834696f6f9b13cfe
-bash scripts/serve-hybrid.sh --print
+export HF_MODEL_DIR=/models_engrams/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash-1017
+export SNAPSHOT=1bae0e1088993b9b82de08f59de5be5a34e42170
+export BASELINE_CORPUS="$PWD/evidence/t1017/nll/baseline"
+export IDENTITY_CORPUS="$BASELINE_CORPUS"
+bash scripts/serve-hybrid.sh
+python3 scripts/wait-ready.py
 ```
 
 The launcher mounts the repository read-only at `/hfm`. For Hub caches that link outside the
 repository into `hub/blobs/xx/<hash>`, it also mounts the selected revision's shared files
 read-only at `/blobs/xx/<hash>`. It never needs the whole Hub cache. A missing shared file
-fails the launch. Unset both variables to return to the qualified pin. For a different checkpoint,
-use its own NLL references for `release-smoke.sh`, not the default 1017 references.
+fails the launch. To return to 1214, stop the server, run
+`unset HF_MODEL_DIR SNAPSHOT BASELINE_CORPUS IDENTITY_CORPUS` and launch again.
 
 ## Profiles (T3.24a)
 
@@ -120,8 +129,8 @@ launch the default while the log claims the override; variables outside those fa
 | `BIND_ADDRESS` | str | `127.0.0.1` | launcher | Host interface the port is published on. Empty = loopback (T3.43a / R5: before 2026-10-11 an empty value published on every interface). A non-loopback bind is refused without API_KEY_FILE unless PROFILE=developer. |  |
 | `API_KEY_FILE` | str | `""` | launcher | Path to a file holding one bearer token; non-empty mounts it read-only into the container, where the server reads it (SGLANG_API_KEY_FILE, overlay patch 0052; T3.43c / R23: before, the key sat on the container argv, visible to `ps` and `docker inspect`), after which every endpoint but /health* and /metrics needs `Authorization: Bearer`. A path, not the key, so the manifest and the resolved line never carry the secret. The evidence scripts read the same variable (openai_client.auth_headers). Set it whenever the port is exposed beyond this host (T3.35: tailscale funnel). Checked at resolve time: a regular file holding exactly one non-empty line (openai_client.read_api_key, the reader the clients use), so a directory or a multi-line key fails the launch instead of 401-ing every evidence script against a healthy server (T3.43a / R4). |  |
 | `PORT` | int | `8000` | launcher | Host port mapped to the container's 30000. |  |
-| `HF_MODEL_DIR` | str | `/models_engrams/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash-1017` | launcher | HF hub model dir (bind-mounted read-only at /hfm). Flipped to the 1017 checkpoint 2026-10-23 (E47 / T3.56); the previous pin ~/.cache/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash stays one env override away. |  |
-| `SNAPSHOT` | str | `1bae0e1088993b9b82de08f59de5be5a34e42170` | launcher | Checkpoint snapshot under HF_MODEL_DIR/snapshots. | PROVENANCE.md, evidence/t1017/ |
+| `HF_MODEL_DIR` | str | `derived` | launcher | Hub model directory under ~/.cache/huggingface/hub, mounted read-only at /hfm. Set both HF_MODEL_DIR and SNAPSHOT to use another checkpoint. |  |
+| `SNAPSHOT` | str | `8108c1f477ea07125394e8be834696f6f9b13cfe` | launcher | Checkpoint snapshot under HF_MODEL_DIR/snapshots. | PROVENANCE.md, evidence/e52/ |
 | `OVERLAY_DIR` | str | `derived` | launcher | SGLang overlay checkout; its python/sglang is bind-mounted over the image's. |  |
 | `KERNEL_CACHE_DIR` | str | `derived` | launcher | Host directory bind-mounted at the container's /root/.cache/sglang (Triton, DeepGEMM, FlashInfer autotune and the CUDA JIT caches). Before 2026-10-11 the cache died with the container, so every serve re-compiled the first prefill's Triton kernels on the first user request (+14 s on a 16K prompt, T3.47 / E40). Keyed by kernel source hash, so an overlay or image change is a miss, not a stale hit. Empty = ephemeral, as before. | evidence/t310/ |
 | `MANIFEST_DIR` | str | `derived` | launcher | Where each launch writes its evidence manifest (scripts/evidence_manifest.py); current.json is the one the evidence scripts stamp with. |  |

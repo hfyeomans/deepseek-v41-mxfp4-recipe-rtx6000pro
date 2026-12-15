@@ -12,7 +12,7 @@ Status vocabulary (same as TASKS.md): `done`, `ready`, `quiet-host`, `gpu-window
 
 | Phase | Deliverable and exit decision |
 |---|---|
-| 5. Control and migration | Inventory all links, isolate two cards, repeat 1017 on driver 620, change only the checkpoint, then qualify 1214. Switch pins, release baselines and generated headline together only after the gates pass. |
+| 5. Control and migration | Isolate two cards and qualify 1214 on its own. Verify the default launch and publish the tested rungs. Keep 1017 for rollback. |
 | 6. Shared work | Verify overlay capabilities, measure Engram page coverage and storage options separately, collect fresh 1214 routing and quality fixtures. Freeze a reproducible control. |
 | 7. Best two-card recipe | Test static then live placement, CPU stalls, kernels and speculation. Compare the best qualified SGLang + KT configuration with Hyperflare TP2 offload (E68). Freeze the two-card winner. |
 | 8. Three-card recipe | After the TP2 freeze, measure native Hyperflare TP3 at 300 W/card, isolate speculation and Engram caching, then qualify the full workload (E69–E71). Reopen the custom worker only for a measured gap or blocker. |
@@ -29,8 +29,8 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 |---|---|---|---|---|---|
 | E49 | Topology, caps and isolation | T5.1 | done | [Six directions 54.09–54.61 GB/s; two senders into card 2 share 54.46–54.60 GB/s](../evidence/e49/README.md) | Keep pair 0,1. Measure sustained power and temperatures in P8. |
 | E50 | 1017 control | T5.2 | done | [B and D at 262K × 4: C1/C4 wall 58.78/118.42, TTFT 3.74/7.21 s. 64K × 4 passed.](../evidence/e50/README.md) | Exclude A and C. Keep 219 and chunk 8192. |
-| E51 | 1214 pin, tensors and encoding | T5.3 | partial | [85 files verified, 96,085 layouts match. Both live checkpoints give 14 instead of 19 tokens for literal markers.](../evidence/e51/README.md) | Isolate the encoder repair from the checkpoint comparison. |
-| E52 | 1214 qualification | T5.4 | partial | [262K × 4: C1/C4 wall 59.26/119.45, TTFT 3.65/7.11 s. HumanEval 160/164 at both loads.](../evidence/e52/README.md) | Promote on parity. Repeat 64K and reasoning, check the single-slot ladder and rerun the default. |
+| E51 | 1214 pin, tensors and encoding | T5.3 | done | [85 files verified, 96,085 layouts match. Literal text and tool results match all reference IDs. Image binding passed 4/4.](../evidence/e51/README.md) | Use patch 0062 and retain the existing effort tiers. |
+| E52 | 1214 qualification | T5.4 | partial | [64K and 262K × 4 passed. 512K and 1M × 1 retrieved 6/6. HumanEval 160/164 at both loads.](../evidence/e52/README.md) | Verify the new default without overrides. Historical comparisons do not gate migration. |
 | E53 | Capability and workload checks | T6.1 | ready | — | Reject inert controls |
 | E54 | Complete Engram page coverage | T6.2 | gpu-window | — | mmap control |
 | E55 | Scales, cache, admission and direct reads | T6.3 | gpu-window | — | Cold TTFT vs RAM |

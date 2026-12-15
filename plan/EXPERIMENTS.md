@@ -18,7 +18,7 @@ Check PCI bus IDs, loaded Gen5 x16, P2P reads/writes, NUMA and caps. Time verifi
 
 ### E50 — Can 1017 reproduce the October control on driver 620?
 
-Use 1017 `1bae0e1088993b9b82de08f59de5be5a34e42170`, TP2, 219/165 el8, D4, 16 CPU workers, chunk 8192, no speculation, 300 W/card. Run `bash scripts/release-smoke.sh units`, `bash scripts/serve-hybrid.sh`, then `bash scripts/release-smoke.sh serve --full --output-dir results/e50/a` (fresh directory per launch). Repeat on 262K × 4, refresh 64K × 4 with `CONTEXT_LENGTH=65536` and `--context 65536`. Compare to October 57.7/118.7 wall and fresh-prompt 3.7/7.1 s. Investigate >5% drift or any identity movement before attributing differences to 1214. Record mixed coding, absent facts and HumanEval for the E52 comparison.
+[Completed control](../evidence/e50/README.md): 1017 `1bae0e1088993b9b82de08f59de5be5a34e42170`, TP2, 219/165 el8, D4, 16 CPU workers, chunk 8192, no speculation, 300 W/card. The runs used `bash scripts/release-smoke.sh units`, `bash scripts/serve-hybrid.sh`, then `bash scripts/release-smoke.sh serve --full --output-dir results/e50/a` with a fresh directory per launch. The 64K × 4 override used `CONTEXT_LENGTH=65536` and `--context 65536`. Keep the results for reference and the [rollback procedure](../docs/CONFIG.md#using-a-cached-checkpoint). No further 1017 runs are required.
 
 ### E51 — Can the unchanged loader and chat API accept 1214?
 
@@ -26,11 +26,11 @@ Use the [local 1214 snapshot](../docs/CONFIG.md#using-a-cached-checkpoint) at `8
 
 ### E52 — Should 1214 replace 1017?
 
-**Promote on parity.** The 5% improvement target applies to optimizations, not this migration. Require the same correctness and stability gates and no repeatable regression over 5% in the matched workloads. Investigate outliers with reversed launch order and fresh prompts at comparable Engram residency. Keep the original results visible. Separate any pre-existing encoder defect from a change caused by the new checkpoint.
+**Qualify 1214 on its own.** No comparison with 1017 gates migration. Apply the correctness, stability and capacity checks above to 1214. Keep the E51 encoder trial separate. Use the qualified 1214 runs as the baseline for later optimizations, where the performance thresholds still apply.
 
-The local pins live on **different NVMe drives**. Treat load time, cache misses and cold TTFT as end-to-end observations. Match storage and residency before attributing a difference to weights alone.
+Score `scripts/nll-score.py --corpus scripts/fixtures/nll-corpus` three times with separate output directories. Freeze one independent 1214 reference, require the other two to reproduce it and set both `BASELINE_CORPUS` and `IDENTITY_CORPUS` to that reference. Run the full smoke at 262K × 4 and 64K × 4, then 512K × 1 and 1M × 1 (`MAX_RUNNING_REQUESTS=1 MEM_FRACTION_STATIC=0.962`, matching `--slots 1 --context`). Stop at the first failed rung.
 
-Change only `HF_MODEL_DIR` and `SNAPSHOT` from E50. Score `scripts/nll-score.py --corpus scripts/fixtures/nll-corpus` three times with separate output directories; freeze one independent 1214 reference and require the other two to reproduce it. Set both `BASELINE_CORPUS` and `IDENTITY_CORPUS` to that reference for new smokes. Compare cross-weight NLL descriptively. Repeat E50 plus 512K × 1 and 1M × 1 (`MAX_RUNNING_REQUESTS=1 MEM_FRACTION_STATIC=0.962`, matching `--slots 1 --context`); stop at first failed rung. Compare greedy 164-task HumanEval (1017: 158, investigate >2 lost or new systematic failures), 40 absent-fact probes at each of 32K/262K, fixed C1/C4 code tasks, completion time and tool success. Keep 1017 on unresolved quality or >5% speed regressions. Repeat the promoted default without overrides.
+Review greedy 164-task HumanEval, 40 absent-fact probes at each of 32K/262K, fixed C1/C4 code tasks, reasoning, completion time and tool success. Record storage and cache state with timings. Repeat the promoted default without overrides.
 
 ### P6–P10 protocols
 

@@ -49,10 +49,6 @@ def launcher(args: list[str], **env: str) -> subprocess.CompletedProcess:
                           capture_output=True, text=True, check=False)
 
 
-def portable(text: str) -> str:
-    return text.replace(str(ROOT), "<repo>").replace(BASE_ENV["HOME"], "~")
-
-
 def fake_sysfs_9955wx(tmp: str) -> None:
     """The topology the goldens were captured on: 16 cores, core i = {i, i+16} (HOST_THREAD_CPUS=auto -> 16-31)."""
     for cpu in range(32):
@@ -117,11 +113,13 @@ def test_goldens() -> None:
     }
     with tempfile.TemporaryDirectory() as tmp:   # HOST_THREAD_CPUS=auto (the default) must resolve the same on any CI host
         fake_sysfs_9955wx(tmp)
+        # Keep the machine's downloaded Hub blobs out of the portable Docker command.
+        home = str(Path(tmp) / "home")
         for name, (args, env) in cases.items():
-            p = launcher(args, DSV41_SYSFS_CPU=tmp, **env)
+            p = launcher(args, HOME=home, DSV41_SYSFS_CPU=tmp, **env)
             assert p.returncode == 0, (name, p.returncode, p.stderr)
             want = (GOLDEN / name).read_text()
-            got = portable(p.stdout)
+            got = p.stdout.replace(str(ROOT), "<repo>").replace(home, "~")
             assert got == want, f"{name} drifted:\n--- want\n{want}\n--- got\n{got}"
 
 

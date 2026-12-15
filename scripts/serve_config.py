@@ -149,12 +149,11 @@ REGISTRY: tuple[Knob, ...] = (
          "the reader the clients use), so a directory or a multi-line key fails the launch instead of 401-ing every "
          "evidence script against a healthy server (T3.43a / R4)."),
     Knob("PORT", "int", "8000", "Host port mapped to the container's 30000."),
-    Knob("HF_MODEL_DIR", "str", "/models_engrams/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash-1017",
-         "HF hub model dir (bind-mounted read-only at /hfm). Flipped to the 1017 checkpoint 2026-10-23 "
-         "(E47 / T3.56); the previous pin ~/.cache/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash "
-         "stays one env override away."),
-    Knob("SNAPSHOT", "str", "1bae0e1088993b9b82de08f59de5be5a34e42170", "Checkpoint snapshot under HF_MODEL_DIR/snapshots.",
-         evidence="PROVENANCE.md, evidence/t1017/"),
+    Knob("HF_MODEL_DIR", "str", lambda r: _home(".cache/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash-1214"),
+         "Hub model directory under ~/.cache/huggingface/hub, mounted read-only at /hfm. "
+         "Set both HF_MODEL_DIR and SNAPSHOT to use another checkpoint."),
+    Knob("SNAPSHOT", "str", "8108c1f477ea07125394e8be834696f6f9b13cfe", "Checkpoint snapshot under HF_MODEL_DIR/snapshots.",
+         evidence="PROVENANCE.md, evidence/e52/"),
     Knob("OVERLAY_DIR", "str", lambda r: _home("dev/src/sglang-dsv41-overlay"),
          "SGLang overlay checkout; its python/sglang is bind-mounted over the image's."),
     Knob("KERNEL_CACHE_DIR", "str", lambda r: _home(".cache/dsv41-recipe/kernel-cache"),

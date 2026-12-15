@@ -1,0 +1,86 @@
+{
+  "url": "http://127.0.0.1:8000",
+  "model": "dsv41-flash-hybrid",
+  "runs": 3,
+  "seed": 777,
+  "method": "unique prompts; prompt_tokens/TTFT; TTFT includes tokenization; sizes = cold pass",
+  "sizes": [
+    {
+      "target_tokens": 16384,
+      "median_prompt_tokens": 16063,
+      "median_prefill_tps": 3619.9581400486395,
+      "median_ttft_s": 4.437344129008125,
+      "runs": [
+        {
+          "prompt_tokens": 15978,
+          "ttft_s": 4.669212799999514,
+          "prefill_tps": 3421.9901050561807
+        },
+        {
+          "prompt_tokens": 16063,
+          "ttft_s": 4.437344129008125,
+          "prefill_tps": 3619.9581400486395
+        },
+        {
+          "prompt_tokens": 16069,
+          "ttft_s": 4.401976312001352,
+          "prefill_tps": 3650.405831623899
+        }
+      ]
+    }
+  ],
+  "passes": [
+    {
+      "pass": "cold",
+      "seed": 777,
+      "engram_residency_before": [
+        {
+          "shard": "model-00047-of-00048.safetensors",
+          "resident_bytes": 19351646208,
+          "size_bytes": 101535150936,
+          "resident_pct": 19.06
+        },
+        {
+          "shard": "model-00048-of-00048.safetensors",
+          "resident_bytes": 19357646848,
+          "size_bytes": 101537926640,
+          "resident_pct": 19.06
+        }
+      ],
+      "sizes": [
+        {
+          "target_tokens": 16384,
+          "median_prompt_tokens": 16063,
+          "median_prefill_tps": 3619.9581400486395,
+          "median_ttft_s": 4.437344129008125,
+          "runs": [
+            {
+              "prompt_tokens": 15978,
+              "ttft_s": 4.669212799999514,
+              "prefill_tps": 3421.9901050561807
+            },
+            {
+              "prompt_tokens": 16063,
+              "ttft_s": 4.437344129008125,
+              "prefill_tps": 3619.9581400486395
+            },
+            {
+              "prompt_tokens": 16069,
+              "ttft_s": 4.401976312001352,
+              "prefill_tps": 3650.405831623899
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "timestamp": "2026-12-15T08:27:44-0500",
+  "evidence": {
+    "tool": "bench-prefill.py",
+    "recorded_utc": "2026-12-15T13:27:44Z",
+    "manifest_hash": "ce97db11d9429b052e36f2457e83bd0b56d246c3494a900aba90ac7e9d5a24ca",
+    "manifest_file": "manifest.json",
+    "container_check": "match",
+    "container_id": "4c7a2b8205ff0d0644a60fd0fc2d9721b50cd0bbe5da88a6e7b2e311767d21ed"
+  }
+}
