@@ -798,10 +798,30 @@ def diagnostic_env(r: dict[str, str], env: dict[str, str]) -> list[str]:
             if k.sink == DIAGNOSTIC_ENV and any(n in env for n in (k.name, *k.aliases))]
 
 
+def shared_blob_mounts(repo: Path, snapshot: str) -> list[str]:
+    """Hub v2 links repo/blobs/<sha> to ../../blobs/xx/<hash>, outside /hfm."""
+    repo = repo.resolve()
+    mounts = set()
+    for entry in (repo / "snapshots" / snapshot).rglob("*"):
+        if not entry.is_symlink():
+            continue
+        target = entry.resolve()
+        if target.is_relative_to(repo):
+            continue
+        expected = Path("blobs") / target.name[:2] / target.name
+        if (not re.fullmatch(r"[0-9a-f]{64}", target.name) or target != repo.parent / expected
+                or not target.is_file()):
+            raise ConfigError(f"{entry.name}: missing or unsupported shared Hub blob")
+        mounts.add(f"{target}:/{expected}:ro")
+    return sorted(mounts)
+
+
 def shell_fragment(env: dict[str, str]) -> str:
     r = resolve(env)
     guards(r)
     lines = [f"{k.name}={shlex.quote(r[k.name])}" for k in REGISTRY if not k.removed]
+    blobs = shared_blob_mounts(Path(r["HF_MODEL_DIR"]), r["SNAPSHOT"])
+    lines.append(f"SHARED_BLOBS=({shlex.join(blobs)})")
     lines.append(f"RESOLVED_LINE={shlex.quote(resolved_line(r))}")
     emitted = {p.split("=", 1)[0] for p in container_env(r)}
     for k in REGISTRY:

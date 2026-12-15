@@ -24,6 +24,24 @@ Probe without starting anything: `DRY_RUN=1 scripts/serve-hybrid.sh` (resolved l
 `scripts/serve-hybrid.sh --print` (resolved line + the docker command). Regenerate the table
 below with `python3 scripts/serve_config.py markdown`; `scripts/ci.sh` fails when it is stale.
 
+## Using a cached checkpoint
+
+Export **both** `HF_MODEL_DIR` (the Hub repository directory, not its `snapshots` subdirectory)
+and `SNAPSHOT` (the revision) in the shell running the launcher and readiness checks. `wait-ready.py`
+uses these to release cached pages from the correct shards. For [the 1214 experiment](../evidence/e51/README.md):
+
+```bash
+export HF_MODEL_DIR="$HOME/.cache/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash-1214"
+export SNAPSHOT=8108c1f477ea07125394e8be834696f6f9b13cfe
+bash scripts/serve-hybrid.sh --print
+```
+
+The launcher mounts the repository read-only at `/hfm`. For Hub caches that link outside the
+repository into `hub/blobs/xx/<hash>`, it also mounts the selected revision's shared files
+read-only at `/blobs/xx/<hash>`. It never needs the whole Hub cache. A missing shared file
+fails the launch. Unset both variables to return to the qualified pin. For a different checkpoint,
+use its own NLL references for `release-smoke.sh`, not the default 1017 references.
+
 ## Profiles (T3.24a)
 
 `PROFILE=<name>` (default `qualified`) loads [`config/profiles/<name>.env`](../config/profiles/)

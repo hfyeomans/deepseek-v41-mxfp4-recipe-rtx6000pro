@@ -29,7 +29,7 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 |---|---|---|---|---|---|
 | E49 | Topology, power and isolation | T5.1 | partial | [Six directions 54.09–54.61 GB/s; two senders into card 2 share 54.46–54.60 GB/s](../evidence/e49/README.md) | Keep pair 0,1; power clearance before E62 |
 | E50 | 1017 control | T5.2 | gpu-window | — | Current driver reference |
-| E51 | 1214 pin, tensors and encoding | T5.3 | partial | [Index names match; literal marker prompt 19 vs 14 tokens](../evidence/e51/README.md) | Isolate encoder fix before promotion |
+| E51 | 1214 pin, tensors and encoding | T5.3 | partial | [85 files verified, 48/48 shards readable in Docker, 96,085 tensor layouts match; literal marker prompt 19 vs 14 tokens](../evidence/e51/README.md) | Test live API and isolate encoder fix before promotion |
 | E52 | 1214 qualification | T5.4 | gpu-window | — | Pin or hold 1017 |
 | E53 | Capability and workload checks | T6.1 | ready | — | Reject inert controls |
 | E54 | Complete Engram page coverage | T6.2 | gpu-window | — | mmap control |

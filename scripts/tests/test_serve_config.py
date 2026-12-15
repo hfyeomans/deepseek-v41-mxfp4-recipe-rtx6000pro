@@ -74,6 +74,32 @@ def test_explicit_tp_pair() -> None:
         assert p.returncode == 2 and "TP_GPU_IDS" in p.stderr, (bad, p.stderr)
 
 
+def test_hub_shared_blobs_are_visible_only_for_selected_snapshot() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        hub = Path(tmp) / "test hub"
+        repo = hub / "models--example"
+        (repo / "blobs").mkdir(parents=True)
+        for rev, digit in [("current", "a"), ("other", "b")]:
+            snap = repo / "snapshots" / rev
+            snap.mkdir(parents=True)
+            payload = hub / "blobs" / (digit * 2) / (digit * 64)
+            payload.parent.mkdir(parents=True)
+            payload.write_bytes(b"weights")
+            link = repo / "blobs" / (digit * 64)
+            link.symlink_to(os.path.relpath(payload, link.parent))
+            (snap / "model.safetensors").symlink_to(os.path.relpath(link, snap))
+        env = {"HF_MODEL_DIR": str(repo), "SNAPSHOT": "current"}
+        p = launcher(["--print"], **env)
+        assert p.returncode == 0, p.stderr
+        args = shlex.split(p.stdout.splitlines()[1])
+        blob = 'blobs/aa/' + 'a' * 64
+        assert f"{hub}/{blob}:/{blob}:ro" in args
+        assert "blobs/bb" not in p.stdout and f"{hub}/blobs:/blobs" not in p.stdout
+        (hub / blob).unlink()
+        p = launcher(["--print"], **env)
+        assert p.returncode == 2 and "model.safetensors" in p.stderr, p.stderr
+
+
 def test_goldens() -> None:
     cases = {
         "resolved-default.txt": ([], {"DRY_RUN": "1"}),

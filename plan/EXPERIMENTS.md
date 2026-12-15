@@ -22,9 +22,11 @@ Use 1017 `1bae0e1088993b9b82de08f59de5be5a34e42170`, TP2, 219/165 el8, D4, 16 CP
 
 ### E51 — Can the unchanged loader and chat API accept 1214?
 
-Pin `deepseek-ai/DeepSeek-V4.1-Flash-1214` at `1589ebaad349c28fa53ee02584ff0b48c1728522`. Use `hf download` and `hf cache verify --fail-on-missing-files` with that revision and `--cache-dir /models_engrams/huggingface/hub`. Compare the 48 headers to the index and 1017 by tensor **name, shape, dtype and length**, not shard number. Verify both Engram offsets, vision relocations and 96,085 names. Compare the official `encoding/` fixtures and intact `tokenize_prompt` control boundaries to the actual API path, including literal special tokens, effort, streamed parallel tools and image handling. Explicitly label unsupported modalities; do not claim image support from loader success.
+Use the [local 1214 snapshot](../docs/CONFIG.md#using-a-cached-checkpoint) at `8108c1f477ea07125394e8be834696f6f9b13cfe` and verify checksums with `hf cache verify --fail-on-missing-files`. Compare the 48 headers to the index and 1017 by tensor **name, shape, dtype and length**, not shard number. Verify both Engram offsets, vision relocations and 96,085 names. Compare the official `encoding/` fixtures and intact `tokenize_prompt` control boundaries to the actual API path, including literal special tokens, effort, streamed parallel tools and image handling. Explicitly label unsupported modalities; do not claim image support from loader success.
 
 ### E52 — Should 1214 replace 1017?
+
+The local pins live on **different NVMe drives**. Treat load time, cache misses and cold TTFT as end-to-end observations. Match storage and residency before attributing a difference to weights alone.
 
 Change only `HF_MODEL_DIR` and `SNAPSHOT` from E50. Score `scripts/nll-score.py --corpus scripts/fixtures/nll-corpus` three times with separate output directories; freeze one independent 1214 reference and require the other two to reproduce it. Set both `BASELINE_CORPUS` and `IDENTITY_CORPUS` to that reference for new smokes. Compare cross-weight NLL descriptively. Repeat E50 plus 512K × 1 and 1M × 1 (`MAX_RUNNING_REQUESTS=1 MEM_FRACTION_STATIC=0.962`, matching `--slots 1 --context`); stop at first failed rung. Compare greedy 164-task HumanEval (1017: 158, investigate >2 lost or new systematic failures), 40 absent-fact probes at each of 32K/262K, fixed C1/C4 code tasks, completion time and tool success. Keep 1017 on unresolved quality or >5% speed regressions. Repeat the promoted default without overrides.
 

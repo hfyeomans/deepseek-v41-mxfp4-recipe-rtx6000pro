@@ -42,6 +42,7 @@ declare SNAPSHOT SERVED_MODEL_NAME KT_NUM_GPU_EXPERTS KT_EXPERT_MAP KT_CPUINFER 
   CUDA_GRAPH_BS MAX_TOTAL_TOKENS EXTRA_SERVER_ARGS EXTRA_DOCKER_ENV EXTRA_DOCKER_ARGS DRY_RUN \
   CONTAINER_NAME BIND_ADDRESS API_KEY_FILE PORT HF_MODEL_DIR OVERLAY_DIR KERNEL_CACHE_DIR IMAGE MANIFEST_DIR HOST_THREAD_CPUS \
   TP_GPU_IDS RESOLVED_LINE CONTAINER_ENV DIAG_ENV
+declare -a SHARED_BLOBS
 eval "$cfg"
 
 # T3.52: with HOST_THREAD_CPUS set the whole server process tree (both TP ranks, tokenizer, HTTP)
@@ -146,6 +147,10 @@ for kv in $DIAG_ENV $EXTRA_DOCKER_ENV; do
 done
 # shellcheck disable=SC2206  # intentional word splitting of the override string
 extra_docker_args=($EXTRA_DOCKER_ARGS)
+blob_mounts=()
+for blob in "${SHARED_BLOBS[@]}"; do
+  blob_mounts+=(-v "$blob")
+done
 
 # --init: a PID-1 reaper, so a killed server never leaves a zombie that makes the first
 # `docker rm -f` fail ("PID ... is zombie and can not be killed", seen twice 2026-10-11; R22).
@@ -158,6 +163,7 @@ docker_cmd=(
   --entrypoint "$entrypoint"
   -p "${BIND_ADDRESS}:${PORT}:30000"
   -v "${HF_MODEL_DIR}:/hfm:ro"
+  "${blob_mounts[@]}"
   -v "${OVERLAY_DIR}/python/sglang:/sgl-workspace/sglang/python/sglang:ro"
   "${expert_map_mount[@]}"
   "${kernel_cache_mount[@]}"
