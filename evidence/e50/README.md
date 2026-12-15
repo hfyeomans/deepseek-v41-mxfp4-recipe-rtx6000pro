@@ -36,3 +36,20 @@ Launch A (`1b00614a`, manifest `db212dbb82c2`) recorded all individual passes, b
 | [C4](b/humaneval-c4/report.json) | 158 | 286.7 s | 30,107 | 27.98 | 455 ms | 32, 83, 103, 132, 140, 145 |
 
 Compare failures as well as totals: C1 repeated October's confirmation set, C4 repeated October's first set. Four simultaneous jobs improved batch completion time, not individual stream speed. No NaN, Xid or thermal slowdown appeared during the coding runs. These are short functions, not a long reasoning or agent benchmark.
+
+## Launch B: missing facts at two lengths
+
+The [80 uncached requests](b/absent.json) use the derivative lab's r02 greedy pairs (`e3be077`, `absent262k.py`), one at a time, temperature 0, 64 new tokens, stop ID 1. Each pair asks for the same absent key with different amounts of filler. Compare E52 by job ID, using the recorded prompt and tokenizer hashes.
+
+| Context | Correct rejection | Gave a number instead | Rejected but hit the length cap |
+|---|---:|---:|---:|
+| 32K | 38/40 | 1 | 1 |
+| 262K | 35/40 | 3 | 2 |
+
+Case 07 gave a number at both lengths. Cases 28 and 33 did so only at 262K. The other three failures explicitly reported the missing fact but ran out of output tokens. [Power sampling](b/absent-power.txt) recorded peaks of 90.10 / 87.71 °C without reported thermal slowdown.
+
+## Launch C: exclude from promotion
+
+[Application checks](c/gates.txt) passed, including all four stress requests and [65,653 unchanged log probabilities](c/corpus/pooled.json). The separate [host check](c/kernel.txt) caught `NV_ERR_NO_MEMORY` in the NVIDIA system-memory path on GPU 0 at 02:24:10.856 UTC during prefill. The queue stopped before C2 and reasoning. No Xid or host OOM kill appeared in the run window.
+
+The [VRAM query](c/stress-kv.json) recorded a timeout 4 ms after the first kernel message. The surrounding successful samples were 16.24 s apart, both with 100 / 165 MiB free. The [power trace](c/telemetry-gap.csv) also paused (timestamps UTC−5), while the server kept logging prefill batches. This does not establish that VRAM ran out or that the sampler caused the allocation failure. Repeat the unchanged control with host memory and allocation pressure recorded. Keep both A and C out of the speed comparison.

@@ -14,6 +14,8 @@ Local observations for immutable profiles on this host. Nothing here is a univer
 
 [E50, December 15](../evidence/e50/README.md) reproduced the 262K × 4 result with GPU 2 excluded. C1/C2/C4 wall throughput was **58.61 / 82.93 / 118.05 tok/s**. Fresh 16K/32K prompts took **3.77 / 7.27 s** to first token. Stress left only **96 / 101 MiB free**. Older stress logs subtracted used from total, which includes driver-reserved memory. Compare peak used to peak used, not those historical estimates to `memory.free`.
 
+These numbers come from launch B alone. It correctly rejected missing facts in 38/40 short and 35/40 long prompts. [Launch C](../evidence/e50/README.md#launch-c-exclude-from-promotion) passed the application checks but failed host health during stress. Exclude it from the 1214 comparison.
+
 ## Headline — qualified rungs of the V4.1-Flash hybrid (generated, 2026-10-10)
 
 The launcher default is 262K × 4 (since 2026-10-11, T3.37 / T3.46) with the server's host threads on kt-kernel's SMT siblings (`HOST_THREAD_CPUS=auto` since 2026-10-12, T3.52 / E46 — `evidence/t352/`: the C4 106 / 123 bimodality is gone, prefill pays −1…−2 % in a paired A/B); 64K × 4 is a per-rung override (`CONTEXT_LENGTH=65536`, the default until then) and 1M × 1 needs three (`CONTEXT_LENGTH=1048576 MAX_RUNNING_REQUESTS=1 MEM_FRACTION_STATIC=0.962`; see [CONFIG](CONFIG.md)). 512K × 1 passed its ladder rung before evidence stamping existed (`evidence/t329/512k-1slot/`, T3.29 paragraph below) and so is not in this table.

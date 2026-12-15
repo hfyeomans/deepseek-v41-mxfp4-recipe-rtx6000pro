@@ -28,7 +28,7 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 | E | Name | Needs | Status | Result so far | Decision fed |
 |---|---|---|---|---|---|
 | E49 | Topology, power and isolation | T5.1 | partial | [Six directions 54.09–54.61 GB/s; two senders into card 2 share 54.46–54.60 GB/s](../evidence/e49/README.md) | Keep pair 0,1; power clearance before any three-card serve |
-| E50 | 1017 control | T5.2 | partial | [Clean 262K × 4: C1/C2/C4 wall 58.61/82.93/118.05, 16K/32K 3.77/7.27 s, 96/101 MiB free under stress](../evidence/e50/README.md) | Keep 219 and chunk 8192. Finish quality, repeat and 64K checks before promotion. |
+| E50 | 1017 control | T5.2 | partial | [B at 262K × 4: C1/C2/C4 wall 58.61/82.93/118.05, 16K/32K 3.77/7.27 s, 96/101 MiB free. Absent facts 38/40 and 35/40 at 32K and 262K](../evidence/e50/README.md) | Exclude A and C (driver allocation errors). Repeat with host telemetry before 64K and 1214. Keep 219 and chunk 8192. |
 | E51 | 1214 pin, tensors and encoding | T5.3 | partial | [85 files verified, 48/48 shards readable in Docker, 96,085 tensor layouts match; literal marker prompt 19 vs 14 tokens](../evidence/e51/README.md) | Test live API and isolate encoder fix before promotion |
 | E52 | 1214 qualification | T5.4 | gpu-window | — | Pin or hold 1017 |
 | E53 | Capability and workload checks | T6.1 | ready | — | Reject inert controls |
