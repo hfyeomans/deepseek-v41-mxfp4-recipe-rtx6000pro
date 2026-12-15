@@ -126,12 +126,11 @@ def _caption(rows: list[dict[str, Any]]) -> str:
     corpus = distinct([m.get("corpus_tokens") for m in methods])
     corpus = f"{int(corpus):,}" if corpus.isdigit() else corpus
     return (
-        f"Decode = median per-sequence / wall tok/s over {runs_c1} runs (C1) and {runs_c4} runs (C4) of {tokens} forced "
+        f"Decode = median summed stream rates / batch wall tok/s over {runs_c1} runs (C1) and {runs_c4} runs (C4) of {tokens} forced "
         f"tokens after {warm} warmup, {prompts}; prefill = median tok/s of {prefill_runs} unique prompts per pass with the "
-        f"client TTFT, the cold pass also naming its first run; needles = `verify.py` exact retrieval at the rung's context; "
-        f"stress = `stress-kv-full.py` filling every slot; NLL = pooled {corpus}-token corpus against the T3.28 baseline "
-        "(gate ΔNLL ≤ +0.002 and \\|z\\| ≤ 2 since T3.43b; \\|z\\| ≤ 2 alone before). Runs, warmups, tokens and corpus size "
-        "are read from the stamped JSONs, not typed. The serve column is the manifest, not a claim."
+        f"client TTFT. Cold means fresh prompts, not an empty OS page cache. Needles = `verify.py` exact retrieval at the rung's context; "
+        f"stress = `stress-kv-full.py` filling every slot; NLL = pooled {corpus}-token corpus against the checkpoint's own baseline "
+        "(gate ΔNLL ≤ +0.002 and \\|z\\| ≤ 2). The launch settings below come from each run's manifest."
     )
 
 

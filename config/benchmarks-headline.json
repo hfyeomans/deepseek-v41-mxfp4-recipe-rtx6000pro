@@ -3,18 +3,23 @@
   "rows": [
     {
       "rung": "262K \u00d7 4 (launcher default)",
-      "dir": "evidence/t1017/headline",
-      "note": "E47 clean-launcher headline on DeepSeek-V4.1-Flash-1017 (default since 2026-10-23): C1 59.6/57.7, C4 123.8/118.7, prefill 4,370/4,513, needles 6/6 in 59.9 s, NLL 0 moved; replaces evidence/t352/default-flip (the pre-1017 pin, C1 60.8/59.9, C4 124.0/124.0, prefill 4,344/4,495)"
+      "dir": "evidence/e52/headline",
+      "note": "E52 Flash-1214 clean launch with encoder patch 0062 and no overrides"
     },
     {
       "rung": "64K \u00d7 4 (per-rung override)",
-      "dir": "evidence/t339/window2/qual",
-      "note": "T3.39 window 2 qualification on the pre-1017 checkpoint (the 1017 ladder re-qualified 262K x 4 / 512K x 1 / 1M x 1; a 64K x 4 rung on 1017 is not yet re-measured)"
+      "dir": "evidence/e52/64k-confirm",
+      "note": "E52 Flash-1214 before patch 0062, full smoke before cache conditioning"
+    },
+    {
+      "rung": "512K \u00d7 1 (per-rung override)",
+      "dir": "evidence/e52/512k-1",
+      "note": "E52 Flash-1214 before patch 0062, one slot"
     },
     {
       "rung": "1M \u00d7 1 (per-rung override)",
-      "dir": "evidence/t1017/ladder/1m-1",
-      "note": "T3.56 ladder on the 1017 checkpoint (el8 map, chunk 8192, MEM_FRACTION_STATIC=0.962): stress wall 496.6 s, needles 6/6 at 1,022,456 tokens in 447.8 s; replaces the pre-map pre-arena 1M serve"
+      "dir": "evidence/e52/1m-1",
+      "note": "E52 Flash-1214 before patch 0062, one slot"
     }
   ]
 }

@@ -6,6 +6,8 @@ A measured answer to "can two RTX PRO 6000 Blackwell 96 GB serve DeepSeek-V4.1-F
 
 **TP2 checkpoint:** `deepseek-ai/DeepSeek-V4.1-Flash-1214@8108c1f4…` with native MXFP4 experts. The default serves four 262K slots on GPUs 0 and 1. See the [checkpoint comparison](evidence/e52/README.md), [current benchmarks](docs/BENCHMARKS.md) and [1017 rollback](docs/CONFIG.md#using-a-cached-checkpoint).
 
+**Why SGLang reports `quant=fp8`:** DeepSeek ships mixed precision. The routed experts use MXFP4 weights. Attention projections, shared experts and Engram tables use FP8. Token embeddings and router weights use BF16. The GPU expert kernel uses 4-bit weights and 8-bit activations (W4A8). The launcher uses the original weights without requantizing them.
+
 ## Verdict
 
 **Two RTX PRO 6000 cannot hold DeepSeek-V4.1-Flash in VRAM — the shortfall is 112 GiB, not a flag. They can serve it as a three-tier model: VRAM + host DRAM/CPU + NVMe. The cost is decode speed, and building the engine is the work.**
@@ -40,6 +42,8 @@ Engram tiering on 2 GPUs: full FP8 tables in DRAM do **not** fit (−78 GiB); FP
 Measured so far on this host ([docs/BENCHMARKS.md](docs/BENCHMARKS.md)): CPU DRAM read 125 GB/s (E1b; a two-CCD fabric limit, 30 % of the 409.6 theoretical — E25 measured it directly: 62–63 GB/s per CCD, 235 GB/s with both GPUs' DMA on top); GPU DMA reads of the same DRAM 114 GB/s over both x16 links and **additive** with the CPU's (E4/E4b, 234 GB/s together); GDDR7 ≈1,470 GB/s per card (E2); Engram-style random row gather 3.15 M whole rows/s from DRAM (Python-bound lower bound; re-measured 2026-10-11), 403K reads/s from the Samsung 9100 PRO, 347K from the Crucial T705 (E3); a native MXFP4×MXFP4 grouped GEMM for SM120 (`kernels/e13/`) that verifies and streams expert weights at 1,397 GB/s at decode shapes and reaches 1,060 TFLOPS dense at 300 W (E13).
 
 ### Paths, ranked
+
+The two-card development history below predates 1214. For the current [262K × 4 default](evidence/e52/README.md#launcher-default), one request delivered 59.08 tok/s and four together delivered 118.58 tok/s including first-token latency.
 
 | Path | Status | Expected result |
 |---|---|---|

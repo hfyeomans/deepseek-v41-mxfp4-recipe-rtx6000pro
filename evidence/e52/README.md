@@ -2,6 +2,20 @@
 
 **1214 passed all four TP2 context sizes.** The [migration decision](../../plan/EXPERIMENTS.md#e52--should-1214-replace-1017) depends on 1214's own correctness, stability and context capacity. The timings below inform later tuning.
 
+## Launcher default
+
+On December 15, [recipe `38c86ab` and overlay `ffd2f9de`](headline/manifest.json) started 1214 on GPUs 0 and 1 with no overrides. The [full smoke](headline/gates.txt) passed with [patch 0062](../e51/README.md). The 64K, 512K and 1M runs below predate the patch.
+
+| Concurrent requests | Wall tok/s, total | Median p95 stream gap, ms |
+|---|---:|---:|
+| [1](headline/c1.json) | 59.08 | 18.62 |
+| [2](headline/c2.json) | 82.27 | 27.63 |
+| [4](headline/c4.json) | 118.58 | 38.96 |
+
+Fresh [16K](headline/prefill-16k.json) and [32K](headline/prefill-32k.json) prompts took 3.74 and 7.28 s to first token (4,290 and 4,397 tok/s). All [four stress requests](headline/stress-kv.json) processed 253,242–253,924 prompt tokens each and generated 256 each. Minimum free VRAM was **98 / 163 MiB**. [Peak temperatures](headline/thermal-summary.json) during smoke were 89.92 / 86.33 °C with no thermal slowdown samples. Keep the GPUs exclusive.
+
+[Retrieval](headline/verify.json) found 6/6 facts at 255,388 tokens. All [65,653 scored tokens](headline/corpus/pooled.json) matched the 1214 reference exactly. The separate same-prompt test passed its 40-character prefix threshold at C1–C4. Outputs were not byte-identical across rows at [C3](headline/same-prompt-c3.json) or [C4](headline/same-prompt-c4.json) (minimum shared prefixes 257 and 178 characters).
+
 ## Long contexts require a single slot
 
 Both launches ran the original overlay `deec7a6f`, chunk 8,192, one slot and static fraction 0.962. Both reproduced all 65,653 reference scores exactly and recorded zero thermal slowdown samples. The 1M stress left only 245 MiB on the tighter card. Do not extrapolate either result to multiple simultaneous requests.

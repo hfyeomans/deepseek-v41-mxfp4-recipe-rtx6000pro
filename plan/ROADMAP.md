@@ -8,7 +8,7 @@ Status vocabulary (same as TASKS.md): `done`, `ready`, `quiet-host`, `gpu-window
 
 ## Active roadmap
 
-**2026-12-15: finish TP2 before serving on three cards.** P5 is active. Keep 1017 available until 1214 passes on two cards. Our SGLang path cannot split 64 heads evenly three ways. [Hyperflare uses a different layout](RESEARCH.md#hyperflare-on-two-and-three-cards), so test it as a separate engine. Hardware selection stays independent of `PROFILE=qualified` / `developer` and the context ladder. No automatic promotion based on card count.
+**2026-12-15: Phase 5 complete.** [1214 is the TP2 default](../evidence/e52/README.md#launcher-default). Retain 1017 for rollback. Start Phase 6 with E53, then tune and freeze TP2 before serving on three cards. Our SGLang path cannot split 64 heads evenly three ways. [Hyperflare uses a different layout](RESEARCH.md#hyperflare-on-two-and-three-cards), so test it as a separate engine. Hardware selection stays independent of `PROFILE=qualified` / `developer` and the context ladder. No automatic promotion based on card count.
 
 | Phase | Deliverable and exit decision |
 |---|---|
@@ -30,7 +30,7 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 | E49 | Topology, caps and isolation | T5.1 | done | [Six directions 54.09–54.61 GB/s; two senders into card 2 share 54.46–54.60 GB/s](../evidence/e49/README.md) | Keep pair 0,1. Measure sustained power and temperatures in P8. |
 | E50 | 1017 control | T5.2 | done | [B and D at 262K × 4: C1/C4 wall 58.78/118.42, TTFT 3.74/7.21 s. 64K × 4 passed.](../evidence/e50/README.md) | Exclude A and C. Keep 219 and chunk 8192. |
 | E51 | 1214 pin, tensors and encoding | T5.3 | done | [85 files verified, 96,085 layouts match. Literal text and tool results match all reference IDs. Image binding passed 4/4.](../evidence/e51/README.md) | Use patch 0062 and retain the existing effort tiers. |
-| E52 | 1214 qualification | T5.4 | partial | [64K and 262K × 4 passed. 512K and 1M × 1 retrieved 6/6. HumanEval 160/164 at both loads.](../evidence/e52/README.md) | Verify the new default without overrides. Historical comparisons do not gate migration. |
+| E52 | 1214 qualification | T5.4 | done | [All four rungs passed. HumanEval 160/164 at both loads. Clean 262K × 4 C1/C4 wall 59.08/118.58 tok/s, 16K/32K TTFT 3.74/7.28 s.](../evidence/e52/README.md) | Use 1214 with patch 0062 as the TP2 control. |
 | E53 | Capability and workload checks | T6.1 | ready | — | Reject inert controls |
 | E54 | Complete Engram page coverage | T6.2 | gpu-window | — | mmap control |
 | E55 | Scales, cache, admission and direct reads | T6.3 | gpu-window | — | Cold TTFT vs RAM |
