@@ -8,14 +8,14 @@ Status vocabulary (same as TASKS.md): `done`, `ready`, `quiet-host`, `gpu-window
 
 ## Active roadmap
 
-**2026-12-14: qualify two profiles in sequence.** P5 is active. Keep 1017 available until 1214 passes on two cards. Keep TP2 independently usable after adding a third card. The model has 64 attention heads, so the three-card design uses **TP2 plus a whole-expert worker**, never `--tp 3`. Hardware selection is independent of `PROFILE=qualified` / `developer` and of the context ladder. No automatic promotion based on card count.
+**2026-12-15: finish TP2 before serving on three cards.** P5 is active. Keep 1017 available until 1214 passes on two cards. Our SGLang path cannot split 64 heads evenly three ways. [Hyperflare uses a different layout](RESEARCH.md#hyperflare-on-two-and-three-cards), so test it as a separate engine. Hardware selection stays independent of `PROFILE=qualified` / `developer` and the context ladder. No automatic promotion based on card count.
 
 | Phase | Deliverable and exit decision |
 |---|---|
 | 5. Control and migration | Inventory all links, isolate two cards, repeat 1017 on driver 620, change only the checkpoint, then qualify 1214. Switch pins, release baselines and generated headline together only after the gates pass. |
 | 6. Shared work | Verify overlay capabilities, measure Engram page coverage and storage options separately, collect fresh 1214 routing and quality fixtures. Freeze a reproducible control. |
-| 7. Best two-card recipe | Static before live placement, then measure residual CPU stalls, kernels and single-stream speculation. Freeze the best qualified two-card result even if the third card never wins. |
-| 8. Three-card recipe | Reopen T4.1b and the T3.22 ownership boundary. Measure a static expert tier before moving any experts live. Require separate power, memory, correctness and performance evidence. |
+| 7. Best two-card recipe | Test static then live placement, CPU stalls, kernels and speculation. Compare the best qualified SGLang + KT configuration with Hyperflare TP2 offload (E68). Freeze the two-card winner. |
+| 8. Three-card recipe | After power clearance, measure native Hyperflare TP3, isolate speculation and Engram caching, then qualify the full workload (E69–E71). Reopen the custom worker only for a measured gap or blocker. |
 | 9. Advanced tuning | Retest transferable wins on both profiles, including long coding sessions. Keep an improvement specific to one profile local to it. |
 | 10. Release | Reproduce both profiles from clean installs; publish separate defaults, rungs, limitations, downgrade instructions and results. Defer history cleanup to this point. |
 
@@ -27,7 +27,7 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 
 | E | Name | Needs | Status | Result so far | Decision fed |
 |---|---|---|---|---|---|
-| E49 | Topology, power and isolation | T5.1 | partial | [Six directions 54.09–54.61 GB/s; two senders into card 2 share 54.46–54.60 GB/s](../evidence/e49/README.md) | Keep pair 0,1; power clearance before E62 |
+| E49 | Topology, power and isolation | T5.1 | partial | [Six directions 54.09–54.61 GB/s; two senders into card 2 share 54.46–54.60 GB/s](../evidence/e49/README.md) | Keep pair 0,1; power clearance before any three-card serve |
 | E50 | 1017 control | T5.2 | partial | [Clean 262K × 4: C1/C2/C4 wall 58.61/82.93/118.05, 16K/32K 3.77/7.27 s, 96/101 MiB free under stress](../evidence/e50/README.md) | Keep 219 and chunk 8192. Finish quality, repeat and 64K checks before promotion. |
 | E51 | 1214 pin, tensors and encoding | T5.3 | partial | [85 files verified, 48/48 shards readable in Docker, 96,085 tensor layouts match; literal marker prompt 19 vs 14 tokens](../evidence/e51/README.md) | Test live API and isolate encoder fix before promotion |
 | E52 | 1214 qualification | T5.4 | gpu-window | — | Pin or hold 1017 |
@@ -40,8 +40,12 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 | E59 | CPU handoff and rank ownership | T7.3 | gpu-window | — | Split only residual work |
 | E60 | CPU and GPU kernels | T7.4 | gpu-window | — | End-to-end payoff |
 | E61 | DSpark K=2 | T7.5 | gpu-window | — | Opt-in C1 or off |
-| E62 | Third-card cost model and worker | T8.1 | gpu-window | — | Fit and break-even |
-| E63 | Three-card placement and ladder | T8.2 | gpu-window | — | Independent qualification |
+| E68 | Hyperflare TP2 offload vs tuned SGLang + KT | T7.6 | gpu-window | — | Freeze TP2 independently |
+| E69 | Native Hyperflare TP3 without drafts | T8.0a | gpu-window | — | Verify expert residency and fit |
+| E70 | Adaptive MTP-5 and Engram cache sweep | T8.0b | gpu-window | — | Keep only independent wins |
+| E71 | TP3 workload, ladder and soak | T8.0c | gpu-window | — | Qualify TP3 or document the gap |
+| E62 | Fallback: third-card cost model and worker | T8.1 | decision | — | Fit and break-even if needed |
+| E63 | Fallback: three-card placement and ladder | T8.2 | decision | — | Independently qualify TP2 + worker |
 | E64 | Cross-profile optimization | T9.1 | gpu-window | — | Backport or specialize |
 | E65 | Effort and agent quality | T9.2 | gpu-window | — | Quality per minute |
 | E66 | Alternative engines and upstream | T9.3 | ready | — | Isolate replacement candidates |

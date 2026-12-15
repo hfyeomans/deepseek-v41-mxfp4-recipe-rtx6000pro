@@ -2,9 +2,9 @@
 
 ## Goal
 
-Ship two independently qualified DeepSeek-V4.1-Flash MXFP4 configurations on the existing 9955WX: TP2 and TP2 plus a third GPU for whole experts. Keep one launcher, one measurement protocol and separate results. The two-card path must work without the third card. Migrate 1017 to 1214 on two cards before changing placement.
+Ship two independently qualified DeepSeek-V4.1-Flash MXFP4 recipes on the existing 9955WX. Qualify 1214, tune the two-card hybrid and compare it with Hyperflare TP2 offload before freezing TP2. Only then test native Hyperflare TP3. Keep the third-card expert worker as a fallback. Use one measurement protocol and separate results. TP2 must work without the third card.
 
-**Current plan (2026-12-14):** [P5–P10 and results](ROADMAP.md#active-roadmap), [ordered work](TASKS.md#dual-profile-tasks), [experiment protocols](EXPERIMENTS.md#dual-profile-experiments). P0–P4 below preserve the original assumptions and alternatives; their estimates are not current targets.
+**Current plan (2026-12-15):** [P5–P10 and results](ROADMAP.md#active-roadmap), [ordered work](TASKS.md#dual-profile-tasks), [experiment protocols](EXPERIMENTS.md#dual-profile-experiments). P0–P4 below preserve the original assumptions and alternatives; their estimates are not current targets.
 
 ## Scope decision (Phase 0 result)
 

@@ -61,11 +61,11 @@ The same calculator applied to the only proven consumer-GPU deployment (0xSero: 
 
 `scripts/feasibility-calc.py evidence/budget-upstream-bf16fp8.json --gpus 2,3,4 --layout hybrid-cpu --engram nvme` (defaults: Engram on NVMe with a 64 GiB DRAM row cache, 24 GiB host reserve, DRAM 125 GB/s read as measured in E1b, PCIe 57 GB/s per GPU as measured in E4, GPU side 5 ms/token, uniform routing). VRAM holds everything that is not a routed expert (16.6 GiB with DSpark, text-only) plus as many routed experts as fit; the rest live in DRAM and are computed on the CPU.
 
-| GPUs | Routed experts in VRAM | Experts in DRAM (CPU) | DRAM read per decoded token | Decode ceiling, CPU compute @125 GB/s | Same experts streamed over PCIe @114 GB/s | **Split** (both paths, E4b) | Host needed / margin (Engram NVMe) | Verdict |
-|---:|---:|---:|---:|---:|---:|---:|---|
+| GPUs | Routed experts in VRAM | Experts in DRAM (CPU) | DRAM read per decoded token | Decode ceiling, CPU compute @125 GB/s | Same experts streamed over PCIe @57 GB/s per GPU | **Split** (both paths, E4b) | Host needed / margin (Engram NVMe) | Verdict |
+|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | **2** | 8,958 of 15,360 (**58%**), 156.9 GiB | 6,402 (42%), **112.1 GiB** | 1.75 GiB | **~50 tok/s** (40 @94) | ~46 tok/s | ~~**~78 tok/s** (71 @94+114)~~ measured +2 % (E30) | 200.1 / **+46.7** GiB | **fits** |
-| 3 | 13,916 (91%) | 1,444 (9%), 25.3 GiB | 0.40 GiB | ~126 tok/s | ~128 tok/s | 113.3 / +133.5 GiB | fits; **TP3 invalid** (64 heads) → EP3 or PP |
-| 4 | 15,360 (100%) | 0 | 0 | ~200 tok/s (GPU-bound) | — | 88.0 / +158.8 GiB | fits (= Option A) |
+| 3 | 13,916 (91%) | 1,444 (9%), 25.3 GiB | 0.40 GiB | ~119 tok/s | ~134 tok/s | ~155 tok/s | 113.3 / +133.5 GiB | Hybrid estimate only, see Option E |
+| 4 | 15,360 (100%) | 0 | 0 | ~200 tok/s (GPU-bound) | — | — | 88.0 / +158.8 GiB | fits (= Option A) |
 
 *2026-09-23 (E27, BIOS slot 3 adopted):* the CPU-reachable read ceiling is now **131–132 GB/s** (FCLK 2100 MHz; per-CCD 66 GB/s), so the calculator default moved to `--dram-gbps 131`. The table above keeps the FCLK-2000 figures as the historical baseline; at 131 the 2-GPU row reads **~52 tok/s CPU compute / ~79 split**, the 3-GPU row ~121 / ~156, the 4-GPU row is unchanged (GPU-bound). Pass `--dram-gbps 125` to reproduce the table. The served hybrid moved the same way (C1 36.08 → 37.19 wall, +3.1 %, BENCHMARKS).
 
@@ -101,8 +101,11 @@ Verdict: **fits the memory of this host; decode ceiling 40–50 tok/s with CPU c
 ### Option D — Expert pruning. Research, no evaluated artifact.
 Keep 4-bit experts but drop ~39% of them per layer (384 → ≈ 232) via calibration-based pruning (REAP / frequency-based). Fits at ~164 GiB. Requires a calibration pipeline, a re-indexed router, and a quality evaluation; nobody has published this for V4.1-Flash. Interesting as a boundary experiment; not shippable.
 
-### Option E — Three GPUs. Fits as a hybrid; needs expert or pipeline parallelism instead of TP.
-3 × 95.6 GiB at 0.95 utilisation, 4 GiB reserve → 260.4 GiB usable versus 285.7 GiB resident need: **−25.3 GiB** GPU-resident, so 91% of the routed experts fit and only 1,444 experts (25.3 GiB, 0.40 GiB/token of DRAM reads) stay on the CPU. Decode ceiling ~119 tok/s at 125 GB/s CPU compute, ~134 tok/s streaming the same experts over three x16 links (171 GB/s), ~155 tok/s split — at that traffic PCIe streaming beats CPU compute outright, so the third card removes the need for a CPU MXFP4 kernel. The catch is parallelism: 64 attention heads and 384 experts do not divide by 3, so plain TP3 is invalid in both engines; the layout must be EP3 (128 experts per card, attention replicated) or 2-stage PP with uneven layer splits. llama.cpp's layer-split mode handles 3 cards without that constraint. Power: three Max-Q at 300 W + CPU ≈ 1,350 W, inside the 1,500 W PSU only with the CPU PPT capped (HARDWARE.md power table). Worth keeping as the intermediate column: one card buys ~2.2× the 2-GPU ceiling.
+### Option E — Three GPUs: native TP3 or hybrid
+
+The hybrid calculator reserves 4 GiB per card at 95% utilisation, leaving 260.4 GiB versus 285.7 GiB needed. It places 91% of routed experts in VRAM and 1,444 experts (25.3 GiB, 0.40 GiB/token of DRAM reads) on the CPU. These are capacity estimates, not measured placement or performance.
+
+The 384 experts divide evenly by three. The 64 attention heads do not, which rules out an even three-way split in our SGLang path. [Hyperflare](../plan/RESEARCH.md#hyperflare-on-two-and-three-cards) changes the attention layout and compresses expert scales. Test its memory budget independently before considering TP2 plus a whole-expert worker. Confirm the 1,500 W supply, cabling, CPU power budget and thermal margin before sustained three-card work.
 
 ## 5. What *does* fit two RTX PRO 6000 today
 
@@ -127,5 +130,5 @@ Keep 4-bit experts but drop ~39% of them per layer (384 → ≈ 232) via calibra
 - ~~Finish the host measurements that set the hybrid's ceiling~~ — done (E1b 125 GB/s read, E6 s0 94 GB/s sustained, E4 57 GB/s per GPU, E4b additive). Calculator defaults updated; the `split ceiling` column is the B2 target. Next measurement: a real MXFP4 CPU kernel's ms/token (E6 s1 with KTransformers calibrates it).
 - Re-baseline V4-Flash-0731 NVFP4 with this repo's harness; it is the number the hybrid competes with.
 - Build track, in order of expected payoff: port `deepseek_v41` into sglang-kt (KTransformers hybrid); track llama.cpp's `deepseek41` branch and run it the day CSA2 lands; own PCIe-streaming prototype as the fallback.
-- Keep the 3-GPU (EP3/PP) and 4-GPU (TP4, Engram in DRAM) profiles as comparison columns; both are labelled unqualified until cards exist, and both need the power decision in HARDWARE.md.
+- Keep three and four GPUs as unqualified comparison columns. The [active roadmap](../plan/ROADMAP.md#active-roadmap) covers three cards only after TP2 qualification.
 - Option D (pruning) stays a study gated on E7's routing histogram; Option C (sub-4-bit experts) is closed unless SM120 kernels appear.

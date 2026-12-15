@@ -6,7 +6,7 @@ Legend: **GPU-free** experiments do not touch the cards but still need a quiet h
 
 ## Dual-profile experiments
 
-Run E49–E67 in [task order](TASKS.md#dual-profile-tasks). Preserve raw runs under `results/eNN/`, promote reviewed evidence under `evidence/eNN/` and update the [readout](ROADMAP.md#active-roadmap) even on a negative result. Report missing data explicitly. Neither route replay nor a kernel microbenchmark is a served speedup.
+Run E49–E71 in [task order](TASKS.md#dual-profile-tasks), not numeric order. Preserve raw runs under `results/eNN/`, promote reviewed evidence under `evidence/eNN/` and update the [readout](ROADMAP.md#active-roadmap) even on a negative result. Report missing data explicitly. Neither route replay nor a kernel microbenchmark is a served speedup.
 
 **Common protocol.** Keep GPU pair, caps, CPU settings, image, overlay, checkpoint, shape, fixtures, seeds and cache state fixed except for the named variable. Record the manifest, PCI locations and idle host checks. Separate cold storage, fresh prompts and warm repeats. Compare at least two fresh launches per arm, three paired runs per workload, alternating order for optimization tests. Report individual launches, medians, uncertainty by independent launch/task, C1 wall first, C2 and C4 wall/aggregate, p95 inter-token gap, 16K/32K TTFT, per-card VRAM floor, power and temperature. Never count repeated tokens as independent trials.
 
@@ -14,7 +14,7 @@ Run E49–E67 in [task order](TASKS.md#dual-profile-tasks). Preserve raw runs un
 
 ### E49 — Is the third link usable without changing TP2?
 
-Check PCI bus IDs, loaded Gen5 x16, P2P reads/writes, NUMA and caps. Time verified small peer copies and large sustained copies on six directions, then concurrent streams into each destination. Report host-visible latency and aggregate bandwidth separately. Select the historical PCI pair if healthy. Verify Docker exposes exactly two cards and the release sampler excludes the spare. Do not raise caps; confirm supply, cabling and thermal margin before E62.
+Check PCI bus IDs, loaded Gen5 x16, P2P reads/writes, NUMA and caps. Time verified small peer copies and large sustained copies on six directions, then concurrent streams into each destination. Report host-visible latency and aggregate bandwidth separately. Select the historical PCI pair if healthy. Verify Docker exposes exactly two cards and the release sampler excludes the spare. Do not raise caps; confirm supply, cabling and thermal margin before any three-card serve.
 
 ### E50 — Can 1017 reproduce the October control on driver 620?
 
@@ -32,6 +32,8 @@ Change only `HF_MODEL_DIR` and `SNAPSHOT` from E50. Score `scripts/nll-score.py 
 
 ### P6–P10 protocols
 
+**Engine comparisons (E68–E71).** Pin the runtime, export recipe and source weights separately. Verify the 1214 weights, tokenizer, rendered token IDs, effort and stopping rules against E52. Isolate any mismatch before crediting the engine. Keep routed experts MXFP4. Require comparable log probabilities and quality checks for promotion; label missing checks as blockers. Use the same client and completed tasks. Report C1/C4 wall decode, per-stream rates, cold and fresh 16K/32K/64K/128K TTFT and client prefill tok/s (prompt tokens / TTFT), separately from warm-prefix decode and server counters. Apply the common 5% regression limit to prefill too. Record joules per output token, cache residency and NVMe reads. Compare target-only first, then the best qualified settings per engine.
+
 | ID | Controlled comparison and go/no-go test (in addition to common gates) |
 |---|---|
 | E53 | Enable row cache, admission, replay tail and both runtime-mask settings one at a time on shipped and experimental overlays. Require a real reader and observable effect or launch refusal. Pin coding, parallel-tool, cancellation and absent-key fixtures with positive controls. Keep both E35 variants off. |
@@ -43,6 +45,10 @@ Change only `HF_MODEL_DIR` and `SNAPSHOT` from E50. Score `scripts/nll-score.py 
 | E59 | Remeasure E48 export/wait after placement. Skip handoff only when current and deferred queues are empty. If >1.5 ms/step remains, compare one pool to per-rank workers on different CCDs, same total threads, then batched expert reuse. Require parity and measured step savings. |
 | E60 | Profile C1/C4 and prefill separately; compare CPU packing/worker count, FP8 GEMV/GEMM and native MXFP4 vs current kernels one at a time only where time remains. TK.3b uses real weights/activations. Reject micro-only wins and precision regressions. |
 | E61 | Paired independent tasks: DSpark off vs K=2 at identical 64K/4096 fit first. Advance only for ≥10% C1 wall gain with paired 95% interval above parity, correct emitted tokens, faster completed tasks and VRAM headroom. Then climb the ladder. Test rejection state; prefill NLL alone is insufficient. NGRAM stays off until E43 state errors have a fix. |
+| E68 | After E61, expose only GPUs 0,1. Build or verify a TP2 offload export, separate from the TP3/4 package. Check placement, host memory, swap and PCIe traffic. Compare against tuned SGLang + KT at 64K × 4, then the E52 ladder and C1/C4 coding. Test supported drafts separately under E61 rules. Replace TP2 only for a repeatable ≥5% wall decode or prefill gain or TTFT reduction with no loss of qualified rungs and all common gates passed. |
+| E69 | After the TP2 freeze and E49 power clearance, start native Hyperflare TP3 at 300 W/card, zero drafts, disk Engram and 32 GiB row cache. Verify all 384 routed experts per layer sharded across three GPUs with no CPU expert path. Check rank activity, VRAM floor and target quality at 64K × 4 before 262K × 4. Compare against frozen TP2. If engines differ, report a recipe comparison, not GPU-only scaling. |
+| E70 | Hold E69 fixed and compare zero drafts with adaptive MTP-5 (verification budget 64). Measure accepted tokens per step, rejection correctness and wall time on held-out coding tasks under E61 rules. With the winning draft setting fixed, sweep 32/64/112 GiB disk caches where safe. Require ≥5% lower cold TTFT or higher prefill throughput without swap or tail regression. |
+| E71 | Test the best TP3 arm against frozen TP2 on all E52 rungs, coding, reasoning, parallel tools, vision, cancellation, slot reuse and restart. Check missing/busy card refusal. Require common gates, independent soak, sustained power/thermal clearance and ≥5% gain in wall decode or prefill throughput or reduction in TTFT. Separately stress C8 then C16 with distinct 128K prompts and output headroom. Report actual simultaneous completions, queueing and failures. Only reopen E62 for an identified gap. |
 | E62 | Replay 0/90/100/120 extra experts per layer, count remote layers, traffic and residual CPU work. Start at 219+100+65 if fit. Measure one layer including packing, P2P, execution, reduction, overlap and outstanding deferrals. Require parity and lower exposed time than the displaced path before integration. |
 | E63 | Compare frozen TP2 to TP2 + static expert worker at 300 W/card. Test missing/busy third card, mixed batches, cancellation, restart and all E52 rungs. Require measurable wall gain, independent soak and safe sustained power/temperatures. Publish joules/token and each failing rung. Never infer qualification from TP2. |
 | E64 | Reprofile each topology. Independently vary expert budget, chunk, deferral, CPU workers, graph overlap, cache allocation and speculation where fit allows. Test interactions only between winners. Retain a change only on profiles that reproduce it. |

@@ -2,6 +2,14 @@
 
 What was read, what it established, and what is still open. Claims marked *primary* were verified against the artifact itself (checkpoint headers, config.json, this host). Claims marked *secondary* come from a vendor or community source and are cited so they can be re-checked; they were read, not reproduced.
 
+## Hyperflare on two and three cards
+
+Secondary, 2026-12-15. The [DeepSeek recipe](https://github.com/local-inference-lab/hyperflare-recipes/blob/45ed9aae7a1cc5d2a4de7cb9601e32f759ee9e02/docs/models/deepseek.md#L11-L53) supports TP2 with `--enable-offload`. Native TP3 splits each 2,304-wide expert into three 768-wide shards, pads eight attention output groups to nine and masks padded vocabulary logits. This does not make `--tp 3` valid in our SGLang launcher.
+
+The [community 1214 package](https://huggingface.co/local-inference-lab/DeepSeek-V4.1-Flash-1214-FLARE/blob/a2c7d05f9a891b403639a48fcc20bcb30a250c55/README.md) at `gb202` contains TP3 and TP4 deployments, **not TP2**. It names upstream revision `1589ebaa`, while E51 uses `8108c1f4`. Compare source file hashes before assuming equivalent inputs. Expert residency does not include the 188.8 GiB Engram tables. The publisher recommends ≥320 GiB host RAM for RAM Engram; our 246.8 GiB host starts with disk Engram.
+
+The publisher reports 407.4 tok/s at C1 and 1,917.9 aggregate at C16 for 128K on three **600 W** cards, RAM Engram and adaptive MTP-5. [Warmed sustained decode](https://github.com/local-inference-lab/llm-inference-bench/blob/13ffdf582ef271645a8b75fa7902ecf15f600c24/README.md#L428-L497) differs from client wall time. Neither those speeds nor 16 independent cold 128K requests are established on our 300 W cards. See [E68–E71](EXPERIMENTS.md#p6p10-protocols).
+
 ## Model: DeepSeek-V4.1-Flash
 
 Primary (`deepseek-ai/DeepSeek-V4.1-Flash@dba1be0a40aa45a94ad051997016db3960a90277`, `config.json` and shard headers):

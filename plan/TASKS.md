@@ -201,9 +201,13 @@ Work top to bottom. [Protocols](EXPERIMENTS.md#dual-profile-experiments) define 
 | T7.2 | E58: T3.8d / #6, 3b reversible arena swap then 3c cadence. | Only if benefit exceeds copy cost. |
 | T7.3 | E59: reprofile T3.57, skip empty handoffs, then kt per-rank prototype if justified. | Independent of a live-swap win. |
 | T7.4 | E60: profile remaining CPU/GPU hot paths, TK.3b and kernel candidates. | Best static or dynamic control. |
-| T7.5 | E61: retest DSpark separately; freeze release-worthy two-card recipe. | No speculation dependency for P8. |
-| T8.1 | E62: T4.1b / #5, reopen T3.22 only for the third owner. Validate power, replay and prototype one layer. | Frozen TP2 + T5.1 power clearance. |
-| T8.2 | E63: integrate third worker, explicit hardware selection, defaults, fit and safety tests, full gates. | E62 break-even; no silent fallback. |
+| T7.5 | E61: retest DSpark separately and record the strongest qualified SGLang + KT control. | Finish T7.1–4. A negative speculation result keeps drafts off. |
+| T7.6 | E68: test a separate Hyperflare TP2 offload build against that control. Freeze the winning two-card recipe, ladder and rollback instructions. | After T7.5. Retain the control if blocked, inconclusive or slower. |
+| T8.0a | E69: verify native Hyperflare TP3 fit and all-expert residency without speculation. | Frozen T7.6 result and T5.1 power clearance. |
+| T8.0b | E70: isolate adaptive verification, then vary NVMe Engram cache size. | T8.0a passes. Keep the baseline if neither wins. |
+| T8.0c | E71: qualify the best TP3 candidate independently, including four-agent coding, cancellation, recovery, power and soak. | After T8.0b. Record the first failed gate even if blocked earlier. |
+| T8.1 | E62: T4.1b / #5, reopen T3.22 for a third owner. Replay and prototype one layer. | Only for a documented Hyperflare blocker or measured shortfall the worker could address. Same TP2 freeze and power gates. |
+| T8.2 | E63: integrate and qualify TP2 + worker as a distinct topology. | E62 break-even; no silent fallback or native TP3 claim. |
 | T9.1 | E64: tune both, reprofile after each win. | Independent baselines. |
 | T9.2 | E65: T3.54 / T3.55 client mapping and coding comparison. | Same tasks on each profile. |
 | T9.3 | E66: T3.7 / #1 and newer SGLang comparison; revisit T3.51 only on reproduction. | Separate builds; no changes to qualified images. |
