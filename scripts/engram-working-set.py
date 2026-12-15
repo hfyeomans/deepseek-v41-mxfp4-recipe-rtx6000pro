@@ -166,10 +166,19 @@ class Hasher:
         )
 
     def pages(self, layer: int, rows: torch.Tensor) -> torch.Tensor:
-        """Distinct page ids (weight pages, then scale pages, disjoint ranges) the rows touch."""
-        w = (self.w_off[layer] + rows * self.dim) // PAGE
-        s = (self.s_off[layer] + rows * (self.dim // 32)) // PAGE
+        """Union of the pages touched, including the shared weight/scale boundary."""
+        w = row_pages(self.w_off[layer], self.dim, rows)
+        s = row_pages(self.s_off[layer], self.dim // 32, rows)
         return torch.unique(torch.cat([w, s]))
+
+
+def row_pages(base: int, width: int, rows: torch.Tensor) -> torch.Tensor:
+    start = base + rows * width
+    first = start // PAGE
+    if base % width == 0 and PAGE % width == 0:
+        return first
+    last = (start + width - 1) // PAGE
+    return torch.cat([first, last[last != first]])
 
 
 def lru_request_hits(touched: list[torch.Tensor], capacities_pages: list[int]) -> dict[str, dict]:
@@ -267,8 +276,9 @@ def main() -> int:
         for g in range(h.n - 1):
             col = flat_rows[:, g * h.heads:(g + 1) * h.heads].reshape(-1)
             by_col.append({"ngram": g + 2, "lookups": int(col.numel()), "distinct_rows": int(torch.unique(col).numel())})
-        pages = h.pages(li, uniq)
-        w_pages = int((pages < (h.s_off[li] // PAGE)).sum().item())
+        w_pages = torch.unique(row_pages(h.w_off[li], h.dim, uniq)).numel()
+        s_pages = torch.unique(row_pages(h.s_off[li], h.dim // 32, uniq)).numel()
+        distinct = len(seen_pages[li])
         layers_out.append({
             "layer_id": h.layer_ids[li],
             "shard": h.shards[li],
@@ -276,10 +286,10 @@ def main() -> int:
             "lookups": lookups,
             "distinct_rows": int(uniq.numel()),
             "distinct_rows_by_ngram": by_col,
-            "distinct_pages": int(pages.numel()),
+            "distinct_pages": distinct,
             "weight_pages": w_pages,
-            "scale_pages": int(pages.numel()) - w_pages,
-            "footprint_gib": pages.numel() * PAGE / GIB,
+            "scale_pages": s_pages,
+            "footprint_gib": distinct * PAGE / GIB,
             "rows_per_page_touched": uniq.numel() / max(1, w_pages),
             "lru_request_level": lru_request_hits(touched[li], caps),
         })

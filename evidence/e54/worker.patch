@@ -1,0 +1,20 @@
+diff --git a/python/sglang/srt/layers/engram.py b/python/sglang/srt/layers/engram.py
+index fe610cfe1..b33e42cbd 100644
+--- a/python/sglang/srt/layers/engram.py
++++ b/python/sglang/srt/layers/engram.py
+@@ -886,2 +886,5 @@ class _FileTable:
+         """Advise, then gather the rows into `out` (CPU work only)."""
++        if local.numel() > 256:
++            import resource
++            faults = resource.getrusage(resource.RUSAGE_THREAD).ru_majflt
+         self.prefetch(local, release_gil=release_gil)
+@@ -889,2 +892,4 @@ class _FileTable:
+         torch.index_select(self.scale, 0, local, out=out[1])
++        if local.numel() > 256:
++            logger.info("E54 %d %s %d faults %d", time.time_ns(), os.path.basename(self.path), local.numel(), resource.getrusage(resource.RUSAGE_THREAD).ru_majflt - faults)
+         return out
+@@ -942,2 +947,4 @@ class _FileTable:
+             n = local.numel()
++            if n > 256:
++                logger.info("E54 %d %s %d join_us %d", time.time_ns(), os.path.basename(self.path), n, (time.perf_counter() - t) * 1e6)
+             if w.shape[0] != n:
