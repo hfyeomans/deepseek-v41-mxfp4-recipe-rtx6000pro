@@ -105,7 +105,7 @@ Keep 4-bit experts but drop ~39% of them per layer (384 → ≈ 232) via calibra
 
 The hybrid calculator reserves 4 GiB per card at 95% utilisation, leaving 260.4 GiB versus 285.7 GiB needed. It places 91% of routed experts in VRAM and 1,444 experts (25.3 GiB, 0.40 GiB/token of DRAM reads) on the CPU. These are capacity estimates, not measured placement or performance.
 
-The 384 experts divide evenly by three. The 64 attention heads do not, which rules out an even three-way split in our SGLang path. [Hyperflare](../plan/RESEARCH.md#hyperflare-on-two-and-three-cards) changes the attention layout and compresses expert scales. Test its memory budget independently before considering TP2 plus a whole-expert worker. Confirm the 1,500 W supply, cabling, CPU power budget and thermal margin before sustained three-card work.
+The 384 experts divide evenly by three. The 64 attention heads do not, which rules out an even three-way split in our SGLang path. [Hyperflare](../plan/RESEARCH.md#hyperflare-on-two-and-three-cards) changes the attention layout and compresses expert scales. Test its memory budget independently before considering TP2 plus a whole-expert worker. Keep the 300 W limits and measure power and temperatures during the three-card soak.
 
 ## 5. What *does* fit two RTX PRO 6000 today
 

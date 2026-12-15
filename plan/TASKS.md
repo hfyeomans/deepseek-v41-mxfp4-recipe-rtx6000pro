@@ -189,7 +189,7 @@ Work top to bottom. [Protocols](EXPERIMENTS.md#dual-profile-experiments) define 
 
 | ID | Work | Dependency / handoff |
 |---|---|---|
-| T5.1 | E49: measure each directed PCIe link and simultaneous transfers. Pin the two host indices in `scripts/serve_config.py` and `serve-hybrid.sh`, including busy check, manifest, stress and power sampling. Test a nonadjacent pair and refusals. | Hardware present (#5). Confirm PSU/cabling before sustained three-card work, not a blocker for TP2. |
+| T5.1 | E49: measure each directed PCIe link and simultaneous transfers. Pin the two host indices in `scripts/serve_config.py` and `serve-hybrid.sh`, including busy check, manifest, stress and power sampling. Test a nonadjacent pair and refusals. | Hardware present (#5). |
 | T5.2 | E50: run `scripts/release-smoke.sh units`, then fresh 1017 TP2 controls with `serve --full`. Record driver, overlay, image, topology and cache state. | T5.1 pair selected; no competing downloads or inference. |
 | T5.3 | E51: stage 1214 in a separate Hub cache entry. Verify hashes, headers, index and the actual prompt/loader paths. | Metadata can overlap planning. Schedule bulk I/O outside timed runs. Keep 1017. |
 | T5.4 | E52: build fresh 1214 NLL anchors, rerun E50 and the ladder, verify coding quality. Update registry, `load-env.sh`, smoke defaults, goldens, CONFIG, README, PROVENANCE and generated benchmarks as one promotion. | T5.2 + T5.3. On failure keep 1017 and isolate the failing case. |
@@ -203,10 +203,10 @@ Work top to bottom. [Protocols](EXPERIMENTS.md#dual-profile-experiments) define 
 | T7.4 | E60: profile remaining CPU/GPU hot paths, TK.3b and kernel candidates. | Best static or dynamic control. |
 | T7.5 | E61: retest DSpark separately and record the strongest qualified SGLang + KT control. | Finish T7.1–4. A negative speculation result keeps drafts off. |
 | T7.6 | E68: test a separate Hyperflare TP2 offload build against that control. Freeze the winning two-card recipe, ladder and rollback instructions. | After T7.5. Retain the control if blocked, inconclusive or slower. |
-| T8.0a | E69: verify native Hyperflare TP3 fit and all-expert residency without speculation. | Frozen T7.6 result and T5.1 power clearance. |
+| T8.0a | E69: verify native Hyperflare TP3 fit and all-expert residency without speculation. | Frozen T7.6 result. Monitor power and temperature from the first run at 300 W/card. |
 | T8.0b | E70: isolate adaptive verification, then vary NVMe Engram cache size. | T8.0a passes. Keep the baseline if neither wins. |
 | T8.0c | E71: qualify the best TP3 candidate independently, including four-agent coding, cancellation, recovery, power and soak. | After T8.0b. Record the first failed gate even if blocked earlier. |
-| T8.1 | E62: T4.1b / #5, reopen T3.22 for a third owner. Replay and prototype one layer. | Only for a documented Hyperflare blocker or measured shortfall the worker could address. Same TP2 freeze and power gates. |
+| T8.1 | E62: T4.1b / #5, reopen T3.22 for a third owner. Replay and prototype one layer. | Only for a documented Hyperflare blocker or measured shortfall the worker could address. Same TP2 freeze, caps and monitoring as T8.0a. |
 | T8.2 | E63: integrate and qualify TP2 + worker as a distinct topology. | E62 break-even; no silent fallback or native TP3 claim. |
 | T9.1 | E64: tune both, reprofile after each win. | Independent baselines. |
 | T9.2 | E65: T3.54 / T3.55 client mapping and coding comparison. | Same tasks on each profile. |

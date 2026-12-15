@@ -15,7 +15,7 @@ Status vocabulary (same as TASKS.md): `done`, `ready`, `quiet-host`, `gpu-window
 | 5. Control and migration | Inventory all links, isolate two cards, repeat 1017 on driver 620, change only the checkpoint, then qualify 1214. Switch pins, release baselines and generated headline together only after the gates pass. |
 | 6. Shared work | Verify overlay capabilities, measure Engram page coverage and storage options separately, collect fresh 1214 routing and quality fixtures. Freeze a reproducible control. |
 | 7. Best two-card recipe | Test static then live placement, CPU stalls, kernels and speculation. Compare the best qualified SGLang + KT configuration with Hyperflare TP2 offload (E68). Freeze the two-card winner. |
-| 8. Three-card recipe | After power clearance, measure native Hyperflare TP3, isolate speculation and Engram caching, then qualify the full workload (E69–E71). Reopen the custom worker only for a measured gap or blocker. |
+| 8. Three-card recipe | After the TP2 freeze, measure native Hyperflare TP3 at 300 W/card, isolate speculation and Engram caching, then qualify the full workload (E69–E71). Reopen the custom worker only for a measured gap or blocker. |
 | 9. Advanced tuning | Retest transferable wins on both profiles, including long coding sessions. Keep an improvement specific to one profile local to it. |
 | 10. Release | Reproduce both profiles from clean installs; publish separate defaults, rungs, limitations, downgrade instructions and results. Defer history cleanup to this point. |
 
@@ -27,7 +27,7 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 
 | E | Name | Needs | Status | Result so far | Decision fed |
 |---|---|---|---|---|---|
-| E49 | Topology, power and isolation | T5.1 | partial | [Six directions 54.09–54.61 GB/s; two senders into card 2 share 54.46–54.60 GB/s](../evidence/e49/README.md) | Keep pair 0,1; power clearance before any three-card serve |
+| E49 | Topology, caps and isolation | T5.1 | done | [Six directions 54.09–54.61 GB/s; two senders into card 2 share 54.46–54.60 GB/s](../evidence/e49/README.md) | Keep pair 0,1. Measure sustained power and temperatures in P8. |
 | E50 | 1017 control | T5.2 | partial | [B at 262K × 4: C1/C2/C4 wall 58.61/82.93/118.05, 16K/32K 3.77/7.27 s, 96/101 MiB free. Absent facts 38/40 and 35/40 at 32K and 262K](../evidence/e50/README.md) | Exclude A and C (driver allocation errors). Repeat with host telemetry before 64K and 1214. Keep 219 and chunk 8192. |
 | E51 | 1214 pin, tensors and encoding | T5.3 | partial | [85 files verified, 48/48 shards readable in Docker, 96,085 tensor layouts match; literal marker prompt 19 vs 14 tokens](../evidence/e51/README.md) | Test live API and isolate encoder fix before promotion |
 | E52 | 1214 qualification | T5.4 | gpu-window | — | Pin or hold 1017 |
