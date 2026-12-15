@@ -32,6 +32,7 @@ refused in every profile except `developer`. `{repo}` in a value expands to the 
 """
 from __future__ import annotations
 
+import ast
 import glob
 import os
 import re
@@ -305,18 +306,10 @@ REGISTRY: tuple[Knob, ...] = (
          "WILLNEED; misses go through the mmap path and are inserted. 0 = off (measured as an experiment, not a flip).",
          sink=CONTAINER_ENV, container_name="SGLANG_DSV41_ENGRAM_ROW_CACHE_MB", evidence="evidence/t348/"),
     Knob("DECODER_SWA_BOUNDED_REPLAY", "flag", "0",
-         "E35-ii: run the layers after the last kv_source layer over each extend's tail (SGLang's "
-         "--enable-decoder-swa-bounded-replay). Exact at BOUNDED_REPLAY_TAIL=2560 rows (the 128-row SWA "
-         "window x the 20-row late-stack receptive field: every row decode can reach keeps its full window). "
-         "E35's 128-row variant read +39 % prefill at +1.13 nats/token (rejected); the exact tail is the "
-         "E35-ii experiment (projected +~20 % prefill at 0 nats). Needs the e35ii overlay branch (the "
-         "shrunk-forward abandon path). The flag refuses prompt-logprob requests, so the corpus NLL gate "
-         "crashes it - scripts/tf-score.py is the quality gate. 0 = off.",
+         "Off. The launcher refuses both variants: 128 rows lost accuracy and 2560 slowed prefill and failed on short extends.",
          sink=SERVER_ARG, evidence="evidence/e35-bounded-replay/, evidence/e35ii/"),
     Knob("BOUNDED_REPLAY_TAIL", "int", "2560",
-         "Rows of each extend the late layers run over under DECODER_SWA_BOUNDED_REPLAY (E35-ii). 2560 = "
-         "128 x (19 + 1), the full receptive field, so the replay is exact; 128 = E35's lossy variant "
-         "(the A/B comparator).",
+         "Inactive placeholder for historical manifests. Overriding the tail is refused (E53).",
          sink=CONTAINER_ENV, container_name="SGLANG_DSV41_BOUNDED_REPLAY_TAIL", evidence="evidence/e35ii/"),
     Knob("RUNTIME_EXPERT_MASK", "flag", "0",
          "T3.8d stage 2: with the expert-distribution recorder on (EXTRA_SERVER_ARGS --expert-distribution-recorder-mode stat, "
@@ -678,8 +671,51 @@ def warnings(r: dict[str, str], env: dict[str, str] | None = None) -> list[str]:
     return msgs
 
 
+def check_experiments(r: dict[str, str]) -> None:
+    # The experiment branches are independent. An env declaration alone does not
+    # mean the mounted worker or scheduler ever reads the value.
+    readers = {
+        'ENGRAM_ROW_CACHE_MB': 'layers/engram.py',
+        'ENGRAM_ADMISSION_PREFETCH': 'managers/scheduler.py',
+        'RUNTIME_EXPERT_MASK': 'eplb/expert_distribution.py',
+        'RUNTIME_EXPERT_MASK_DIR': 'layers/moe/runtime_expert_mask.py',
+    }
+    args = r['EXTRA_SERVER_ARGS'].split()
+    if (r['DECODER_SWA_BOUNDED_REPLAY'] == '1' or r['BOUNDED_REPLAY_TAIL'] != '2560'
+            or any(a.split('=')[0] == '--enable-decoder-swa-bounded-replay' for a in args)):
+        raise ConfigError('DECODER_SWA_BOUNDED_REPLAY and BOUNDED_REPLAY_TAIL: both replay variants rejected (E35/E35-ii)')
+    if int(r['ENGRAM_ROW_CACHE_MB']) < 0:
+        raise ConfigError('ENGRAM_ROW_CACHE_MB must be nonnegative')
+    if r['RUNTIME_EXPERT_MASK_DIR'] and (r['RUNTIME_EXPERT_MASK'] != '1' or any(c.isspace() for c in r['RUNTIME_EXPERT_MASK_DIR'])):
+        raise ConfigError('RUNTIME_EXPERT_MASK_DIR requires RUNTIME_EXPERT_MASK=1 and a path without spaces')
+    if r['RUNTIME_EXPERT_MASK'] == '1' and not re.search(
+            r'(?:^|\s)--expert-distribution-recorder-mode(?:=|\s+)stat(?:$|\s)', r['EXTRA_SERVER_ARGS']):
+        raise ConfigError('RUNTIME_EXPERT_MASK requires PROFILE=developer and --expert-distribution-recorder-mode stat')
+    extras = r['EXTRA_DOCKER_ENV'] + ' ' + r['EXTRA_DOCKER_ARGS']
+    for knob in (*readers, 'BOUNDED_REPLAY_TAIL'):
+        name = BY_NAME[knob].container_name
+        if name in extras:
+            raise ConfigError(f'Set {knob} directly, not {name} in EXTRA_DOCKER_*')
+        if r[knob] == BY_NAME[knob].default:
+            continue
+        if knob.startswith('ENGRAM_') and r['ENGRAM_FILE_PREFETCH'] != 'ahead':
+            raise ConfigError(f'{knob} requires ENGRAM_FILE_PREFETCH=ahead')
+        path = Path(r['OVERLAY_DIR']) / 'python/sglang/srt' / readers[knob]
+        try:
+            tree = ast.parse(path.read_bytes())
+        except (OSError, SyntaxError) as e:
+            raise ConfigError(f'{knob}: cannot check overlay reader in {path}: {e}') from None
+        if not any(isinstance(node, ast.Call) and (
+                ast.unparse(node.func) == f'envs.{name}.get' or
+                (ast.unparse(node.func) == 'os.environ.get' and node.args and
+                 isinstance(node.args[0], ast.Constant) and node.args[0].value == name))
+                for node in ast.walk(tree)):
+            raise ConfigError(f'{knob}: no reader in {path}. Select the experimental OVERLAY_DIR or leave it off (E53).')
+
+
 def guards(r: dict[str, str]) -> None:
     """Refuse combinations the evidence condemned (T3.16b / E34d / T3.29), each with an override."""
+    check_experiments(r)
     pair = re.fullmatch(r"(0|[1-9][0-9]*),([1-9][0-9]*)", r["TP_GPU_IDS"])
     if not pair or int(pair[1]) >= int(pair[2]):
         raise ConfigError("TP_GPU_IDS must be two distinct ascending host GPU indices, e.g. 0,1 or 0,2")

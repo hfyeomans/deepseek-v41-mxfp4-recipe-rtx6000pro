@@ -454,6 +454,28 @@ def test_shipped_profiles_match_registry() -> None:
     assert cp.returncode == 0 and cp.stdout.startswith("ok profiles developer qualified"), (cp.stdout, cp.stderr)
 
 
+def test_experiments_need_overlay_readers() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        srt = Path(tmp) / 'python/sglang/srt'
+        (srt / 'layers').mkdir(parents=True)
+        name = 'SGLANG_DSV41_ENGRAM_ROW_CACHE_MB'
+        (srt / 'environ.py').write_text(f'{name} = EnvInt(0)\n')
+        reader = srt / 'layers/engram.py'
+        reader.write_text(f'# envs.{name}.get()\n')
+        for knob, value in [('ENGRAM_ROW_CACHE_MB', '8192'), ('ENGRAM_ADMISSION_PREFETCH', '1'),
+                            ('BOUNDED_REPLAY_TAIL', '128'), ('DECODER_SWA_BOUNDED_REPLAY', '1'),
+                            ('RUNTIME_EXPERT_MASK', '1'), ('RUNTIME_EXPERT_MASK_DIR', '/tmp/mask')]:
+            p = launcher(['--print'], OVERLAY_DIR=tmp, **{knob: value})
+            assert p.returncode == 2 and knob in p.stderr, (knob, p.stderr)
+        reader.write_text(f'mb = envs.{name}.get()\n')
+        p = launcher(['--print'], OVERLAY_DIR=tmp, ENGRAM_ROW_CACHE_MB='128')
+        assert p.returncode == 0 and f'{name}=128' in p.stdout, p.stderr
+        for env in [dict(ENGRAM_ROW_CACHE_MB='-1'), dict(ENGRAM_FILE_PREFETCH='sync', ENGRAM_ROW_CACHE_MB='128'),
+                    dict(PROFILE='developer', EXTRA_DOCKER_ENV=f'{name}=128'),
+                    dict(PROFILE='developer', EXTRA_SERVER_ARGS='--enable-decoder-swa-bounded-replay')]:
+            assert launcher(['--print'], OVERLAY_DIR=tmp, **env).returncode == 2, env
+
+
 def test_overlay_reads_declared() -> None:
     if not (OVERLAY / "python/sglang").is_dir():
         print(f"     overlay {OVERLAY} not found (set OVERLAY_DIR); overlay read check skipped")

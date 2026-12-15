@@ -39,6 +39,7 @@ FIXED_NOW = 1_790_000_000.0  # 2026-09-21T...Z, any fixed instant
 
 def fake_collectors(**overrides):
     c = {
+        "boot_id": lambda: "test-boot",
         "git_state": lambda repo: {"sha": "a" * 40, "short": "aaaaaaaa", "branch": "main", "dirty": False, "dir": str(repo)},
         "docker_image_id": lambda tag: "sha256:" + "1" * 64,
         "docker_container": lambda name: {"name": name, "id": "c" * 64, "created": "2026-10-08T00:00:00Z", "image_id": "sha256:" + "1" * 64},
@@ -74,6 +75,8 @@ def test_hash_round_trip_and_tamper():
     with tempfile.TemporaryDirectory() as home:
         m = make_manifest(home)
         assert em.verify(m)
+        assert m.get('boot_id') == 'test-boot'
+        assert not em.verify({**m, 'boot_id': 'another-boot'})
         # key order and whitespace must not matter: a re-serialised manifest still verifies
         reordered = json.loads(json.dumps(dict(sorted(m.items(), reverse=True)), separators=(",", ":")))
         assert em.verify(reordered)

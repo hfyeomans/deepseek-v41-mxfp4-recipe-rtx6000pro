@@ -117,6 +117,13 @@ container writes it as root). An environment variable in an owned name family (`
 launch the default while the log claims the override; variables outside those families
 (`CUDA_VISIBLE_DEVICES`, `HF_TOKEN`) pass through untouched.
 
+**Experimental overlays (E53).** The shipped overlay has no readers for row caching,
+admission prefetch or live mask logging. `--print` and launch both refuse to enable them.
+Select the matching experimental `OVERLAY_DIR` first. Row cache and admission need
+`ENGRAM_FILE_PREFETCH=ahead`. Mask logging needs the `stat` recorder and a dump;
+`RUNTIME_EXPERT_MASK_DIR` only changes where that logger writes. A source check catches
+missing readers, not inactive runtime paths. Verify hits or emitted records before timing.
+
 <!-- generated: python3 scripts/serve_config.py markdown -->
 | knob | type | default | sink | doc | evidence |
 |---|---|---|---|---|---|
@@ -161,8 +168,8 @@ launch the default while the log claims the override; variables outside those fa
 | `ENGRAM_CHUNK_AHEAD` | flag | `1` | container-env | With ENGRAM_FILE_PREFETCH=ahead, the post-hasher break also hashes the chunked request's next prefill chunk and queues both tables' rows behind the current chunk's on the worker, so they land while this chunk's layers run instead of 0.3-0.6 s late after the next hasher on a cold page cache (T3.20 (c)). 0 = per-chunk fetch only (A/B comparator). | evidence/t320-engram-prefetch/chunk-ahead/ |
 | `ENGRAM_ADMISSION_PREFETCH` | flag | `0` | container-env | T3.49: when a request is admitted, hash its first prefill chunk's Engram rows and start their fetch on the shared worker, overlapping the queue wait / the decode in flight (chunk-ahead cannot hide chunk 0, the +1.7-3.1 s cold cost per request, E40). Advisory-only: a mismatch or a dropped fetch costs one extra worker fetch, never correctness. Needs the overlay's t349 admission slot. | evidence/t349/ |
 | `ENGRAM_ROW_CACHE_MB` | int | `0` | container-env | T3.48: MiB of user-space Engram row cache (264 B rows, ~22x denser than the page cache), split evenly across the two tables. Hits are served from RAM on the shared prefetch worker with no NVMe read and no WILLNEED; misses go through the mmap path and are inserted. 0 = off (measured as an experiment, not a flip). | evidence/t348/ |
-| `DECODER_SWA_BOUNDED_REPLAY` | flag | `0` | server-arg | E35-ii: run the layers after the last kv_source layer over each extend's tail (SGLang's --enable-decoder-swa-bounded-replay). Exact at BOUNDED_REPLAY_TAIL=2560 rows (the 128-row SWA window x the 20-row late-stack receptive field: every row decode can reach keeps its full window). E35's 128-row variant read +39 % prefill at +1.13 nats/token (rejected); the exact tail is the E35-ii experiment (projected +~20 % prefill at 0 nats). Needs the e35ii overlay branch (the shrunk-forward abandon path). The flag refuses prompt-logprob requests, so the corpus NLL gate crashes it - scripts/tf-score.py is the quality gate. 0 = off. | evidence/e35-bounded-replay/, evidence/e35ii/ |
-| `BOUNDED_REPLAY_TAIL` | int | `2560` | container-env | Rows of each extend the late layers run over under DECODER_SWA_BOUNDED_REPLAY (E35-ii). 2560 = 128 x (19 + 1), the full receptive field, so the replay is exact; 128 = E35's lossy variant (the A/B comparator). | evidence/e35ii/ |
+| `DECODER_SWA_BOUNDED_REPLAY` | flag | `0` | server-arg | Off. The launcher refuses both variants: 128 rows lost accuracy and 2560 slowed prefill and failed on short extends. | evidence/e35-bounded-replay/, evidence/e35ii/ |
+| `BOUNDED_REPLAY_TAIL` | int | `2560` | container-env | Inactive placeholder for historical manifests. Overriding the tail is refused (E53). | evidence/e35ii/ |
 | `RUNTIME_EXPERT_MASK` | flag | `0` | container-env | T3.8d stage 2: with the expert-distribution recorder on (EXTRA_SERVER_ARGS --expert-distribution-recorder-mode stat, developer profile), every recorder dump feeds the PR #2093 EMA hotness tracker and logs its mask's GPU share vs the static el8 mask. Log-only - the mask never remaps anything (the weight swap is stage 3). 0 = off. | evidence/t38d/ |
 | `RUNTIME_EXPERT_MASK_DIR` | str | `""` | container-env | Container path the live mask is appended to as JSONL per dump (T3.8d stage 2; empty = log only). | evidence/t38d/ |
 | `EXTRA_SERVER_ARGS` | str | `""` | launcher | Appended verbatim (word-split) to the sglang.launch_server command. |  |

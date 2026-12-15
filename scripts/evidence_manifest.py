@@ -190,6 +190,7 @@ def engram_residency(model_dir: str, snapshot: str) -> list[dict]:
 
 
 DEFAULT_COLLECTORS: dict[str, Callable[..., Any]] = {
+    "boot_id": lambda: Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
     "git_state": git_state, "docker_image_id": docker_image_id, "docker_container": docker_container,
     "gpu_state": gpu_state, "hsmp_sample": hsmp_sample, "meminfo": meminfo, "pressure": pressure,
     "engram_residency": engram_residency,
@@ -226,6 +227,7 @@ def collect(env: dict[str, str], *, container: str | None = None, collectors: di
         "bios": {"slot_declared": resolved["BIOS_SLOT"], "hsmp": attempt("hsmp", c["hsmp_sample"])},
         "gpus": attempt("gpus", lambda: [g for g in c["gpu_state"]() if str(g["index"]) in selected]),
         "kernel": platform.release(),
+        "boot_id": attempt("boot_id", c["boot_id"]),
         "box": {
             "note": "sampled when docker run returned, before the server loaded weights",
             "meminfo": attempt("meminfo", c["meminfo"]),

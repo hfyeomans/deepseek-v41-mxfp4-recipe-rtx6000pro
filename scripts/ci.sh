@@ -9,6 +9,7 @@ for f in "$ROOT"/evidence/*.json; do python3 -m json.tool "$f" >/dev/null; done
 python3 "$ROOT/scripts/test-checkpoint-budget.py"
 python3 "$ROOT/scripts/test-feasibility-calc.py"
 python3 "$ROOT/scripts/test-openai-client.py"
+python3 "$ROOT/scripts/tests/test_disconnect_abort.py"
 # kt-kernel buffer-lifetime tests run inside the recipe image (no GPU); skipped where docker/image is absent.
 python3 -m py_compile "$ROOT"/scripts/tests/*.py
 bash -n "$ROOT"/scripts/tests/*.sh
