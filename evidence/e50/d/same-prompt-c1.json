@@ -1,0 +1,53 @@
+{
+  "label": "",
+  "url": "http://127.0.0.1:8000",
+  "model": "dsv41-flash-hybrid",
+  "concurrency": 1,
+  "max_tokens": 96,
+  "seed": 0,
+  "pass": true,
+  "same_prompt": true,
+  "flush_cache": true,
+  "rows_identical": null,
+  "min_pairwise_row_prefix": null,
+  "references": {
+    "Explain, in three short paragraphs, why the sky appears blue during the day and red at sunset.": {
+      "text": "Sunlight contains all colors of visible light, but they don't all travel through the atmosphere the same way. Air molecules are much smaller than the wavelength of visible light, so they scatter short wavelengths (blue and violet) far more strongly than long ones (red and orange)\u2014a process called Rayleigh scattering. This scattered blue light bounces around the sky and reaches your eyes from every direction, making the sky look blue. (Violet is scattered even more, but our eyes are",
+      "completion_tokens": 96,
+      "ttft_s": 0.17049214500002563,
+      "total_s": 1.5775676349985588,
+      "wall_s": 1.5776794619996508,
+      "finish_reason": "length",
+      "gibberish": 0.05063291139240506
+    }
+  },
+  "slots": [
+    {
+      "slot": 0,
+      "prompt": "Explain, in three short paragraphs, why the sky appears blue during the day and red at sunset.",
+      "exact": true,
+      "prefix_chars": 486,
+      "ref_chars": 486,
+      "conc_chars": 486,
+      "gibberish": 0.05063291139240506,
+      "ok": true,
+      "concurrent": {
+        "text": "Sunlight contains all colors of visible light, but they don't all travel through the atmosphere the same way. Air molecules are much smaller than the wavelength of visible light, so they scatter short wavelengths (blue and violet) far more strongly than long ones (red and orange)\u2014a process called Rayleigh scattering. This scattered blue light bounces around the sky and reaches your eyes from every direction, making the sky look blue. (Violet is scattered even more, but our eyes are",
+        "completion_tokens": 96,
+        "ttft_s": 0.15468444299767725,
+        "total_s": 1.5519229419987823,
+        "wall_s": 1.5520804179977858,
+        "finish_reason": "length",
+        "gibberish": 0.05063291139240506
+      }
+    }
+  ],
+  "evidence": {
+    "tool": "verify-batch-consistency.py",
+    "recorded_utc": "2026-12-15T02:46:39Z",
+    "manifest_hash": "bd8bcef8e214862b086f3d6e51b9a173472d88d4c6bf360cdec13a5252bcf14d",
+    "manifest_file": "manifest.json",
+    "container_check": "match",
+    "container_id": "8149dcb9939cb375666c9c1a535e235b0fefd862cf709024d5b2abb6f8a1d4fc"
+  }
+}

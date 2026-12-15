@@ -1,0 +1,86 @@
+{
+  "url": "http://127.0.0.1:8000",
+  "model": "dsv41-flash-hybrid",
+  "dataset": "~/.cache/dsv41-recipe/humaneval/HumanEval.jsonl.gz",
+  "dataset_sha256": "b796127e635a67f93fb35c04f4cb03cf06f38c8072ee7cee8833d7bee06979ef",
+  "n_problems": 164,
+  "method": "chat completion, greedy (temperature 0), one sample, thinking off, last fenced block (+ dataset prompt when the block lacks the entry point) run against check() in a no-network container",
+  "generate": {
+    "wall_s": 535.6148468939973,
+    "n": 164,
+    "concurrency": 1,
+    "max_tokens": 4096,
+    "seed": 0,
+    "temperature": 0.0,
+    "thinking": false,
+    "median_reasoning_chars": 0.0,
+    "median_decode_tps": 64.96695390739492,
+    "min_decode_tps": 61.66550902769595,
+    "max_decode_tps": 67.05393072106293,
+    "median_ttft_s": 0.3992734974999621,
+    "max_ttft_s": 0.8334672070013767,
+    "median_completion_tokens": 161.5,
+    "total_completion_tokens": 30355,
+    "finish_reasons": {
+      "stop": 164
+    },
+    "modes": {
+      "full-function": 164,
+      "completion": 0
+    }
+  },
+  "timestamp": "2026-12-14T22:31:22-0500",
+  "evidence": {
+    "tool": "bench-humaneval.py",
+    "recorded_utc": "2026-12-15T03:31:22Z",
+    "manifest_hash": "96b42cccdc7f59dd5fc3bb0988d540c6483afc3f34377256c8f8a9bfe2fe959b",
+    "manifest_file": "manifest.json",
+    "container_check": "match",
+    "container_id": "381371841a6c2b5d3ab732bcdfe70d3e55f59a396727a917bb445065b77b6be4"
+  },
+  "score": {
+    "image": "dsv41-kt:recipe",
+    "timeout_s": 20.0,
+    "n": 164,
+    "passed": 160,
+    "failed": [
+      32,
+      132,
+      140,
+      145
+    ],
+    "pass_at_1": 0.975609756097561,
+    "mlx_stream_fails": {
+      "ids": [
+        32,
+        83,
+        132,
+        140,
+        145,
+        163
+      ],
+      "ours_passed": [
+        83,
+        163
+      ]
+    },
+    "excluding_mlx_stream_fails": {
+      "n": 158,
+      "passed": 158
+    },
+    "failed_detail": {
+      "32": [
+        "AssertionError"
+      ],
+      "132": [
+        "AssertionError"
+      ],
+      "140": [
+        "AssertionError: This prints if this assert fails 3 (good for debugging!)"
+      ],
+      "145": [
+        "AssertionError"
+      ]
+    }
+  }
+}

@@ -14,7 +14,11 @@ Local observations for immutable profiles on this host. Nothing here is a univer
 
 [E50, December 15](../evidence/e50/README.md) reproduced the 262K × 4 result with GPU 2 excluded. C1/C2/C4 wall throughput was **58.61 / 82.93 / 118.05 tok/s**. Fresh 16K/32K prompts took **3.77 / 7.27 s** to first token. Stress left only **96 / 101 MiB free**. Older stress logs subtracted used from total, which includes driver-reserved memory. Compare peak used to peak used, not those historical estimates to `memory.free`.
 
-These numbers come from launch B alone. It correctly rejected missing facts in 38/40 short and 35/40 long prompts. [Launch C](../evidence/e50/README.md#launch-c-exclude-from-promotion) passed the application checks but failed host health during stress. Exclude it from the 1214 comparison.
+Those numbers come from launch B alone. It correctly rejected missing facts in 38/40 short and 35/40 long prompts. [Launch C](../evidence/e50/README.md#launch-c-exclude-from-promotion) passed the application checks but failed host health during stress. Exclude it from the 1214 comparison.
+
+## 1214 migration trial (driver 620, TP2)
+
+[Two clean launches per checkpoint](../evidence/e52/README.md) put 1214 within 3% of 1017 on 262K × 4 wall decode and fresh-prompt TTFT. C1/C4 wall went from 58.78/118.42 to 59.26/119.45 tok/s. HumanEval went from 158 to 160 of 164 at both loads. The 64K × 4 run had roughly half the Engram residency on 1214 and slower prefill. Keep that comparison separate from the default and the generated headline.
 
 ## Headline — qualified rungs of the V4.1-Flash hybrid (generated, 2026-10-10)
 

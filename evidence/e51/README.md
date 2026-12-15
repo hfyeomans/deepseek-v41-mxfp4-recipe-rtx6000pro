@@ -28,3 +28,7 @@ The literal case renders the same text. The reference preserves which markers ca
 On 1017, E50 launch A (`db212dbb82c2`), `/v1/tokenize` reproduced the table above, and `/v1/chat/completions` reported the same counts as `/v1/tokenize`. Send `reasoning_effort: 0.5` for encoder budget 50. Sending the integer `50` directly to `/v1/tokenize` returned HTTP 400. The live `high` IDs match the reference at 50, not 75.
 
 Using the literal text above as a tool result after `get_weather` for Lisbon gave 77 reference tokens vs 71 live. The live IDs include the same three control IDs. There are also differences outside the markers, so check the full sequence after the repair. A separate streamed request assembled two distinct calls with valid `city` arguments (Lisbon and Oslo), `finish_reason=tool_calls` and `[DONE]`. A 128 × 128 solid red PNG returned “red” twice. This is a transport smoke, not a vision benchmark. Repeat against unchanged 1214 before isolating the encoder change.
+
+## Live 1214 reproduced the same differences
+
+[E52 A](../e52/a/api.json) reproduced all five comparisons on the unchanged overlay, including the 19/14 literal and 77/71 tool-result counts. The two streamed calls completed with distinct IDs and correct arguments. The image response identified red. Changing weights alone neither caused nor repaired the encoder discrepancy. Keep the existing effort tiers fixed when testing the separate encoder trial.

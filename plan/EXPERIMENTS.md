@@ -26,6 +26,8 @@ Use the [local 1214 snapshot](../docs/CONFIG.md#using-a-cached-checkpoint) at `8
 
 ### E52 — Should 1214 replace 1017?
 
+**Promote on parity.** The 5% improvement target applies to optimizations, not this migration. Require the same correctness and stability gates and no repeatable regression over 5% in the matched workloads. Investigate outliers with reversed launch order and fresh prompts at comparable Engram residency. Keep the original results visible. Separate any pre-existing encoder defect from a change caused by the new checkpoint.
+
 The local pins live on **different NVMe drives**. Treat load time, cache misses and cold TTFT as end-to-end observations. Match storage and residency before attributing a difference to weights alone.
 
 Change only `HF_MODEL_DIR` and `SNAPSHOT` from E50. Score `scripts/nll-score.py --corpus scripts/fixtures/nll-corpus` three times with separate output directories; freeze one independent 1214 reference and require the other two to reproduce it. Set both `BASELINE_CORPUS` and `IDENTITY_CORPUS` to that reference for new smokes. Compare cross-weight NLL descriptively. Repeat E50 plus 512K × 1 and 1M × 1 (`MAX_RUNNING_REQUESTS=1 MEM_FRACTION_STATIC=0.962`, matching `--slots 1 --context`); stop at first failed rung. Compare greedy 164-task HumanEval (1017: 158, investigate >2 lost or new systematic failures), 40 absent-fact probes at each of 32K/262K, fixed C1/C4 code tasks, completion time and tool success. Keep 1017 on unresolved quality or >5% speed regressions. Repeat the promoted default without overrides.

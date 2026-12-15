@@ -55,3 +55,7 @@ Case 07 gave a number at both lengths. Cases 28 and 33 did so only at 262K. The 
 The [VRAM query](c/stress-kv.json) recorded a timeout 4 ms after the first kernel message. The surrounding successful samples were 16.24 s apart, both with 100 / 165 MiB free. The [power trace](c/telemetry-gap.csv) also paused (timestamps UTC−5), while the server kept logging prefill batches. This does not establish that VRAM ran out or that the sampler caused the allocation failure. Repeat the unchanged control with host memory and allocation pressure recorded. Keep both A and C out of the speed comparison.
 
 **External interference confirmed, causality unresolved.** A concurrent hardware audit called `cuInit` and queried peer capabilities. Its output file was created at 02:23:56.181 UTC and last written at 02:24:10.900 UTC, 44 ms after the first kernel error. Those file times bracket the query, not individual driver calls. The journal identifies no allocating process. The overlap alone disqualifies C under the quiet-host rule. It does not explain launch A.
+
+## Launch D completed the control
+
+[D](d/gates.txt) and [64K × 4](64k/gates.txt) passed the full smoke and host checks with uninterrupted stress telemetry. D reproduced B within 1% on wall decode at C1, C2 and C4, but C1 p95 stream gaps varied from 18.49 to 24.58 ms. Use B and D together for the [1214 comparison](../e52/README.md). No other agent ran a known concurrent GPU probe during these repeats.
