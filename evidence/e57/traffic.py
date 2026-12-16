@@ -71,13 +71,15 @@ def mixed(path, cases):
                 prompt = make_prompt(n, random.Random(5720+n+i))
                 flush(URL)
                 start = time.monotonic()
-                job = pool.submit(chat_stream, URL, MODEL, [{'role': 'user', 'content': cases[4*i]}],
+                # The longer review prompts can still be prefilling at 1.25 s.
+                job = pool.submit(chat_stream, URL, MODEL, [{'role': 'user', 'content': cases[4*i+2]}],
                                   max_tokens=192, extra={'min_tokens': 192, 'ignore_eos': True})
                 time.sleep(1.25)
                 delay = time.monotonic() - start
                 r = chat_stream(URL, MODEL, [{'role': 'user', 'content': prompt}], max_tokens=1)
                 peer = job.result()
-                assert peer.ttft_s < delay < peer.total_s and peer.completion_tokens == 192
+                assert peer.ttft_s < delay < peer.total_s and peer.completion_tokens == 192, (
+                    peer.ttft_s, delay, peer.total_s, peer.completion_tokens)
                 assert r.prompt_tokens > 8192 and r.completion_tokens == 1 and r.text
                 gaps = sorted(peer.stream_gaps_ms)
                 rows.append(dict(pair=i, target=n, delay_s=delay, prompt_tokens=r.prompt_tokens,
