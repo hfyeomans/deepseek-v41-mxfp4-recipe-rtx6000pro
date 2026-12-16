@@ -37,6 +37,7 @@ values to release cached pages from the correct shards. The last two variables s
 1017 numerical references if you run `release-smoke.sh`.
 
 ```bash
+unset ENGRAM_PACKED_DIR
 export HF_MODEL_DIR=/models_engrams/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash-1017
 export SNAPSHOT=1bae0e1088993b9b82de08f59de5be5a34e42170
 export BASELINE_CORPUS="$PWD/evidence/t1017/nll/baseline"
@@ -50,6 +51,26 @@ repository into `hub/blobs/xx/<hash>`, it also mounts the selected revision's sh
 read-only at `/blobs/xx/<hash>`. It never needs the whole Hub cache. A missing shared file
 fails the launch. To return to 1214, stop the server, run
 `unset HF_MODEL_DIR SNAPSHOT BASELINE_CORPUS IDENTITY_CORPUS` and launch again.
+
+## Packed Engram on Flash-1214
+
+For frequent cold code prompts at 262K × 4, [packing each row with its scale](../evidence/e55/repeat/README.md) saved 9–12% to first token. Warm edits alone saved about 1%. Leave `ENGRAM_PACKED_DIR` unset if space is tight or your workload spends most of its time generating tokens.
+
+Reserve **195.32 GiB extra** on local NVMe. Keep the original checkpoint. Use overlay patch 0064 or later with the same image. Build once with the server stopped (333 s here). For a nonstandard Hub cache, append `--snapshot "$HF_MODEL_DIR/snapshots/8108c1f477ea07125394e8be834696f6f9b13cfe"` to the build or verify command.
+
+```bash
+python3 scripts/packed_engram.py build "$HOME/.cache/dsv41-recipe/engram-1214-v1"
+```
+
+For each launch, use the same environment for the server, readiness and benchmarks:
+
+```bash
+export ENGRAM_PACKED_DIR="$HOME/.cache/dsv41-recipe/engram-1214-v1"
+bash scripts/serve-hybrid.sh
+python3 scripts/wait-ready.py
+```
+
+The builder checks both source hashes and reads back both outputs before publishing the directory. Launch checks the layout and local file identities without hashing hundreds of GiB again. To audit all bytes, run `python3 scripts/packed_engram.py verify "$ENGRAM_PACKED_DIR"`. A missing or stale cache stops launch. Build into a new directory or **stop the server, run `unset ENGRAM_PACKED_DIR` and relaunch** to read the original files.
 
 ## Profiles (T3.24a)
 

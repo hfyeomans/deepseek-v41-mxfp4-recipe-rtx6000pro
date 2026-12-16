@@ -169,6 +169,8 @@ Why here: the 2-GPU verdict is a bandwidth budget. Every offload design is bound
 
 **Put bytes that travel together on the same page.** Each Engram lookup needs 256 bytes of weights and 8 bytes of scales. The checkpoint stores them far apart. [E55f](../evidence/e55/storage.md) put 15 complete rows on each 4 KiB page. That cut the workload from 89.6 to 48.7 GiB of reads and still let Linux reuse pages on the next edit. Direct I/O read only 20.9 GiB but bypassed that reuse. It lost every warm edit. Double buffering left the page layout untouched and saved no measurable time.
 
+**Separate a new prompt from a cold file.** [Packed qualification](../evidence/e55/repeat/README.md) saved 9–12% on cold prompts but only about 1% on warm edits. After stress, 35–36% of the packed files were already in RAM and standard 32K TTFT was almost unchanged. Clearing the prefix cache forces fresh model work. It does not force fresh disk reads. Measure residency on the files the worker actually reads, which can differ from the files the loader checks.
+
 | Topic | ★ | Read | Look at here |
 |---|---|---|---|
 | DRAM bandwidth: channels × width × MT/s; why 8 × DDR5-6400 is ~410 GB/s theoretical and ~250–300 achievable; STREAM | ★★ | John McCalpin's STREAM page (cs.virginia.edu/stream); Kingston KF564R32-32 datasheet for the DIMMs installed | E1/E1b; `docs/HARDWARE.md` memory table |

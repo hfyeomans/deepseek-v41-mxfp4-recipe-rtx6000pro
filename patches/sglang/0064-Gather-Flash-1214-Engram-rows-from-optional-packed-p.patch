@@ -1,0 +1,66 @@
+From 396feb892203fca8205475bfd0f0d151ff4c9180 Mon Sep 17 00:00:00 2001
+From: hank <hank@localhost>
+Date: Wed, 16 Dec 2026 09:44:45 -0500
+Subject: [PATCH 64/64] Gather Flash-1214 Engram rows from optional packed
+ pages (E55f)
+
+---
+ python/sglang/srt/environ.py       |  1 +
+ python/sglang/srt/layers/engram.py | 25 +++++++++++++++++++++++++
+ 2 files changed, 26 insertions(+)
+
+diff --git a/python/sglang/srt/environ.py b/python/sglang/srt/environ.py
+index bcca51703..72d842889 100644
+--- a/python/sglang/srt/environ.py
++++ b/python/sglang/srt/environ.py
+@@ -1454,6 +1454,7 @@ class Envs:
+     # the served model path is not the snapshot directory.
+     SGLANG_DSV41_ENGRAM_HOST_TABLE_LAYOUT = EnvStr("auto")
+     SGLANG_DSV41_ENGRAM_FILE_DIR = EnvStr("")
++    SGLANG_DSV41_ENGRAM_PACKED_DIR = EnvStr("")
+     # How the file layout fetches rows (recipe T3.20 / E36): "ahead" advises and
+     # gathers every Engram layer's rows on that table's worker thread from one
+     # break right after the hasher (the ids are known before layer 0), so each
+diff --git a/python/sglang/srt/layers/engram.py b/python/sglang/srt/layers/engram.py
+index 38bfda068..36936dc07 100644
+--- a/python/sglang/srt/layers/engram.py
++++ b/python/sglang/srt/layers/engram.py
+@@ -786,6 +786,22 @@ class _FileTable:
+         self.w_lo, self.s_lo = w_lo, s_lo
+         self.weight = raw[w_lo : w_lo + rows * self.dim].view(torch.float8_e4m3fn).view(rows, self.dim)
+         self.scale = raw[s_lo : s_lo + rows * self.scale_cols].view(torch.float8_e8m0fnu).view(rows, self.scale_cols)
++        # Leave the parameters on the original shard for loader checks. Only
++        # the gather reads the launcher's verified, read-only E55f cache.
++        self.packed_dir = envs.SGLANG_DSV41_ENGRAM_PACKED_DIR.get()
++        if self.packed_dir:
++            path = os.path.join(self.packed_dir, os.path.basename(self.path) + ".packed")
++            with open(path, "rb") as f:
++                if (self.dim != 256 or self.scale_cols != 8 or mmap.PAGESIZE != 4096
++                        or os.fstat(f.fileno()).st_size != ((self.total_rows + 14) // 15) * 4096):
++                    raise ValueError(f"invalid packed Engram layout: {path}")
++                self.mm = mmap.mmap(f.fileno(), 0, flags=mmap.MAP_SHARED, prot=mmap.PROT_READ)
++            self.mm.madvise(mmap.MADV_RANDOM)
++            raw = torch.frombuffer(self.mm, dtype=torch.uint8)
++            self.base_addr = raw.data_ptr()
++            self.packed_w = raw.view(torch.float8_e4m3fn).view(-1, 256)
++            self.packed_s = raw.view(torch.float8_e8m0fnu).view(-1, 8)
++            logger.info("packed Engram layer=%d path=%s", layer_id, path)
+         self.mode = envs.SGLANG_DSV41_ENGRAM_FILE_PREFETCH.get()
+         if self.mode not in ("ahead", "sync", "pool"):
+             raise ValueError(
+@@ -889,6 +905,15 @@ class _FileTable:
+         out: tuple[torch.Tensor, torch.Tensor],
+     ) -> tuple[torch.Tensor, torch.Tensor]:
+         """Advise, then gather the rows into `out` (CPU work only)."""
++        if self.packed_dir:
++            # Each 4 KiB page carries 15 global rows, then their scales at byte 3840.
++            rows = local + self.row_start
++            page = rows // 15
++            slot = rows - page * 15
++            self._advise((torch.unique(page) * 4096).tolist(), release_gil)
++            torch.index_select(self.packed_w, 0, page * 16 + slot, out=out[0])
++            torch.index_select(self.packed_s, 0, page * 512 + 480 + slot, out=out[1])
++            return out
+         self.prefetch(local, release_gil=release_gil)
+         torch.index_select(self.weight, 0, local, out=out[0])
+         torch.index_select(self.scale, 0, local, out=out[1])

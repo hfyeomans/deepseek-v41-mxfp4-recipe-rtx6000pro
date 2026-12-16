@@ -1,8 +1,8 @@
 # E55f: packing weights with scales cut cold TTFT by 9%
 
-**Take packed rows into qualification for E55g. Keep E54 as the launcher default.** Packing beat mmap on all 48 matched requests across two launch pairs, including all 12 warm edits. Direct reads almost tied on cold prompts without the extra 195.32 GiB of disk space, but lost on all 12 warm edits. Double buffering worked with CUDA graphs and gave no repeatable speedup.
+**Packed rows won the screen and [qualified for E55g](repeat/README.md). Keep E54 as the launcher default.** Packing beat mmap on all 48 matched requests across two launch pairs, including all 12 warm edits. Direct reads almost tied on cold prompts without the extra 195.32 GiB of disk space, but lost on all 12 warm edits. Double buffering worked with CUDA graphs and gave no repeatable speedup.
 
-This is a prefill result. We saw no consistent decode gain. Before shipping packed rows, bind the cache to the checkpoint and layout, verify its contents, publish it atomically and test missing, stale and interrupted builds. Keep ordinary mmap usable without a build. Repeat the [qualification gates](../../plan/EXPERIMENTS.md#dual-profile-experiments) on a clean candidate without the test hooks. The current size check alone cannot detect a wrong file of the right length.
+This is a prefill result. We saw no consistent decode gain. The screen checked file size alone. For actual use, follow the [verified build and launch instructions](../../docs/CONFIG.md#packed-engram-on-flash-1214) instead of using the diagnostic patches below.
 
 ## Packing won even after charging for the original prompt
 
@@ -36,7 +36,7 @@ Direct transferred the fewest bytes, but warm edits still required about 275K pa
 
 ## Decode stayed within the screen's 5% limits
 
-Each cell shows wall / summed stream tok/s across three 256-token trials. Gaps are median p95 milliseconds. Packed 1 came closest to the limit: C4 gaps increased 4.5%. Check this again during qualification.
+Each cell shows wall / summed stream tok/s across three 256-token trials. Gaps are median p95 milliseconds. Packed 1 came closest to the limit: C4 gaps increased 4.5%. [Both qualification pairs](repeat/README.md#four-agent-streaming-gaps-stayed-inside-the-5-limit) instead recorded shorter C4 gaps.
 
 | Launch | C1 | C2 | C4 | Gaps C1/C2/C4 |
 |---|---:|---:|---:|---:|

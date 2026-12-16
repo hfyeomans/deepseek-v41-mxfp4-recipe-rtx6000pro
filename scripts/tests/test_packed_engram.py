@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Small real shard pair: reject wrong bytes and never publish one layer alone."""
 import hashlib
 import json

@@ -21,6 +21,10 @@ A measured answer to "can two RTX PRO 6000 Blackwell 96 GB serve DeepSeek-V4.1-F
 
 The bytes are read from the shard headers of `deepseek-ai/DeepSeek-V4.1-Flash@dba1be0a…` ([`evidence/budget-upstream-bf16fp8.json`](evidence/budget-upstream-bf16fp8.json)); the placement math is [`scripts/feasibility-calc.py`](scripts/feasibility-calc.py). The routed experts are **already MXFP4** in the upstream checkpoint (268.9 GiB); NVIDIA's NVFP4 re-quantization is 15.8 GiB *larger*. The 262K context itself is trivial — the source document was right about that and wrong about the model size (its "~151 GB backbone" is DeepSeek-**V4**-Flash).
 
+### Faster cold prompts on TP2
+
+[Packed Engram](docs/CONFIG.md#packed-engram-on-flash-1214) puts each weight row and its scale on the same NVMe page. In [two repeat comparisons](evidence/e55/repeat/README.md), cold 32K code prompts reached the first token in **7.03 s instead of 7.64–7.96 s**. It costs 195.32 GiB of extra disk space and gave no consistent decode gain. The default reads the original checkpoint with no extra build.
+
 ### Adaptive workload-aware prefetch
 
 **Phase 6 candidate for TP2.** When four agents are generating and a fifth submits a long prompt, the proposed policy starts reading that prompt’s first chunk of Engram rows from NVMe while it waits for a slot. If a slot is free, the prompt starts normally. The goal is a faster first token for the waiting agent without longer pauses for the other four.
