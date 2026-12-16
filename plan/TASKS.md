@@ -195,8 +195,9 @@ Work top to bottom. [Protocols](EXPERIMENTS.md#dual-profile-experiments) define 
 | T5.4 | E52: build 1214 NLL anchors, qualify the ladder and verify coding quality. Update registry, `load-env.sh`, smoke defaults, goldens, CONFIG, README, PROVENANCE and generated benchmarks. Rerun without overrides. | T5.3. Only 1214 correctness, stability and capacity gate migration. |
 | T6.1 | E53: validate experimental knobs against the mounted overlay, freeze task scoring and missing-fact fixtures. | Before trusting any optimized arm. |
 | T6.2 | E54: repair page spans in `scripts/engram-working-set.py` and overlay; export patch, compare to current mmap. | T6.1. |
-| T6.3 | E55: isolate T3.48/49/50, resident scales, aligned reads and graph-compatible staging. | T6.2 control. |
-| T6.4 | E56: record 1214 routes; fit maps and reserve unseen families before tuning. | Freeze shared control. |
+| T6.3 | E55a–c: scales, row cache, unconditional admission. Then E55d: preserve warm Engram during load (T3.50), E55e: verified eviction and pressure, E55f: aligned reads, repacking and graph-compatible staging. | T6.2 control. Record a decision for each arm. |
+| T6.3g | **E55g required:** measure workload-aware admission on the winning storage path. Start with a full-queue-only policy. Publish the decision even if the control wins. | After E55f, regardless of the pressure result. |
+| T6.4 | E56: record 1214 routes; fit maps and reserve unseen families before tuning. | T6.3g readout and shared control frozen. |
 | T7.1 | E57: serve el8 vs balanced static placement. | T6.4. |
 | T7.2 | E58: T3.8d / #6, 3b reversible arena swap then 3c cadence. | Only if benefit exceeds copy cost. |
 | T7.3 | E59: reprofile T3.57, skip empty handoffs, then kt per-rank prototype if justified. | Independent of a live-swap win. |

@@ -33,7 +33,11 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 | E52 | 1214 qualification | T5.4 | done | [All four rungs passed. HumanEval 160/164 at both loads. Clean 262K × 4 C1/C4 wall 59.08/118.58 tok/s, 16K/32K TTFT 3.74/7.28 s.](../evidence/e52/README.md) | Use 1214 with patch 0062 as the TP2 control. |
 | E53 | Capability and workload checks | T6.1 | done | [Six overlays checked. C4 dropped to three within 0.7 s. Code 4/4 at C1 and C4, missing keys 4/4, present 3/4.](../evidence/e53/README.md) | Reject inert controls. Keep the missed positive in the paired test. |
 | E54 | Complete Engram page coverage | T6.2 | done | [Fresh 32K prefill +29–32% standard, +19–22% repository after cold starts. Post-stress 16K/32K: 4,524/4,602 tok/s at 3.55/6.95 s.](../evidence/e54/README.md) | Use patch 0063 as the mmap control. Decode unchanged within tolerance. |
-| E55 | Scales, cache, admission and direct reads | T6.3 | partial | [Scales saved 0.51–0.54 s on the first 16K. Cache lost 4.3–4.4% on fresh prompts.](../evidence/e55/README.md) [Early reads cut queued TTFT 2–4% but slowed all idle prompts.](../evidence/e55/admission.md) | Keep E54. Next: preserve warm Engram through load, verify targeted eviction, compare aligned reads, repacking and staging. Revisit queue-only reads under pressure. |
+| E55a–c | Scales, cache and admission | T6.3 | done | [Scales saved 0.51–0.54 s on the first 16K. Cache lost 4.3–4.4% on fresh prompts.](../evidence/e55/README.md) [Early reads cut queued TTFT 2–4% but slowed all idle prompts.](../evidence/e55/admission.md) | Keep E54. |
+| E55d | Preserve warm Engram through load | T6.3 | gpu-window | — | Compare non-Engram shard release during load with cleanup at ready. |
+| E55e | Verified eviction and pressure | T6.3 | gpu-window | — | Separate warm edits from genuine misses. |
+| E55f | Aligned reads, repacking and staging | T6.3 | gpu-window | — | Select the storage control for E55g. |
+| E55g | Workload-aware admission | T6.3g | gpu-window | — | Required after E55f and before E56. Test full-queue-only prefetch against off, including idle and partial loads. |
 | E56 | Routing and static placement | T6.4 | gpu-window | — | Freeze held-out maps |
 | E57 | Static two-card coding map | T7.1 | gpu-window | — | General or workload-specific |
 | E58 | Runtime placement | T7.2 | gpu-window | — | Pay for swaps or stay static |
