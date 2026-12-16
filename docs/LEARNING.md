@@ -208,6 +208,10 @@ Why here: "honest statistics" is in the goal. Every claim in `docs/BENCHMARKS.md
 
 **A routing win can depend on what you ask.** In [E56](../evidence/e56/README.md), moving popular coding experts to GPU nearly halved CPU routes on new code reviews but almost doubled them on math with thinking enabled. With a fixed GPU budget, each promotion displaces another expert. Score each workload separately and count layers that still need the CPU: moving five of six selections onto the GPU can leave a layer waiting on the sixth. Only a live comparison can tell how much of that wait overlaps GPU work.
 
+**Measure completed work as well as token speed.** [E57](../evidence/e57/README.md) made every fixed-length four-way coding batch faster with both specialist maps. Neither finished HumanEval generation faster. A user choosing “coding” would get the same map for a long review, a short function and a tool loop. Compare verified tasks per hour on mixed sessions before exposing a preset. Charge the time for retries, empty answers and every placement change.
+
+**Moving bytes and changing the router must happen together.** In [E58](../evidence/e58/README.md) a negative control moved the correct weights but left the captured route table alone. Graph replay returned the wrong output. A stable table updated in place lets existing graphs see the new placement. Both ranks must drain the old work, including deferred CPU reads, and finish writing their slices before either resumes. A correct exchange still changes rounding when an expert switches tiers.
+
 | Topic | ★ | Read | Look at here |
 |---|---|---|---|
 | Decode tok/s from `usage` counts, excluding TTFT; prefill tok/s; warm-up; repeated trials; medians not means | ★ | `scripts/bench-decode.py` docstring and `test-openai-client.py` | — |

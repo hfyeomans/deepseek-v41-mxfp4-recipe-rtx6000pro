@@ -42,7 +42,11 @@ The other three runs used 1214 before patch 0062. The 64K × 4 override sets `CO
 
 [Adaptive prefetch with packed rows](../evidence/e55/adaptive/README.md) cut queued TTFT by 1.34% and 1.30%, below the 5% target. Behind four fixed replay streams, fresh 32K prompts took 9.58–9.63 s (3,204–3,221 tok/s) with ordinary lookahead and 9.46–9.47 s (3,257–3,263 tok/s) with the first chunk fetched early. With one or three streams, 32K arrivals exposed a roughly 5.27 s pause in both arms. These are mixed-load diagnostics, separate from qualification.
 
-[E56 routing replay](../evidence/e56/README.md) held the GPU budget at 219 experts per layer. On 24 unseen code reviews, el8, balanced and blend assigned **12.44%, 6.30% and 7.72%** of decode routes to CPU. On eight math tasks with thinking enabled, the shares were **10.94%, 21.23% and 11.43%**. Only el8 served requests. E57 measures whether fewer CPU routes actually save time.
+[E56 routing replay](../evidence/e56/README.md) held the GPU budget at 219 experts per layer. On 24 unseen code reviews, el8, balanced and blend assigned **12.44%, 6.30% and 7.72%** of decode routes to CPU. On eight math tasks with thinking enabled, the shares were **10.94%, 21.23% and 11.43%**. Only el8 served requests in E56.
+
+[E57 served all three maps](../evidence/e57/README.md). Balanced gained 24.0% / 24.7% and blend 17.9% / 23.2% at C4 on fixed-length code. On HumanEval, el8 generated the suite in **279 s** versus 403 s for balanced and 304 s for blend. Both candidates exceeded the corpus loss limit. Keep el8.
+
+[E58 staggered placement](../evidence/e58/README.md) reduced CPU routes from 12.06% to 7.92% on alternating C1 traces. In a separate two-process test, exchanging one real expert pair took 1.046 / 1.049 ms including repacking and fences. Neither test measures served throughput.
 
 <!-- generated: python3 scripts/benchmarks_headline.py markdown -->
 
