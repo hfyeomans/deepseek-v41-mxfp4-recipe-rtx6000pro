@@ -19,9 +19,10 @@ for label in sys.argv[1:]:
     prefill = load('prefill')
     runs = prefill['runs']
     eviction_trial = 'prior' in runs[0]
-    cache_trial = 'prior_to_drop' in prefill or eviction_trial
+    storage = prefill.get('storage')
+    cache_trial = 'prior_to_drop' in prefill or (eviction_trial and not storage)
     admission_trial = 'peers' in runs[0]
-    assert len(runs) == (12 if admission_trial else 24 if cache_trial else 18)
+    assert len(runs) == (12 if admission_trial else 24 if cache_trial or storage else 18)
     if admission_trial:
         admissions, adopted = [], []
         enabled = int(mf['config']['ENGRAM_ADMISSION_PREFETCH'])
@@ -42,7 +43,8 @@ for label in sys.argv[1:]:
             assert runs[i]['state'] == runs[i+2]['state'] == 'fresh'
             assert {runs[i+1]['state'],runs[i+3]['state']} == {'warm','evicted'}
         for r in runs:
-            assert len(r['before']) == 2 and all((s['resident_bytes'] > 0) == (r['state']=='warm') for s in r['before'])
+            assert len(r['before']) == 2 and all((s['resident_bytes'] > 0) == (r['state']=='warm' and storage != 'direct') for s in r['before'])
+            assert all(s['shard'].endswith('.packed') == (storage == 'packed') for s in r['before'])
         events = re.findall(r'TP([01])\] E55e (reset|evict) model-000(4[78])-of-00048.safetensors', (p/'server.log').read_text())
         modes = ['reset' if r['state']=='fresh' else 'evict' for r in runs if r['state']!='warm']
         for rank in '01':
@@ -137,7 +139,7 @@ for label in sys.argv[1:]:
         extra['advice_calls'] = len(advised)
         print('ready',extra['ready_before_prime_s'], 'non-Engram GiB',extra['non_engram_gib_at_cleanup'],
               'retained %',*[round(100*sum(x['matched'] for x in phase['shards'])/sum(x['target'] for x in seed),3) for phase in phases])
-    if cache_trial or admission_trial or 'residency' in extra:
+    if cache_trial or admission_trial or storage or 'residency' in extra:
         extra['arenas'] = [json.loads(line) for line in (p/'arenas.jsonl').read_text().splitlines()]
         assert len(extra['arenas'])==2 and all(a['resident']==a['pages']>0 for a in extra['arenas'])
     if eviction_trial:

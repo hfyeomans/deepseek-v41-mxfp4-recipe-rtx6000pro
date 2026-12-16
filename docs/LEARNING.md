@@ -167,6 +167,8 @@ Why here: the 2-GPU verdict is a bandwidth budget. Every offload design is bound
 
 **Charge the first request for filling the cache.** [E55e](../evidence/e55/eviction.md) released the two Engram mappings on both ranks and checked for zero resident bytes before timing. The application cache hit about 90% of submitted rows whether Linux still held the files or not. After eviction it saved 11–13% on the edit alone, but only about 3% including the original. With warm files, the two requests together got slower.
 
+**Put bytes that travel together on the same page.** Each Engram lookup needs 256 bytes of weights and 8 bytes of scales. The checkpoint stores them far apart. [E55f](../evidence/e55/storage.md) put 15 complete rows on each 4 KiB page. That cut the workload from 89.6 to 48.7 GiB of reads and still let Linux reuse pages on the next edit. Direct I/O read only 20.9 GiB but bypassed that reuse. It lost every warm edit. Double buffering left the page layout untouched and saved no measurable time.
+
 | Topic | ★ | Read | Look at here |
 |---|---|---|---|
 | DRAM bandwidth: channels × width × MT/s; why 8 × DDR5-6400 is ~410 GB/s theoretical and ~250–300 achievable; STREAM | ★★ | John McCalpin's STREAM page (cs.virginia.edu/stream); Kingston KF564R32-32 datasheet for the DIMMs installed | E1/E1b; `docs/HARDWARE.md` memory table |

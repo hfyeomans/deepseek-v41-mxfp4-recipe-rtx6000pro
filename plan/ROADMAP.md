@@ -8,7 +8,7 @@ Status vocabulary (same as TASKS.md): `done`, `ready`, `quiet-host`, `gpu-window
 
 ## Active roadmap
 
-**2026-12-16: Phase 6 on TP2.** [1214 with full-page Engram prefetch is the default](../evidence/e54/README.md#qualified-tp2-default). Retain 1017 for rollback. Compare storage options against E54, then collect routing data. Tune and freeze TP2 before serving on three cards. Our SGLang path cannot split 64 heads evenly three ways. [Hyperflare uses a different layout](RESEARCH.md#hyperflare-on-two-and-three-cards), so test it as a separate engine. Hardware selection stays independent of `PROFILE=qualified` / `developer` and the context ladder. No automatic promotion based on card count.
+**2026-12-16: Phase 6 on TP2.** [1214 with full-page Engram prefetch is the default](../evidence/e54/README.md#qualified-tp2-default). Retain 1017 for rollback. Qualify [packed Engram rows](../evidence/e55/storage.md), test adaptive prefetch, then collect routing data. Tune and freeze TP2 before serving on three cards. Our SGLang path cannot split 64 heads evenly three ways. [Hyperflare uses a different layout](RESEARCH.md#hyperflare-on-two-and-three-cards), so test it as a separate engine. Hardware selection stays independent of `PROFILE=qualified` / `developer` and the context ladder. No automatic promotion based on card count.
 
 | Phase | Deliverable and exit decision |
 |---|---|
@@ -36,7 +36,8 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 | E55a–c | Scales, cache and admission | T6.3 | done | [Scales saved 0.51–0.54 s on the first 16K. Cache lost 4.3–4.4% on fresh prompts.](../evidence/e55/README.md) [Early reads cut queued TTFT 2–4% but slowed all idle prompts.](../evidence/e55/admission.md) | Keep E54. |
 | E55d | Preserve warm Engram through load | T6.3 | done | [Both loaders had 0.020% of seeded pages at ready. Fresh prefill −0.21% / +0.11%.](../evidence/e55/restart.md) | Keep cleanup at readiness. |
 | E55e | Verified eviction as a pressure proxy | T6.3 | done | [8 GiB cache: evicted edit TTFT −11–13%, fresh +6%, original + evicted edit −3%.](../evidence/e55/eviction.md) | Keep the cache off. Reuse verified eviction in E55f and E55g. |
-| E55f | Aligned reads, repacking and staging | T6.3 | gpu-window | — | Select the storage control for E55g. |
+| E55f | Aligned reads, repacking and staging | T6.3 | done | [Packed won 48/48, cold TTFT −9.2% / −9.5%. Direct slowed 12/12 warm edits. Staging was flat.](../evidence/e55/storage.md) | Qualify packed first. Keep E54 available without the extra 195.32 GiB. |
+| E55f qualification | Clean packed reader and verified build | T6.3 | ready | — | Check stale and incomplete files, full qualification and C4 gaps. Use the best qualified path for E55g. |
 | E55g | [Adaptive workload-aware prefetch](../README.md#adaptive-workload-aware-prefetch) | T6.3g | gpu-window | — | Required after E55f and before E56. Test first-chunk reads only when all slots are busy. Publish the qualification decision in the recipe. |
 | E56 | Routing and static placement | T6.4 | gpu-window | — | Freeze held-out maps |
 | E57 | Static two-card coding map | T7.1 | gpu-window | — | General or workload-specific |

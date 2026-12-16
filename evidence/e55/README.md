@@ -8,6 +8,8 @@ The [8 GiB cache](#the-8-gib-cache-slowed-fresh-prompts) slowed 23/24 fresh prom
 
 [Verified eviction](eviction.md) revealed a narrower win: the row cache saved 11–13% on edits after eviction, but only 3% including the original prompt. Keep it off.
 
+[Packing each weight with its scales](storage.md) cut cold TTFT by 9% and beat mmap on every warm edit. It needs 195.32 GiB of extra disk. Qualify it before the adaptive prefetch trial.
+
 ## Resident scales helped most just after startup
 
 Four independent launches used 1214, 262K × 4, GPU 0 and 1 at 300 W, chunk 8192, 219 GPU experts per layer, no speculation. B is E54 with worker timings. S requests `mlock` on each rank's share of both scale arrays before disabling readahead, then issues page hints only for weights. This measures the combination, not the effect of locking alone. Both arms start with zero Engram pages resident. Readiness includes a 9,205-token priming request before the measured prompts.

@@ -1,0 +1,129 @@
+diff --git a/python/sglang/srt/layers/engram.py b/python/sglang/srt/layers/engram.py
+index 59efb4fa1..d6cb7e588 100644
+--- a/python/sglang/srt/layers/engram.py
++++ b/python/sglang/srt/layers/engram.py
+@@ -777,2 +777,12 @@ class _FileTable:
+         self.s_off = base + sc["data_offsets"][0]
++        root = os.path.join(os.path.dirname(__file__), '../../build/e55')
++        with open(os.path.join(root, 'arm')) as f:
++            self.arm = f.read().strip()
++        assert self.arm in ('mmap', 'direct', 'packed', 'stage')
++        logger.info('E55f %s layer=%d', self.arm, layer_id)
++        self.slots = []
++        if self.arm == 'direct':
++            self.direct = ctypes.CDLL(os.path.join(root, 'direct.so')).gather
++            self.direct.argtypes = [ctypes.c_int] + [ctypes.c_long]*3 + [ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p]
++            self.direct_fd = os.open(self.path, os.O_RDONLY | os.O_DIRECT)
+         self.fd = os.open(self.path, os.O_RDONLY)
+@@ -788,2 +798,13 @@ class _FileTable:
+         self.scale = raw[s_lo : s_lo + rows * self.scale_cols].view(torch.float8_e8m0fnu).view(rows, self.scale_cols)
++        if self.arm == 'packed':
++            # Preserve the real parameter views and the loader's edge checks.
++            path = os.path.join(root, os.path.basename(self.path) + '.packed')
++            assert os.stat(path).st_size == ((self.total_rows + 14) // 15) * 4096
++            with open(path, 'rb') as f:
++                self.mm = mmap.mmap(f.fileno(), 0, flags=mmap.MAP_SHARED, prot=mmap.PROT_READ)
++            self.mm.madvise(mmap.MADV_RANDOM)
++            raw = torch.frombuffer(self.mm, dtype=torch.uint8)
++            self.base_addr = raw.data_ptr()
++            self.packed_w = raw.view(torch.float8_e4m3fn).view(-1, 256)
++            self.packed_s = raw.view(torch.float8_e8m0fnu).view(-1, 8)
+         self.mode = envs.SGLANG_DSV41_ENGRAM_FILE_PREFETCH.get()
+@@ -880,5 +901,27 @@ class _FileTable:
+         pin = torch.cuda.is_available()
+-        w = torch.empty(n, self.dim, dtype=torch.float8_e4m3fn, pin_memory=pin)
+-        s = torch.empty(n, self.scale_cols, dtype=torch.float8_e8m0fnu, pin_memory=pin)
+-        return w, s
++        if self.arm != 'stage' or not n:
++            return (torch.empty(n, self.dim, dtype=torch.float8_e4m3fn, pin_memory=pin),
++                    torch.empty(n, self.scale_cols, dtype=torch.float8_e8m0fnu, pin_memory=pin))
++        # Oldest free buffer first. A chunk-ahead fetch can survive intervening decodes.
++        if len(self.slots) < 2:
++            size = 8192 * 24
++            slot = dict(w=torch.empty(size, 256, dtype=torch.float8_e4m3fn, pin_memory=pin),
++                        s=torch.empty(size, 8, dtype=torch.float8_e8m0fnu, pin_memory=pin),
++                        event=torch.cuda.Event() if pin else None)
++        else:
++            slot = self.slots.pop(next(i for i,x in enumerate(self.slots) if not x['busy']))
++            if slot['event'] is not None and not slot['event'].query():
++                slot['event'].synchronize()
++        assert n <= len(slot['w'])
++        slot['busy'] = True
++        self.slots.append(slot)
++        return slot['w'][:n], slot['s'][:n]
++
++    def copied(self, w, dropped=False):
++        if self.arm == 'stage' and len(w):
++            slot = next(x for x in self.slots if x['w'].data_ptr() == w.data_ptr())
++            assert slot['busy']
++            if not dropped and slot['event'] is not None:
++                slot['event'].record()
++            slot['busy'] = False
+
+@@ -894,5 +937,19 @@ class _FileTable:
+             faults = resource.getrusage(resource.RUSAGE_THREAD).ru_majflt
+-        self.prefetch(local, release_gil=release_gil)
+-        torch.index_select(self.weight, 0, local, out=out[0])
+-        torch.index_select(self.scale, 0, local, out=out[1])
++        if self.arm == 'direct':
++            assert local.dtype == torch.int64 and local.is_contiguous()
++            rc = self.direct(self.direct_fd, self.w_lo, self.s_lo, self.rows, local.data_ptr(),
++                             local.numel(), out[0].data_ptr(), out[1].data_ptr())
++            if rc:
++                raise OSError(-rc, 'E55f aligned read failed')
++        elif self.arm == 'packed':
++            rows = local + self.row_start
++            page = rows // 15
++            slot = rows - page * 15
++            self._advise((torch.unique(page) * 4096).tolist(), release_gil)
++            torch.index_select(self.packed_w, 0, page * 16 + slot, out=out[0])
++            torch.index_select(self.packed_s, 0, page * 512 + 480 + slot, out=out[1])
++        else:
++            self.prefetch(local, release_gil=release_gil)
++            torch.index_select(self.weight, 0, local, out=out[0])
++            torch.index_select(self.scale, 0, local, out=out[1])
+         if local.numel() > 256:
+@@ -929,3 +986,3 @@ class _FileTable:
+             if self._ahead_chunk is not None:
+-                self._ahead_chunk[1].result()
++                self.copied(self._ahead_chunk[1].result()[0], dropped=True)
+                 self._ahead_chunk = None
+@@ -935,3 +992,3 @@ class _FileTable:
+         if self._pending is not None:
+-            self._pending[1].result()
++            self.copied(self._pending[1].result()[0], dropped=True)
+             self._pending = None
+@@ -959,3 +1016,3 @@ class _FileTable:
+             if pending is not None:
+-                pending[1].result()  # never leave the worker racing a sync fetch
++                self.copied(pending[1].result()[0], dropped=True)
+                 self.stats["ahead_miss"] += 1
+@@ -1064,2 +1121,3 @@ def _engram_file_rows(embed: "EngramEmbedding", indices: torch.Tensor) -> torch.
+     values = (rows * s.to(dev, non_blocking=True).float().unsqueeze(-1)).flatten(-2)
++    tbl.copied(w)
+     values = values.to(torch.bfloat16).masked_fill(~owned.unsqueeze(-1), 0)
+diff --git a/python/sglang/srt/managers/scheduler.py b/python/sglang/srt/managers/scheduler.py
+index cc81fbe12..82f7722e1 100644
+--- a/python/sglang/srt/managers/scheduler.py
++++ b/python/sglang/srt/managers/scheduler.py
+@@ -4848,2 +4848,20 @@ class Scheduler(
+
++            # E55e test overlay only. Release the mappings on each rank before
++            # the client requests eviction from the shared file cache.
++            if os.path.exists('/tmp/e55-reset'):
++                import mmap
++
++                with open('/tmp/e55-reset') as marker:
++                    mode = marker.read().strip()
++                assert mode in ('reset', 'evict')
++                runner = self.tp_worker.model_runner.model
++                layers = getattr(runner, 'model', runner).engram_ahead_layers
++                assert len(layers) == 2
++                for layer in layers:
++                    table = layer.embed.file_table
++                    assert table._pending is None and table._ahead_chunk is None
++                    table.mm.madvise(mmap.MADV_DONTNEED)
++                    assert not any(slot['busy'] for slot in table.slots)
++                    logger.info('E55e %s %s', mode, os.path.basename(table.path))
++
+             if self.draft_worker:
