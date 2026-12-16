@@ -66,7 +66,8 @@ def recorder(action):
 
 
 def main(out):
-    report = {'go': subprocess.check_output(['go', 'version'], text=True).strip(), 'runs': []}
+    report = {'go': subprocess.check_output(['go', 'version'], text=True).strip(),
+              'client_sha256': digest(Path(__file__).read_text()), 'runs': []}
     stamp_or_exit(report, out / 'traffic.json', 'e56/record.py')
     cid = report['evidence']['container_id']
     prompts = workloads()
@@ -86,16 +87,21 @@ def main(out):
             recorder('dump')
             dumps = subprocess.check_output(['docker','exec',cid,'sh','-c',
                 'ls /tmp/expert_distribution_recorder_*.pt'], text=True).splitlines()
-            assert len(dumps) == 1, dumps
-            path = out / (key+'.pt')
-            assert not path.exists()
-            subprocess.run(['docker','cp',f'{cid}:{dumps[0]}',str(path)],check=True)
-            subprocess.run(['docker','exec',cid,'rm',dumps[0]],check=True)
+            # Both TP ranks are EP rank 0. Save both copies of the all-reduce
+            # for comparison unless their timestamp filenames collided.
+            assert len(dumps) in (1, 2), dumps
+            hashes = []
+            for j, dump in enumerate(dumps):
+                path = out / f'{key}-{j}.pt'
+                assert not path.exists()
+                subprocess.run(['docker','cp',f'{cid}:{dump}',str(path)],check=True)
+                with path.open('rb') as f:
+                    hashes.append(hashlib.file_digest(f,'sha256').hexdigest())
+            subprocess.run(['docker','exec',cid,'rm',*dumps],check=True)
             report['runs'].append(dict(key=key, prompt_sha256=digest(prompt), prompt_tokens=r.prompt_tokens,
                 completion_tokens=r.completion_tokens, finish=r.finish_reason, reasoning_chars=len(r.reasoning),
-                output_sha256=digest(json.dumps([r.reasoning,r.text])), dump_sha256=hashlib.file_digest(
-                    path.open('rb'),'sha256').hexdigest()))
-            print(key, r.prompt_tokens, r.completion_tokens, r.finish_reason, path.stat().st_size, flush=True)
+                output_sha256=digest(json.dumps([r.reasoning,r.text])), dump_sha256=hashes))
+            print(key, r.prompt_tokens, r.completion_tokens, r.finish_reason, len(hashes), flush=True)
             (out / 'traffic.json').write_text(json.dumps(report, indent=1)+'\n')
 
 
