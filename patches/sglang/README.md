@@ -1,12 +1,12 @@
 # SGLang overlay as a patch series (T3.24c)
 
-Everything this recipe changes in SGLang, as 62 `git format-patch` files on top of one upstream commit. With this directory, the public `dev-dsv41` image and the model snapshot, the exact serving stack can be rebuilt without access to the local overlay clone. The kt-kernel side of the hybrid is a separate, much smaller series in [`config/kt-kernel-patches/`](../../config/kt-kernel-patches/) (three patches applied by `config/Dockerfile.dsv41-kt`).
+Everything this recipe changes in SGLang, as 63 `git format-patch` files on top of one upstream commit. With this directory, the public `dev-dsv41` image and the model snapshot, the exact serving stack can be rebuilt without access to the local overlay clone. The kt-kernel side of the hybrid is a separate, much smaller series in [`config/kt-kernel-patches/`](../../config/kt-kernel-patches/) (three patches applied by `config/Dockerfile.dsv41-kt`).
 
 | | |
 |---|---|
 | Upstream base | `sgl-project/sglang` commit `da64c5cbb8cf6bfd39be19da43573fdfd484c43a` — "[DSV4.1] Support raw-index output in TopK v2 (port of #33672) (#39098)", the commit the `lmsysorg/sglang:dev-dsv41` image was built from (`ai.sglang.build.commit` label; see `PROVENANCE.md`) |
 | Overlay branch | `dsv41-kt-hybrid` in the local clone `~/dev/src/sglang-dsv41-overlay` (no fork, no push) |
-| Exported head | `ffd2f9de75ed11dda8b57fa841f0041ff0d21ddf`, tree `b591dbea1006b4a460f430531ab4a5ee38b8eb9c`, 62 patches. The `recipe-2026-10` tag stays at `682fc6a0` (0050). See [SERIES.env](SERIES.env) and the index below. |
+| Exported head | `6491d339eed424fe4db229bf86f10dd597ffc02d`, tree `b1f71ca235124326ee67adcbb90e04bbb7abca1d`, 63 patches. The `recipe-2026-10` tag stays at `682fc6a0` (0050). See [SERIES.env](SERIES.env) and the index below. |
 | Commits as written | no history rewrite: author, dates and messages are the overlay's. A themed rebase into ≈ 8 reviewable units is **T3.24c-ii**, an owner decision |
 
 ## Apply
@@ -15,7 +15,7 @@ Everything this recipe changes in SGLang, as 62 `git format-patch` files on top 
 git clone https://github.com/sgl-project/sglang && cd sglang
 git checkout --detach da64c5cbb8cf6bfd39be19da43573fdfd484c43a
 git am /path/to/recipe/patches/sglang/*.patch
-git rev-parse 'HEAD^{tree}'        # must print b591dbea1006b4a460f430531ab4a5ee38b8eb9c (OVERLAY_TREE in SERIES.env)
+git rev-parse 'HEAD^{tree}'        # must print b1f71ca235124326ee67adcbb90e04bbb7abca1d (OVERLAY_TREE in SERIES.env)
 ```
 
 Only `python/sglang/` changes. The runtime image never contains these patches: [`scripts/serve-hybrid.sh`](../../scripts/serve-hybrid.sh) bind-mounts `$OVERLAY_DIR/python/sglang` read-only over `/sgl-workspace/sglang/python/sglang` inside `dsv41-kt:recipe`, so a checkout produced by the commands above can serve by setting `OVERLAY_DIR` to it. `config/Dockerfile.dsv41-kt` builds the image (base image digest + pruned kt-kernel wheel + the kt patches); the overlay is applied at run time, not build time.
@@ -94,3 +94,4 @@ Recipe tasks and experiments are in `plan/TASKS.md` and `plan/ROADMAP.md`; the u
 | 0060 | `d00e8e30` | `fp8_kernel.py` + `fp8_utils.py` + `environ.py` + `configs/gemv,device_name=NVIDIA_RTX_PRO_6000_Blackwell_Max-Q_Workstation_Edition,dtype=fp8_w8a8,block_shape=[32, 32].json` (new): `SGLANG_DSV41_FP8_GEMV` (default off) — at decode M ≤ 4 a plain FP32-FMA row-dot GEMV (`fp8_gemv_dsv41`, both block scales folded into the activation, optional SPLIT_K) replaces the E20 tensor-core tiles for the 23/28 (shape, M) winners of a 423-config sweep (per call +3…+51 % (+12…+51 % at M = 1), e.g. 16384×1280 M=1 26.9 → 14.5 µs); the five losers keep the Triton GEMM. Serve-level: C1 +1–2 %, C4 flat (E44) | T3.41 / E44 | upstream candidate (SM120 GEMV path) |
 | 0061 | `deec7a6f` | `topk_impl.cuh` + `topk_v2.cuh` + `test_topk_v2.py`: fixes the cluster (DSMEM) refinement path of 0055's exact tie handling — each rank now folds its key AND/OR locally and publishes one slot that rank 0 reduces (many-warp 64-bit DSMEM atomics into one word lost updates), peers no longer read rank 0's counts after it may have exited (the small-batch INDICES mode and the persistent kernel), and every cluster kernel ends on a cluster barrier. Found by forcing `SUPPORT_CLUSTER` on SM120 (upstream enables the path on SM90/SM100 only): stock forced 288 pass, patched forced 156 fail → 302 pass; default path 302 pass; probe 72/72 exact and stable (stock 13/72). Appends a regression test | T3.51 / E45 | upstream candidate — part of the #35257 patch |
 | 0062 | `ffd2f9de` | Adapt the MIT-licensed Flash-1214 encoder (`8108c1f4`). Keep literal user text, tool results and assistant continuations distinct from template markers. Bind returned images in tool-call order. Retain the recipe's effort tiers. | [T5.3 / E51](../../evidence/e51/README.md) | local |
+| 0063 | `6491d339` | Advise both pages when an Engram weight or scale row straddles a page boundary. No change to the gathered bytes. | [T6.2 / E54](../../evidence/e54/README.md) | local |

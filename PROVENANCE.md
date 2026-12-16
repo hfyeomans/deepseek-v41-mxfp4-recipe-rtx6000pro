@@ -21,7 +21,7 @@ The original [checkpoint budget](scripts/checkpoint-budget.py) uses safetensors 
 
 Why the upstream checkpoint and not an NVFP4 re-quantization: experts in the upstream checkpoint are already FP4 (MXFP4, UE8M0 block-32 scales). NVIDIA's NVFP4 is 15.8 GiB larger (g16 FP8 scales) and offers kernel compatibility rather than size; LibertAI's FP4 Engram is lossy and unevaluated, and Engram size is not the constraint on this host (246.8 GiB DRAM holds the FP8 tables). The upstream checkpoint is also the one SGLang's `dev-dsv41` cookbook targets.
 
-## TP2 stack at a glance (E52, 2026-12-15)
+## TP2 stack at a glance (E54, 2026-12-16)
 
 The six identities a reproduction needs, in one place; each also appears in the detailed rows above and in every launch `manifest.json` under `evidence/`.
 
@@ -29,7 +29,7 @@ The six identities a reproduction needs, in one place; each also appears in the 
 |---|---|---|
 | Model snapshot | `deepseek-ai/DeepSeek-V4.1-Flash-1214@8108c1f477ea07125394e8be834696f6f9b13cfe` | `scripts/serve_config.py` `SNAPSHOT`, `scripts/load-env.sh` `MODEL_REVISION`; [loader checks](evidence/e51/README.md) |
 | SGLang base | `sgl-project/sglang@da64c5cbb8cf6bfd39be19da43573fdfd484c43a` = `lmsysorg/sglang:dev-dsv41@sha256:4a5d132a06a77c8331e15845f2e925adc788b00105097ad55409afa3f4fa4860` | `config/Dockerfile.dsv41-kt` FROM; `patches/sglang/SERIES.env` `OVERLAY_BASE` |
-| SGLang overlay | branch `dsv41-kt-hybrid` head `ffd2f9de75ed11dda8b57fa841f0041ff0d21ddf`, tree `b591dbea1006b4a460f430531ab4a5ee38b8eb9c`, 62 patches. [E51](evidence/e51/README.md) adapted the 1214 encoder under the [DeepSeek MIT license](THIRD_PARTY_LICENSES/DeepSeek-V4.1-Flash-MIT.txt). | `patches/sglang/` (`ci.sh` re-applies and hashes it); bind-mounted `:ro` by `scripts/serve-hybrid.sh`; `manifest.json` `overlay` |
+| SGLang overlay | branch `dsv41-kt-hybrid` head `6491d339eed424fe4db229bf86f10dd597ffc02d`, tree `b1f71ca235124326ee67adcbb90e04bbb7abca1d`, 63 patches. [E54](evidence/e54/README.md) fixed Engram prefetch. [E51](evidence/e51/README.md) adapted the 1214 encoder under the [DeepSeek MIT license](THIRD_PARTY_LICENSES/DeepSeek-V4.1-Flash-MIT.txt). | `patches/sglang/` (`ci.sh` re-applies and hashes it); bind-mounted `:ro` by `scripts/serve-hybrid.sh`; `manifest.json` `overlay` |
 | Runtime image | `dsv41-kt:recipe` id `sha256:314749b5a268817b3f2be0664845df8a584d8d7a27cfb40c750d476aec95f04a` (51.84 GB, built 2026-10-10) | `docker image inspect`; `manifest.json` `image` |
 | CPU expert kernel | PyPI `kt-kernel==0.7.0.post4` pruned (`config/prune_wheel.py`) + `config/kt-kernel-patches/0001-experts-base-temp-buffer-lifetime.patch`, `0002-experts-base-capture-assertions.patch`, `0003-weight-arena.patch`; the `avx512_bf16` extension rebuilt from `kvcache-ai/ktransformers@5632f7197e7a9898f0723755c2fc187a946a85a6` with 0003 | `config/Dockerfile.dsv41-kt` (applies in order; `kt_smoke.py` at build); `scripts/tests/run-kt-buffer-tests.sh` verifies the patched file |
 | Expert placement | `config/expert-map-el8-mix-219.json` sha256 `c5ab1ac7832ce07a68ee67ad70536ed5f94ea0eb7aad6d993eab8f18c46ab046` (219 GPU / 165 CPU per layer, `KT_EXPERT_MAP` launcher default since T3.8b) | `scripts/serve_config.py` default; `manifest.json` `knobs.KT_EXPERT_MAP` |

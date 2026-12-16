@@ -155,6 +155,8 @@ Why here: three engines appear in the plan (SGLang `dev-dsv41`, vLLM, KTransform
 
 Why here: the 2-GPU verdict is a bandwidth budget. Every offload design is bounded by the slowest tier it touches per token.
 
+**Check where the row ends.** A 256-byte row divides evenly into a 4 KiB page, but the 1214 weight arrays start at bytes 664 and 672. Every sixteenth row needs two pages. Prefetching just the first still gives correct answers because Linux fetches the missing page on demand. [E54](../evidence/e54/README.md) found the cost by testing each alignment alone and measuring worker faults and wait time on fresh prompts. Warm repeats hid almost all of it. Zero worker faults after the fix means the reads were issued early, not that NVMe stopped doing work.
+
 | Topic | ★ | Read | Look at here |
 |---|---|---|---|
 | DRAM bandwidth: channels × width × MT/s; why 8 × DDR5-6400 is ~410 GB/s theoretical and ~250–300 achievable; STREAM | ★★ | John McCalpin's STREAM page (cs.virginia.edu/stream); Kingston KF564R32-32 datasheet for the DIMMs installed | E1/E1b; `docs/HARDWARE.md` memory table |

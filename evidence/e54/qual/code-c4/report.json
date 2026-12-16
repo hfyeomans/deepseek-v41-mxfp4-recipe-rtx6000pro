@@ -1,0 +1,65 @@
+{
+  "url": "http://127.0.0.1:8000",
+  "model": "dsv41-flash-hybrid",
+  "dataset": "~/.cache/dsv41-recipe/humaneval/HumanEval.jsonl.gz",
+  "dataset_sha256": "b796127e635a67f93fb35c04f4cb03cf06f38c8072ee7cee8833d7bee06979ef",
+  "n_problems": 4,
+  "method": "chat completion, greedy (temperature 0), one sample, thinking off, last fenced block (+ dataset prompt when the block lacks the entry point) run against check() in a no-network container",
+  "generate": {
+    "wall_s": 6.418972030000077,
+    "n": 4,
+    "concurrency": 4,
+    "max_tokens": 4096,
+    "seed": 0,
+    "temperature": 0.0,
+    "thinking": false,
+    "median_reasoning_chars": 0.0,
+    "median_decode_tps": 36.28569797106614,
+    "min_decode_tps": 33.15412555947819,
+    "max_decode_tps": 39.946231561817186,
+    "median_ttft_s": 1.2348047260002204,
+    "max_ttft_s": 1.2348765289989387,
+    "median_completion_tokens": 160.5,
+    "total_completion_tokens": 620,
+    "finish_reasons": {
+      "stop": 4
+    },
+    "modes": {
+      "full-function": 4,
+      "completion": 0
+    }
+  },
+  "timestamp": "2026-12-15T19:39:15-0500",
+  "evidence": {
+    "tool": "bench-humaneval.py",
+    "recorded_utc": "2026-12-16T00:39:15Z",
+    "manifest_hash": "3f4fde8d5a757fb28730860ec7c0abd53882431afec223cdd0a8c0e317d00ffb",
+    "manifest_file": "manifest.json",
+    "container_check": "match",
+    "container_id": "b5cbf7eaf954f57f931d0537d52eaa7349bd34fa770f7c623d5338d0f198175e"
+  },
+  "score": {
+    "image": "dsv41-kt:recipe",
+    "timeout_s": 20.0,
+    "n": 4,
+    "passed": 4,
+    "failed": [],
+    "pass_at_1": 1.0,
+    "mlx_stream_fails": {
+      "ids": [
+        32,
+        83,
+        132,
+        140,
+        145,
+        163
+      ],
+      "ours_passed": []
+    },
+    "excluding_mlx_stream_fails": {
+      "n": 4,
+      "passed": 4
+    },
+    "failed_detail": {}
+  }
+}

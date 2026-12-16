@@ -8,7 +8,7 @@ Status vocabulary (same as TASKS.md): `done`, `ready`, `quiet-host`, `gpu-window
 
 ## Active roadmap
 
-**2026-12-15: Phase 6 on TP2.** [1214 is the default](../evidence/e52/README.md#launcher-default). Retain 1017 for rollback. [Workload controls](../evidence/e53/README.md) are in place. Measure Engram page coverage before comparing storage and expert placement. Tune and freeze TP2 before serving on three cards. Our SGLang path cannot split 64 heads evenly three ways. [Hyperflare uses a different layout](RESEARCH.md#hyperflare-on-two-and-three-cards), so test it as a separate engine. Hardware selection stays independent of `PROFILE=qualified` / `developer` and the context ladder. No automatic promotion based on card count.
+**2026-12-16: Phase 6 on TP2.** [1214 with full-page Engram prefetch is the default](../evidence/e54/README.md#qualified-tp2-default). Retain 1017 for rollback. Compare storage options against E54, then collect routing data. Tune and freeze TP2 before serving on three cards. Our SGLang path cannot split 64 heads evenly three ways. [Hyperflare uses a different layout](RESEARCH.md#hyperflare-on-two-and-three-cards), so test it as a separate engine. Hardware selection stays independent of `PROFILE=qualified` / `developer` and the context ladder. No automatic promotion based on card count.
 
 | Phase | Deliverable and exit decision |
 |---|---|
@@ -32,7 +32,7 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 | E51 | 1214 pin, tensors and encoding | T5.3 | done | [85 files verified, 96,085 layouts match. Literal text and tool results match all reference IDs. Image binding passed 4/4.](../evidence/e51/README.md) | Use patch 0062 and retain the existing effort tiers. |
 | E52 | 1214 qualification | T5.4 | done | [All four rungs passed. HumanEval 160/164 at both loads. Clean 262K × 4 C1/C4 wall 59.08/118.58 tok/s, 16K/32K TTFT 3.74/7.28 s.](../evidence/e52/README.md) | Use 1214 with patch 0062 as the TP2 control. |
 | E53 | Capability and workload checks | T6.1 | done | [Six overlays checked. C4 dropped to three within 0.7 s. Code 4/4 at C1 and C4, missing keys 4/4, present 3/4.](../evidence/e53/README.md) | Reject inert controls. Keep the missed positive in the paired test. |
-| E54 | Complete Engram page coverage | T6.2 | gpu-window | — | mmap control |
+| E54 | Complete Engram page coverage | T6.2 | done | [Fresh 32K prefill +29–32% standard, +19–22% repository after cold starts. Post-stress 16K/32K: 4,524/4,602 tok/s at 3.55/6.95 s.](../evidence/e54/README.md) | Use patch 0063 as the mmap control. Decode unchanged within tolerance. |
 | E55 | Scales, cache, admission and direct reads | T6.3 | gpu-window | — | Cold TTFT vs RAM |
 | E56 | Routing and static placement | T6.4 | gpu-window | — | Freeze held-out maps |
 | E57 | Static two-card coding map | T7.1 | gpu-window | — | General or workload-specific |

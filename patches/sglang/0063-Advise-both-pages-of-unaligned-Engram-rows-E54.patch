@@ -1,0 +1,40 @@
+From 6491d339eed424fe4db229bf86f10dd597ffc02d Mon Sep 17 00:00:00 2001
+From: hank <hank@localhost>
+Date: Tue, 15 Dec 2026 18:22:56 -0500
+Subject: [PATCH 63/63] Advise both pages of unaligned Engram rows (E54)
+
+Amp-Thread-ID: https://ampcode.com/threads/T-01a0c10b-a5f8-77fc-b238-7147d12ccf29
+Co-authored-by: Amp <amp@ampcode.com>
+---
+ python/sglang/srt/layers/engram.py | 17 +++++++++++------
+ 1 file changed, 11 insertions(+), 6 deletions(-)
+
+diff --git a/python/sglang/srt/layers/engram.py b/python/sglang/srt/layers/engram.py
+index fe610cfe1..38bfda068 100644
+--- a/python/sglang/srt/layers/engram.py
++++ b/python/sglang/srt/layers/engram.py
+@@ -825,13 +825,18 @@ class _FileTable:
+ 
+     # -- WILLNEED issue -----------------------------------------------------------
+     def _pages(self, local: torch.Tensor) -> list[int]:
+-        """Distinct page offsets (into the mapping) the owned rows' weight and
+-        scale bytes touch. Unowned rows were masked to row 0 by the caller and
+-        add nothing worth a syscall."""
++        """Distinct mapping offsets for the pages read by both index_select calls."""
+         page = mmap.PAGESIZE
+-        w = (self.w_lo + local * self.dim).div_(page, rounding_mode="floor").mul_(page)
+-        s = (self.s_lo + local * self.scale_cols).div_(page, rounding_mode="floor").mul_(page)
+-        return torch.unique(torch.cat([w, s])).tolist()
++        pages = []
++        for base, width in ((self.w_lo, self.dim), (self.s_lo, self.scale_cols)):
++            start = base + local * width
++            first = start.div(page, rounding_mode="floor").mul_(page)
++            pages.append(first)
++            # A shard header can shift 256-byte rows across a page boundary.
++            # Aligned scale rows never straddle, so skip the mask for those.
++            if base % width or page % width:
++                pages.append(first[start - first > page - width] + page)
++        return torch.unique(torch.cat(pages)).tolist()
+ 
+     def _advise(self, pages: list[int], release_gil: bool) -> None:
+         page = mmap.PAGESIZE

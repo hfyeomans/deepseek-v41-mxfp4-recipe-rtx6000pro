@@ -1,7 +1,7 @@
 From ffd2f9de75ed11dda8b57fa841f0041ff0d21ddf Mon Sep 17 00:00:00 2001
 From: hank <hank@localhost>
 Date: Tue, 15 Dec 2026 15:18:20 -0500
-Subject: [PATCH 62/62] Preserve DeepSeek V4.1 prompt boundaries and tool image
+Subject: [PATCH 62/63] Preserve DeepSeek V4.1 prompt boundaries and tool image
  order (E51)
 
 Adapt the MIT-licensed DeepSeek-V4.1-Flash-1214 encoder at 8108c1f4 and retain the recipe effort tiers. Keep literal user and tool text separate from template control tokens, including assistant continuation. Collect images after ordering tool results by call ID.

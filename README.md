@@ -43,7 +43,7 @@ Measured so far on this host ([docs/BENCHMARKS.md](docs/BENCHMARKS.md)): CPU DRA
 
 ### Paths, ranked
 
-The two-card development history below predates 1214. For the current [262K × 4 default](evidence/e52/README.md#launcher-default), one request delivered 59.08 tok/s and four together delivered 118.58 tok/s including first-token latency.
+The two-card development history below predates 1214. On the [262K × 4 default](evidence/e54/README.md#qualified-tp2-default), one request delivered 57.98 tok/s and four together delivered 118.70 tok/s including first-token latency. After stress, 16K / 32K prompts reached 4,524 / 4,602 tok/s with 3.55 / 6.95 s to first token.
 
 | Path | Status | Expected result |
 |---|---|---|
