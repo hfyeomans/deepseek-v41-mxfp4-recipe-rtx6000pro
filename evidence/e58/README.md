@@ -1,6 +1,6 @@
 # E58: move one pair at a time
 
-**A drained TP2 server exchanged one expert pair and rolled back exactly. Keep el8 in the launcher.** The candidate reduced CPU share from 12.06% to 7.92% on alternating tasks in replay. The server test verified the mechanism, not the policy. We have not timed automatic placement under load.
+**Keep el8 in the launcher.** [Live placement](#automatic-placement-under-load) beat tracking alone by 23–32% with four streams after learning on single requests. With one stream it barely changed throughput and still sent 10.44% of routes to the CPU. Both runs reversed all 965 swaps exactly on the test corpus and decode probes.
 
 ## Fewer moves beat chasing every hot expert
 
@@ -70,6 +70,47 @@ Controls used recipe `a86cd3d`, overlay `396feb892`. The first experimental laun
 
 To reproduce in an isolated checkout, apply the patch to overlay `396feb892` and point `OVERLAY_DIR` at that copy. Use the original el8 map. After the identity comparison, create `/tmp/e58-move` inside the test container and POST `/flush_cache`. Require both `E58 move verified` rank messages before scoring. Repeat with `/tmp/e58-rollback`. Stop on any mismatch. The marker and flush are test controls only.
 
-**Next:** measure the cost of collecting routes and consulting the tables with moves disabled. Then test staggered moves at synchronized decode boundaries without flushing active requests. Compare C1/C4 wall time, stream gaps, actual CPU share, quality and finished work against el8. A drained move does not establish safe changes during active decoding.
-
 Run `bash evidence/e58/probe.sh` from the repository root on an idle pair with the local cache and overlay. For the [offline replay](swaps.py), run `PYTHONPATH=.:scripts python3 evidence/e58/swaps.py results/e56/a` in the recipe image with the original local route dumps. The script verifies their hashes against E56. The raw traces stay local.
+
+## Automatic placement under load
+
+The [experimental overlay](active.patch) counts logical selections and physical CPU destinations in the same Triton kernel that remaps the router IDs during captured decode. Every 1,022 steps both ranks check counts and slot assignments, then agree on the next moves. Tracking runs that same planner but discards its proposals. Adaptive placement exchanges at most one pair before each subsequent replay. All moves, synchronization and planning during a batch count against wall throughput. Host time inside a swap includes waiting for earlier work, so subtracting it from elapsed time would overstate the cost.
+
+We [reversed arm order](protocol.md#reproduce-the-live-comparison) across two pairs of launches. Each arm generated 17,920 tokens: eight C1 requests followed by eight batches of four, mixing Python, Rust, Go and reasoning. Wall rates include first-token time and exclude the cache flush between batches. Each request generated exactly 448 tokens regardless of whether it finished the task. C4 rates are totals across streams.
+
+| Pair A / B | Wall tok/s | p95 stream gap, ms | Max gap, ms | CPU selections |
+|---|---:|---:|---:|---:|
+| C1 el8 | 60.15 / 60.45 | 18.21 / 18.05 | 35.97 / 37.67 | uninstrumented |
+| C1 tracking | 61.23 / 61.23 | 17.77 / 17.76 | 35.45 / 35.79 | 12.48% / 12.48% |
+| C1 adaptive | 61.43 / 60.90 | 17.34 / 17.66 | 35.67 / 36.02 | 10.44% / 10.44% |
+| C4 el8 | 127.22 / 127.98 | 38.83 / 38.74 | 99.33 / 99.44 | uninstrumented |
+| C4 tracking | 134.15 / 138.33 | 37.69 / 34.96 | 82.60 / 72.89 | 13.10% / 13.03% |
+| C4 adaptive | 176.44 / 169.62 | 25.18 / 27.04 | 68.52 / 76.54 | 6.42% / 6.76% |
+
+Adaptive beat el8 by **38.7% / 32.5% at C4** but only 2.1% / 0.7% at C1. Tracking alone ran 5.4% / 8.1% faster than el8 at C4. We cannot credit that difference to moving experts. Against tracking on the same server, moves won all 16 C4 batches (+31.5% / +22.6% overall) and just 4/16 C1 batches (+0.34% / −0.53%). The pooled CPU shares of 7.23% / 7.49% hide the C1 miss because C4 accounts for 80% of selections.
+
+**C4 inherited 471 moves.** In both runs the first mixed batch finished before the next planning window. The learned map sent 9.04% of that batch's selections to the CPU versus 14.03% for the same selections under el8. Another 494 swaps followed. We cannot attribute the four-stream result to concurrency alone. The C1 run spent its first 1,022 of 3,584 steps on the original map.
+
+**Quality is still open.** Scoring the final frozen maps gave ΔNLL −0.001417 / +0.000571 nats per token, cluster z +0.77 / −1.32. Both meet the corpus limits. This checks neither intermediate maps nor task success. After rollback each run matched el8 on all 65,653 corpus scores and 1,280 greedy IDs and log probabilities. Tracking alone also preserved the corpus exactly.
+
+The timed client issues independent streams. Tracking matched all eight C1 output hashes against each control but only 12/32 and 8/32 at C4. The two unmodified controls matched each other on just 16/32 C4 outputs. These timings do not establish arithmetic identity at C4. Check fixed batches separately before promotion.
+
+The [per-batch results](active.jsonl) include manifest hashes, short-prompt TTFT, decode rates and rank-0 counters checked against rank 1. Power, temperature and VRAM cover both widths per arm. Peak temperature was 87.77 °C, with no thermal slowdown samples or kernel alerts. The control's lower free VRAM occurred only at the initial sample before the first traffic flush. Do not infer a memory saving.
+
+Recipe `efb22ca`, image `314749b5a268`, packed Flash-1214 TP2 262K × 4, 300 W/card. Controls used `396feb892`. Experimental A used `2384592`; B (`09c33e4`, patch linked above) initialized the staging buffer on whichever arm ran first. That is the only code difference between experimental launches. The launcher and shipped overlay remain unchanged.
+
+## Short sessions need a different test
+
+We [replayed the same E56 routes](cold.py) at C1, using 448 steps per task. Starting fresh every eight tasks raised the tested policy's CPU share from **7.34% to 9.78%**. The static share was 12.01%. Here “fresh” means resetting placement history, not evicting Engram pages. Neither replay measures wall time.
+
+| Steps / minimum route gain | CPU, four fresh starts | CPU, continuous | Pairs moved, fresh starts combined |
+|---|---:|---:|---:|
+| 1,022 / 16 (live policy) | 9.78% | 7.34% | 1,827 |
+| 256 / 4 | 8.18% | 7.74% | 7,912 |
+| 128 / 2 | 7.64% | 7.48% | 13,824 |
+| 128 / 6 | 7.96% | 7.75% | 6,733 |
+| 128 / 8 | 8.37% | 8.13% | 4,307 |
+
+The initial 128/2 policy moved a pair at every eligible step. A follow-up sweep of even margins 4–14 found **128/6** the lowest-movement option below 8% across fresh sessions. It improved all four families in aggregate but missed 8% in one session (8.41%). It still moved 3.7× as many pairs as 1,022/16. [All 13 results](cold.jsonl) reuse the same traces. Reproduce with `PYTHONPATH=.:scripts python3 evidence/e58/cold.py results/e56/a` in the CPU-only recipe image.
+
+**Next:** start C4 directly from el8 with 1,022/16. Test 128/6 against 1,022/16 and tracking at fresh C1 before spending that many fences at higher concurrency. Keep the first window in the clock. Require a wall win, lower CPU share and no tail regression before testing completed coding tasks, fixed batches and the common gates. Keep el8 if no policy qualifies.

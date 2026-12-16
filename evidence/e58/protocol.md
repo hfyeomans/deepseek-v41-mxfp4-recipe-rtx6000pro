@@ -24,3 +24,26 @@ Use independent packed TP2 static controls: el8 and el8 with layer 3 checkpoint 
 Run unmodified packed el8, tracking with moves disabled, then tracking with staggered moves. Start from el8 each time. Test eight alternating Python, Rust, Go and reasoning batches at C1 followed by eight mixed C4 batches. Carry placement across batches and widths but flush the prefix cache between batches. Force 448 outputs per request. Measure total output tokens divided by summed batch wall time, median summed decode rates, pooled p95 and maximum stream gaps per width. Include the first window before any moves. This screen can reject a candidate; it cannot promote one without independent reverse-order repeats and the common gates.
 
 Count actual graph decode steps including scheduler overlap, excluding prefill and padding. Score the physical destinations used at that step. Plan from the previous 1,022 steps with the same 4/16 rule, at most one pair per subsequent step. Require both ranks to agree before changing placement. Freeze the final map for the eight-text loss check, invert the move history and require identity with el8 after rollback. Stop on disagreement or failed rollback. Faster C1 and C4, <8% CPU routes and no tail or quality regression are required to advance. Inspect the cost of tracking even on a loss.
+
+### Reproduce the live comparison
+
+Use two launches per pair, one unmodified and one with [active.patch](active.patch) applied **instead of** `server.patch` to an isolated copy of `396feb892`. Keep packed Engram, el8 and the TP2 262K × 4 shape. On each launch run the ready check, verify the model, score the corpus and run [server_check.py](server_check.py) against the same unmodified el8 reference. Run the clients from the recipe root with `PYTHONPATH=scripts`. For the experimental launch generate `el8.npz` with the following code and copy it to `/tmp/el8.npz` inside the test container:
+
+```python
+import numpy as np
+from evidence.e56.replay import calibration
+prior, perm, _ = calibration()
+np.savez('el8.npz', prior=prior, perm=perm)
+```
+
+Run [traffic.py](traffic.py) with a fresh output JSON path once per arm. Each command below means creating `/tmp/e58-<command>` inside the container, posting `/flush_cache` at idle and checking both ranks logged `E58 <command> verified`. No markers during timing. Ordinary cache flushes between batches log counters without clearing the map.
+
+1. Control: run traffic on unmodified el8.
+2. Tracking: `track`, traffic, `freeze`, require corpus identity.
+3. Adaptive: `adapt`, traffic, `freeze2`, score the frozen map, `restore`, require corpus and decode identity.
+
+Pair A runs 1 → 2 → 3. Pair B reverses the arms, 3 → 2 → 1. Both keep C1 first. Compare rank counters at every flush. Count a logical selection only once across ranks. The log's `static` counter scores the **same** selections under el8. It cannot predict which tokens el8 would have generated.
+
+### Does a fresh map have time to learn?
+
+After the active screen, use [cold.py](cold.py) on the hashed E56 routes to separate history from width at C1. Take the first 448 decode steps of each alternating task. Compare four independent eight-task sessions starting from el8 to carrying one map and its pending moves over the same 32 tasks. Keep four proposals per layer, one move per step. Compare 1,022/511/256/128 steps with margin 16 and again with the margin scaled to window length. Report CPU share, per-family reversals and movement cost in pairs, including the first window. This reuses old traces to diagnose timing, not to qualify a new policy.

@@ -212,6 +212,8 @@ Why here: "honest statistics" is in the goal. Every claim in `docs/BENCHMARKS.md
 
 **Moving bytes and changing the router must happen together.** In [E58](../evidence/e58/README.md) a negative control moved the correct weights but left the captured route table alone. Graph replay returned the wrong output. A stable table updated in place lets existing graphs see the new placement. Both ranks must drain the old work, including deferred CPU reads, and finish writing their slices before either resumes. A correct exchange still changes rounding when an expert switches tiers.
 
+**Flushing the prefix cache does not reset a learned expert map.** In both [E58 runs](../evidence/e58/README.md#automatic-placement-under-load), the first four-agent batch inherited 471 swaps from the single-agent requests. No weights moved during that batch. Of its 430,080 expert selections, 38,858 went to the CPU. The original map would have sent 60,343 of those same selections there. To measure four agents starting fresh, reset the map, pending moves and route history too.
+
 | Topic | ★ | Read | Look at here |
 |---|---|---|---|
 | Decode tok/s from `usage` counts, excluding TTFT; prefill tok/s; warm-up; repeated trials; medians not means | ★ | `scripts/bench-decode.py` docstring and `test-openai-client.py` | — |

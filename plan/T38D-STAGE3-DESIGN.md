@@ -1,6 +1,6 @@
 # T3.8d stage 3 — the runtime expert weight swap: design (2026-10-23)
 
-**2026-12-16: [E58](../evidence/e58/README.md) supersedes the patch 0004 assumption below.** The existing patch 0003 arena accepts writes from both ranks. The isolated probe exchanged real rows in both directions without rereading the checkpoint or rebuilding kt. A captured graph needs a persistent device table even at identity. One drained server exchange and rollback matched both static controls. Active decoding remains untested.
+**2026-12-16: [E58](../evidence/e58/README.md) supersedes the patch 0004 assumption below.** The existing patch 0003 arena accepts writes from both ranks. The isolated probe exchanged real rows in both directions without rereading the checkpoint or rebuilding kt. A captured graph needs a persistent device table even at identity. One drained server exchange and rollback matched both static controls. Two active runs each exchanged 965 pairs and restored el8 exactly on the corpus and decode probes. The experimental path stays out of the launcher.
 
 **Prize (measured):** the live mask holds 98.1 % GPU share on shifted traffic vs the static map's
 79.1 % (stage 2); held-out decode CPU share 2.1 % vs 9.5 % static (step 1). The swap turns those

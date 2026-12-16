@@ -1,0 +1,336 @@
+diff --git a/python/sglang/srt/layers/moe/e58.py b/python/sglang/srt/layers/moe/e58.py
+new file mode 100644
+index 0000000..7c6e5d9
+--- /dev/null
++++ b/python/sglang/srt/layers/moe/e58.py
+@@ -0,0 +1,196 @@
++"""Flash-1214 TP2 experiment only. One scheduler process per rank."""
++import hashlib
++import json
++from pathlib import Path
++import time
++
++import numpy as np
++import torch
++import torch.distributed as dist
++import triton
++import triton.language as tl
++
++from .e58_copy import exchange, inverse_scale_order
++from .e58_policy import plan
++
++layers = {}
++slots = np.tile(np.arange(384), (40, 1))
++mode = None
++stage = None
++pending = []
++history = []
++steps = rows = 0
++
++
++def register(method, layer):
++    global counters
++    i = method.kt_config.layer_idx
++    assert method.num_gpu_experts == 219 and method.num_cpu_experts == 165
++    assert i not in layers
++    device = layer.w13_weight.device
++    if not layers:
++        counters = torch.zeros((40, 385), device=device, dtype=torch.int32)
++    layers[i] = method, layer
++    table = torch.arange(385, device=device, dtype=torch.int32)
++    table[-1] = -1
++    return table
++
++
++@triton.jit
++def _lookup(ids, table, counts, result, N: tl.constexpr):
++    i = tl.arange(0, 32)
++    logical = tl.load(ids + i, mask=i < N, other=-1).to(tl.int32)
++    valid = (logical >= 0) & (logical < 384)
++    physical = tl.load(table + logical, mask=valid, other=-1)
++    tl.store(result + i, physical, mask=i < N)
++    tl.atomic_add(counts + logical, 1, mask=valid, sem='relaxed')
++    tl.atomic_add(counts + 384, tl.sum((physical >= 219).to(tl.int32), 0), sem='relaxed')
++
++
++def lookup(method, ids):
++    from sglang.srt.model_executor.runner_utils import get_is_capture_mode
++    if get_is_capture_mode() and ids.shape[0] <= 4:
++        src = ids.contiguous()
++        out = torch.empty_like(src)
++        _lookup[(1,)](src, method.e58_table, counters[method.kt_config.layer_idx],
++                      out, src.numel(), num_warps=1)
++        return out
++    return method.e58_table[ids.clamp(-1, 384)].to(ids.dtype)
++
++
++def rank_views(arena, rank, cpu):
++    layout = arena.layout
++    data = torch.frombuffer(arena.mm, dtype=torch.uint8)
++    for offset, height, cols, axis in ((layout.up0, 2304, 5120, 0),
++                                       (layout.gate0, 2304, 5120, 0),
++                                       (layout.down0, 5120, 2304, 1)):
++        start = offset + (cpu - 219) * layout.stride
++        for width in (cols // 2, cols // 32):
++            end = start + height * width
++            yield data[start:end].view(height, width).chunk(2, dim=axis)[rank]
++            start = end
++
++
++def resident(layer, gpu):
++    return [p[gpu:gpu+1].view(torch.uint8) for p in (layer.w13_weight, layer.w13_weight_scale_inv,
++                                                    layer.w2_weight, layer.w2_weight_scale_inv)]
++
++
++def move(i, promote, evict):
++    method, layer = layers[i]
++    stream = method.streamer
++    cpu, gpu = map(int, slots[i, [promote, evict]])
++    assert 0 <= gpu < 219 <= cpu < 384
++    assert not stream.forward_open and all(m._pending is None for m, _ in layers.values())
++    torch.cuda.synchronize()
++    if stream.tp_rank == 0:
++        method.wrapper.cpu_infer.sync()
++        layers[39][0].provider.check_forward_end()
++    dst = resident(layer, gpu)
++    arena = stream.arenas[i]
++    moves = []
++    for k, host in enumerate(rank_views(arena, stream.tp_rank, cpu)):
++        j = k % 2 if k < 4 else k - 2
++        part = slice(0, 1152) if k < 2 else slice(1152, 2304) if k < 4 else slice(None)
++        moves.append((host, stage[j][0, part], (j, 0, part)))
++    table = method.e58_table
++    idx = torch.tensor([[promote], [evict]], device=table.device)
++    exchange(moves, stage, dst, inverse, table, idx, stream.cpu_group)
++    slots[i, [promote, evict]] = gpu, cpu
++
++
++def agree(value):
++    votes = [None, None]
++    dist.all_gather_object(votes, value, group=layers[0][0].streamer.cpu_group)
++    assert votes[0] == votes[1], 'TP disagreement'
++
++
++def verify():
++    actual = torch.stack([layers[i][0].e58_table for i in range(40)]).cpu().numpy()
++    assert np.array_equal(actual[:, :384], slots) and (actual[:, 384] == -1).all()
++    assert (np.sort(slots, axis=1) == np.arange(384)).all()
++    counts = counters.cpu().numpy()
++    assert (counts[:, :384].sum(axis=1) == rows * 6).all(), (steps, rows, counts.sum(axis=1))
++    agree((steps, rows, len(history), hashlib.sha256(counts.tobytes()+slots.tobytes()).digest()))
++    return counts
++
++
++@torch.no_grad()
++def before_replay():
++    global previous, pending, planning_ms, moving_ms
++    if mode is None:
++        return
++    if steps and steps % 1022 == 0:
++        start = time.perf_counter()
++        now = verify()[:, :384].copy()
++        proposals = plan(now-previous, slots, prior, perm)
++        agree(proposals)
++        pending = proposals if mode == 'adapt' else []
++        previous = now
++        planning_ms += 1000 * (time.perf_counter()-start)
++    if pending:
++        start = time.perf_counter()
++        pair = pending.pop(0)
++        move(*pair)
++        history.append(pair)
++        moving_ms += 1000 * (time.perf_counter()-start)
++
++
++def after_replay(bs):
++    global steps, rows
++    if mode is not None:
++        steps += 1
++        rows += bs
++
++
++@torch.no_grad()
++def on_flush():
++    global mode, previous, steps, rows, planning_ms, moving_ms, prior, perm, inverse, stage
++    stream = layers[0][0].streamer
++    assert stream.tp_size == 2 and set(layers) == set(range(40))
++    commands = sorted(p.name[4:] for p in Path('/tmp').glob('e58-*'))
++    agree((mode, commands))
++    if mode:
++        counts = verify()
++        stats = dict(mode=mode, steps=steps, rows=rows, cpu=int(counts[:, 384].sum()),
++                     static=int(counts[:, 219:384].sum()), moves=len(history),
++                     planning_ms=planning_ms, moving_ms=moving_ms, rank=stream.tp_rank)
++        print('E58 stats '+json.dumps(stats), flush=True)
++    if not commands:
++        return
++    command, = commands
++    if stream.tp_rank == 0:
++        Path('/tmp/e58-'+command).unlink()
++    if command in ('track', 'adapt'):
++        assert mode is None and not history and (slots == np.arange(384)).all()
++        if stage is None:
++            with np.load('/tmp/el8.npz') as calibration:
++                prior, perm = calibration['prior'], calibration['perm']
++            stage = [torch.empty_like(t) for t in resident(layers[0][1], 0)]
++            inverse = {j: inverse_scale_order(stage[j]) for j in (1, 3)}
++            for i, (method, layer) in layers.items():
++                assert stream.arenas[i].registered and method.gpu_method._use_mxfp8_act_scaling
++                assert all(t.is_contiguous() and t.shape == s.shape
++                           for t, s in zip(resident(layer, 0), stage))
++        mode = command
++        counters.zero_()
++        previous = np.zeros((40, 384), dtype=np.int32)
++        steps = rows = planning_ms = moving_ms = 0
++        verify()
++    elif command in ('freeze', 'freeze2'):
++        assert mode == ('track' if command == 'freeze' else 'adapt')
++        assert steps > 6*1022 and bool(history) == (mode == 'adapt')
++        pending.clear()
++        mode = None
++    else:
++        assert command == 'restore' and mode is None and history
++        agree(history)
++        while history:
++            i, p, d = history.pop()
++            move(i, d, p)
++        assert (slots == np.arange(384)).all()
++        counters.zero_()
++        steps = rows = 0
++        verify()
++    dist.barrier(group=stream.cpu_group)
++    print(f'E58 {command} verified rank={stream.tp_rank}', flush=True)
+diff --git a/python/sglang/srt/layers/moe/e58_copy.py b/python/sglang/srt/layers/moe/e58_copy.py
+new file mode 100644
+index 0000000..b0675d9
+--- /dev/null
++++ b/python/sglang/srt/layers/moe/e58_copy.py
+@@ -0,0 +1,47 @@
++import cuda.bindings.runtime as rt
++import torch
++import torch.distributed as dist
++from flashinfer import block_scale_interleave
++
++def inverse_scale_order(t):
++    # Label each scale by its byte offset, then ask FlashInfer where it went.
++    labels = torch.arange(t.numel(), device=t.device).reshape_as(t)
++    assert t.numel() < 1 << 24
++    order = sum(block_scale_interleave((labels >> shift).byte()).long() << shift
++                for shift in (0, 8, 16))
++    return order.flatten().argsort()
++
++
++def copy_rows(dst, src):
++    assert dst.shape == src.shape and dst.element_size() == src.element_size() == 1
++    kind = rt.cudaMemcpyKind
++    direction = kind.cudaMemcpyHostToDevice if dst.is_cuda else kind.cudaMemcpyDeviceToHost
++    status, = rt.cudaMemcpy2DAsync(dst.data_ptr(), dst.stride(0), src.data_ptr(), src.stride(0),
++                                   src.size(1), src.size(0), direction, torch.cuda.current_stream().cuda_stream)
++    if status != rt.cudaError_t.cudaSuccess:
++        raise RuntimeError(status)
++
++
++def exchange(moves, incoming, resident, inverse, table, indices, group):
++    # Both processes finish using the current placement before either writes.
++    torch.cuda.synchronize()
++    dist.barrier(group=group)
++    # Disjoint rows of up/gate and columns of down. Stage incoming bytes
++    # before reusing their CPU slots on this stream.
++    for host, stage, _ in moves:
++        copy_rows(stage, host)
++    outgoing = list(resident)
++    for j in (1, 3):
++        src = resident[j]
++        outgoing[j] = src.flatten(1).index_select(1, inverse[j]).view_as(src)
++    for host, _, (j, i, rows) in moves:
++        copy_rows(host, outgoing[j][i, rows])
++    for j, dst in enumerate(resident):
++        src = incoming[j]
++        if j in inverse:
++            src = block_scale_interleave(src).view_as(dst)
++        dst.copy_(src)
++    # All captured batches read this same allocation on replay.
++    table[indices] = table[indices.flip(0)]
++    torch.cuda.synchronize()
++    dist.barrier(group=group)
+diff --git a/python/sglang/srt/layers/moe/e58_policy.py b/python/sglang/srt/layers/moe/e58_policy.py
+new file mode 100644
+index 0000000..9b6aa50
+--- /dev/null
++++ b/python/sglang/srt/layers/moe/e58_policy.py
+@@ -0,0 +1,24 @@
++"""E58, same ranking and tie order as the offline screen."""
++import numpy as np
++
++
++def proposals(mask, counts, prior, limit, margin):
++    # Keep ties resident. Among equally used residents evict the weakest prior.
++    promote = np.lexsort((-prior, -counts, mask), axis=1)[:, :limit]
++    evict = np.lexsort((prior, counts, ~mask), axis=1)[:, :limit]
++    layers = np.arange(len(mask))[:, None]
++    gain = counts[layers, promote] - counts[layers, evict]
++    layer, pair = np.nonzero(gain >= max(1, margin))
++    order = np.argsort(-gain[layer, pair], kind='stable')
++    layer, pair = layer[order], pair[order]
++    return layer, promote[layer, pair], evict[layer, pair]
++
++
++def plan(counts, slots, prior, perm):
++    # Router IDs are fixed at el8 load order. Rank in checkpoint order,
++    # then translate back to router IDs (never to mutable slot numbers).
++    logical = perm.argsort(axis=1)
++    rows = np.arange(len(perm))[:, None]
++    gpu = slots[rows, logical] < 219
++    layer, hot, cold = proposals(gpu, counts[rows, logical], prior, 4, 16)
++    return list(zip(layer.tolist(), logical[layer, hot].tolist(), logical[layer, cold].tolist()))
+diff --git a/python/sglang/srt/layers/moe/kt_ep_wrapper.py b/python/sglang/srt/layers/moe/kt_ep_wrapper.py
+index 4273c9b..c0fe9de 100644
+--- a/python/sglang/srt/layers/moe/kt_ep_wrapper.py
++++ b/python/sglang/srt/layers/moe/kt_ep_wrapper.py
+@@ -483,4 +483,6 @@ class KTEPWrapperMethod(FusedMoEMethodBase):
+             if self.streamer is not None:
+                 self.streamer.attach_layer(self)
++                from sglang.srt.layers.moe import e58
++                self.e58_table = e58.register(self, layer)
+             # 4. Executable topology contract (recipe T3.16d, review C9): the
+             # rank-0 ownership and contiguous expert split above are only
+@@ -642,4 +644,10 @@ class KTEPWrapperMethod(FusedMoEMethodBase):
+         )
+
++        ids = topk_output.topk_ids
++        from sglang.srt.layers.moe import e58
++        slots = e58.lookup(self, ids)
++        topk_output = topk_output._replace(topk_ids=slots)
++        dispatch_output = dispatch_output._replace(topk_output=topk_output)
++
+         # Large prefill chunk: stream this layer's CPU experts to the GPUs and
+         # run them there (E22). Same decision on every rank (same token count).
+diff --git a/python/sglang/srt/managers/scheduler.py b/python/sglang/srt/managers/scheduler.py
+index cc81fbe..b785609 100644
+--- a/python/sglang/srt/managers/scheduler.py
++++ b/python/sglang/srt/managers/scheduler.py
+@@ -4852,4 +4852,6 @@ class Scheduler(
+             if empty_cache:
+                 current_platform.empty_cache()
++            from sglang.srt.layers.moe import e58
++            e58.on_flush()
+             # Per-DP-group leader logs once: ranks within a DP group are
+             # state-synchronous, but DP groups may diverge.
+diff --git a/python/sglang/srt/model_executor/runner/decode_cuda_graph_runner.py b/python/sglang/srt/model_executor/runner/decode_cuda_graph_runner.py
+index 1cdf825..bed8565 100644
+--- a/python/sglang/srt/model_executor/runner/decode_cuda_graph_runner.py
++++ b/python/sglang/srt/model_executor/runner/decode_cuda_graph_runner.py
+@@ -1552,4 +1552,6 @@ class DecodeCudaGraphRunner(BaseCudaGraphRunner):
+             self._replay_attn_backend(), forward_batch.forward_mode
+         )
++        from sglang.srt.layers.moe import e58
++        e58.before_replay()
+         with timer_ctx, self.backend.replay_session():
+             self.load_batch(forward_batch, pp_proxy_tensors)
+@@ -1572,4 +1574,6 @@ class DecodeCudaGraphRunner(BaseCudaGraphRunner):
+
+             output = self.backend.replay(self._replay_graph_key, forward_batch)
++            assert self.raw_num_token == self.bs == forward_batch.batch_size
++            e58.after_replay(self.bs)
+
+             if shared_read_ends is SharedReadEnds.IN_REPLAY:
