@@ -8,7 +8,9 @@ Status vocabulary (same as TASKS.md): `done`, `ready`, `quiet-host`, `gpu-window
 
 ## Active roadmap
 
-**2026-12-16: Phase 6 on TP2.** [1214 with full-page Engram prefetch is the default](../evidence/e54/README.md#qualified-tp2-default). Retain 1017 for rollback. Test adaptive prefetch on [qualified packed rows](../evidence/e55/repeat/README.md), then collect routing data. Tune and freeze TP2 before serving on three cards. Our SGLang path cannot split 64 heads evenly three ways. [Hyperflare uses a different layout](RESEARCH.md#hyperflare-on-two-and-three-cards), so test it as a separate engine. Hardware selection stays independent of `PROFILE=qualified` / `developer` and the context ladder. No automatic promotion based on card count.
+**2026-12-16: Phase 6 on TP2.** Use [packed Engram](../evidence/e55/repeat/README.md) as the control for the remaining Flash-1214 TP2 performance experiments where supported. Set `ENGRAM_PACKED_DIR` in both arms unless testing storage itself. The [original checkpoint reader](../evidence/e54/README.md#qualified-tp2-default) stays the no-build launcher default. Retain 1017 for rollback.
+
+Test adaptive prefetch, then collect routing data. Tune and freeze TP2 before serving on three cards. Our SGLang path cannot split 64 heads evenly three ways. [Hyperflare uses a different layout](RESEARCH.md#hyperflare-on-two-and-three-cards), so test it as a separate engine. Hardware selection stays independent of `PROFILE=qualified` / `developer` and the context ladder. No automatic promotion based on card count.
 
 | Phase | Deliverable and exit decision |
 |---|---|

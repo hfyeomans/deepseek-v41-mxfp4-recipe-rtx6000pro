@@ -121,7 +121,15 @@ Need a GPU window (stop the GLM container first):
 
 ## Quick start (what you can do today)
 
-With the recipe image, overlay and pinned 1214 snapshot already installed, start the two-card server and wait for its readiness check:
+Install the recipe image, overlay and pinned 1214 snapshot first. The two-card server can read the checkpoint directly. Skip to the launch commands if you don't want an extra cache.
+
+**Recommended for frequent cold code prompts at 262K × 4:** [build the packed Engram cache once](docs/CONFIG.md#packed-engram-on-flash-1214) if you have 195.32 GiB of spare NVMe space. Then set this environment variable in the shell you use to launch and benchmark:
+
+```bash
+export ENGRAM_PACKED_DIR="$HOME/.cache/dsv41-recipe/engram-1214-v1"
+```
+
+Both paths use the same launch commands. To switch back to the original checkpoint files, stop the server and run `unset ENGRAM_PACKED_DIR` before relaunching.
 
 ```bash
 bash scripts/serve-hybrid.sh
