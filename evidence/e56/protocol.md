@@ -1,0 +1,7 @@
+# E56: freeze the fit before scoring
+
+Use the qualified packed 1214 shape, el8 and ordinary next-chunk prefetch. Only change the profile to developer to enable the stat recorder. One request at a time makes the six routes per layer and the layers touching CPU observable for each decode step. No timing claims from this serve.
+
+* Fit on the first half of each of eight recipe reviews, eight C++ implementations and the eight distinct benchmarks. Normalize each family's decode counts separately, give each one third of the weight and take 219 experts per layer. Use el8 frequency to break ties. Freeze this map and a conservative alternative (equal weights for the family mix and the original el8 calibration). No sweep on the test set.
+* Score the second halves separately from unseen families: SGLang Python, SGLang Rust, Go standard library and math with thinking. Keep prefill separate. Report CPU route share and mean layers with at least one CPU route per decode step. No updates during scoring. Compare to the physical slot boundary and verify identity after undoing the served permutation.
+* Reserve HumanEval, the long reasoning suite, fresh coding tasks and the 16K/32K mixed workload for E57. Prefer a map that cuts CPU work on unseen families without a reversal. If only familiar windows improve, test the balanced map as a specialist in E57, not a new general default. E57 alone measures served performance.
