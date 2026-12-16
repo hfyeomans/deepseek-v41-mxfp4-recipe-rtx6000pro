@@ -1,0 +1,15 @@
+# E57: does placing more coding experts on GPU save wall time?
+
+Keep [el8](../../config/expert-map-el8-mix-219.json) as the default during testing. All three maps use 219 GPU and 165 CPU experts per layer. `KT_EXPERT_MAP` selects one map at startup for every request. The model's router still picks six experts per token per layer. It does not move their weights. E58 separately tests whether moving weights during service can pay for itself.
+
+## Matched TP2 launches
+
+Use the [packed 1214 configuration](../e55/repeat/README.md) and production overlay 0064, 262K × 4 on cards 0 and 1 at 300 W each. Set `ENGRAM_PACKED_DIR` and the absolute `KT_EXPERT_MAP` path. No recorder, early admission, runtime mask or speculative decoding. Run el8 → [balanced](../e56/balanced.json) → [blend](../e56/blend.json), then blend → balanced → el8. Start each with the packed files evicted, prime via `wait-ready.py`, verify the API and run the cache-flushed same-prompt gate on batches 1 through 4. Never change a map in place.
+
+* **Primary:** run `PYTHONPATH=scripts python3 evidence/e57/traffic.py "$out"` from the repository root. At each load use the same 12 new prompts: six Python reviews and three implementations each in Rust and Go. Force 384 output tokens with thinking off, temperature 0.2 and fixed per-task seeds. Flush the prefix cache before each measured batch. Take the median batch wall tok/s over 12 singles, six pairs or three quartets per launch. Report summed decode rates and median batch p95 stream gaps separately. These are fixed-length speed tests, not finished solutions.
+* **Latency:** the same script times three new 16K and three 32K prompts during one 192-token review stream each. Verify overlap and record its longest pause. Unlike E55g the peer generates normally, so its tokens may vary. Also measure isolated first-token time and effective prefill via `bench-prefill.py --url http://127.0.0.1:8000 --tokens 16384,32768 --runs 3 --seed 5750`. These are fresh prompts after conditioning, not cold storage.
+* **Quality:** score the 65,653-token 1214 corpus on every launch. Compare against E52 and check identity on like maps. Run `bench-reasoning.py --concurrency 4 --max-tokens 16384` on the forward pass and the full 164-task `bench-humaneval.py --concurrency 4` on the reverse. Use the existing isolated scorer. These single-suite checks can veto a candidate but cannot establish repeatability.
+
+## Decision before promotion
+
+Both candidates cleared the [E56](../e56/README.md) coding route target. Require ≥5% faster wall throughput at **both** C1 and C4 in **both** launch pairs. Report paired variation by task or batch, not by token. Check the review and implementation results separately. Keep el8 if a gain is ambiguous. Reject a general replacement on a family regression, missing quality gates or >5% losses in latency, throughput or p95 gaps. Only a passing candidate advances to the [full promotion checks](../../plan/EXPERIMENTS.md#dual-profile-experiments), including long-context retrieval, stress, soak and HumanEval at C1. No automatic default change.
