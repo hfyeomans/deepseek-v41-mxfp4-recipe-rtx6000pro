@@ -46,7 +46,7 @@ The other three runs used 1214 before patch 0062. The 64K × 4 override sets `CO
 
 [E57 served all three maps](../evidence/e57/README.md). Balanced gained 24.0% / 24.7% and blend 17.9% / 23.2% at C4 on fixed-length code. On HumanEval, el8 generated the suite in **279 s** versus 403 s for balanced and 304 s for blend. Both candidates exceeded the corpus loss limit. Keep el8.
 
-[E58 staggered placement](../evidence/e58/README.md) reduced CPU routes from 12.06% to 7.92% on alternating C1 traces. In a separate two-process test, exchanging one real expert pair took 1.046 / 1.049 ms including repacking and fences. Neither test measures served throughput.
+[E58 staggered placement](../evidence/e58/README.md) reduced CPU routes from 12.06% to 7.92% on alternating C1 traces. An isolated exchange took 1.046 / 1.049 ms including repacking and fences. The TP2 server matched static controls exactly before, during and after one idle swap (65,653 corpus scores and 1,280 generated tokens per state). Automatic placement throughput remains unmeasured.
 
 <!-- generated: python3 scripts/benchmarks_headline.py markdown -->
 

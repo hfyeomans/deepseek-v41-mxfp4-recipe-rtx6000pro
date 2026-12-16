@@ -199,7 +199,7 @@ Work top to bottom. [Protocols](EXPERIMENTS.md#dual-profile-experiments) define 
 | T6.3g | **E55g required: [adaptive workload-aware prefetch](EXPERIMENTS.md#adaptive-workload-aware-prefetch).** Start with first-chunk reads only when all slots are busy. Update the [recipe feature](../README.md#adaptive-workload-aware-prefetch) with the measured outcome, including a no-go. If qualified, document the activation rule and fallback in CONFIG. | After E55f, regardless of the pressure result. |
 | T6.4 | E56: record 1214 routes; fit maps and reserve unseen families before tuning. | T6.3g readout and shared control frozen. |
 | T7.1 | E57: [paired static placement screen](../evidence/e57/README.md). | Keep el8 for T7.2. |
-| T7.2 | E58: T3.8d / #6. [Replay and reversible two-rank probe](../evidence/e58/README.md), then a server identity control and one swap with rollback before 3c cadence. | Verify both decode and streamed prefill. Include tracking, remap and fence costs. |
+| T7.2 | E58: T3.8d / #6. [Server identity, idle swap and rollback passed](../evidence/e58/README.md). Next: measure the no-move cost, then 3c cadence under active decode. | Include tracking, remap and fences. Check stream gaps and quality against el8. |
 | T7.3 | E59: reprofile T3.57, skip empty handoffs, then kt per-rank prototype if justified. | Independent of a live-swap win. |
 | T7.4 | E60: isolate [partial-load stream pauses](../evidence/e55/adaptive/README.md#a-free-slot-exposed-a-multi-second-pause), then profile remaining CPU/GPU hot paths, TK.3b and kernel candidates. | Best static or dynamic control. |
 | T7.5 | E61: retest DSpark separately and record the strongest qualified SGLang + KT control. | Finish T7.1–4. A negative speculation result keeps drafts off. |

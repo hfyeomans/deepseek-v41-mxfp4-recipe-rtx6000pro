@@ -1,0 +1,186 @@
+diff --git a/python/sglang/srt/layers/moe/e58.py b/python/sglang/srt/layers/moe/e58.py
+new file mode 100644
+index 0000000..4d1f43f
+--- /dev/null
++++ b/python/sglang/srt/layers/moe/e58.py
+@@ -0,0 +1,94 @@
++"""One reversible, drained TP2 exchange. Experiment only, not a serving option."""
++from pathlib import Path
++
++import torch
++import torch.distributed as dist
++from flashinfer import block_scale_interleave
++
++from .e58_copy import exchange, inverse_scale_order
++
++layers = {}
++moved = False
++
++
++def register(method, layer):
++    i = method.kt_config.layer_idx
++    assert method.num_gpu_experts == 219 and method.num_cpu_experts == 165
++    assert i not in layers
++    layers[i] = method, layer
++    table = torch.arange(385, device=layer.w13_weight.device, dtype=torch.int32)
++    table[-1] = -1
++    return table
++
++
++def rank_views(arena, rank):
++    layout = arena.layout
++    data = torch.frombuffer(arena.mm, dtype=torch.uint8)
++    for offset, rows, cols, axis in ((layout.up0, 2304, 5120, 0),
++                                     (layout.gate0, 2304, 5120, 0),
++                                     (layout.down0, 5120, 2304, 1)):
++        start = offset + (271 - 219) * layout.stride
++        for width in (cols // 2, cols // 32):
++            end = start + rows * width
++            yield data[start:end].view(rows, width).chunk(2, dim=axis)[rank]
++            start = end
++
++
++@torch.no_grad()
++def on_flush():
++    global moved
++    method, layer = layers[3]
++    stream = method.streamer
++    group = stream.cpu_group
++    rank = stream.tp_rank
++    assert stream.tp_size == 2 and set(layers) == set(range(40))
++    command = 'rollback' if moved else 'move'
++    marker = Path('/tmp/e58-' + command)
++    votes = [None, None]
++    dist.all_gather_object(votes, (command, marker.exists()), group=group)
++    assert votes[0] == votes[1]
++    if not votes[0][1]:
++        return
++    if rank == 0:
++        marker.unlink()
++    torch.cuda.synchronize()
++    assert not stream.forward_open and all(m._pending is None for m, _ in layers.values())
++    if rank == 0:
++        method.wrapper.cpu_infer.sync()
++        layers[39][0].provider.check_forward_end()
++    dist.barrier(group=group)
++
++    # Only touch this rank's up/gate rows and down columns. Validate every
++    # byte against a snapshot taken before either process can write.
++    arena = stream.arenas[3]
++    assert arena.registered and method.gpu_method._use_mxfp8_act_scaling
++    dst = [p[64:65].view(torch.uint8) for p in (layer.w13_weight, layer.w13_weight_scale_inv,
++                                               layer.w2_weight, layer.w2_weight_scale_inv)]
++    assert all(t.is_contiguous() for t in dst)
++    inverse = {j: inverse_scale_order(dst[j]) for j in (1, 3)}
++    stage = [torch.empty_like(t) for t in dst]
++    moves = []
++    checks = []
++    for k, host in enumerate(rank_views(arena, rank)):
++        j = k % 2 if k < 4 else k - 2
++        rows = slice(0, 1152) if k < 2 else slice(1152, 2304) if k < 4 else slice(None)
++        moves.append((host, stage[j][0, rows], (j, 0, rows)))
++        raw = dst[j] if j not in inverse else dst[j].flatten(1).index_select(1, inverse[j]).view_as(dst[j])
++        checks.append((host.clone(), raw[0, rows].cpu()))
++    table = method.e58_table
++    idx = torch.tensor([[64], [271]], device=table.device)
++    exchange(moves, stage, dst, inverse, table, idx, group)
++    for (host, incoming, _), (old_host, old_gpu) in zip(moves, checks):
++        assert torch.equal(host, old_gpu) and torch.equal(incoming.cpu(), old_host)
++    for j, t in enumerate(dst):
++        expected = block_scale_interleave(stage[j]).view_as(t) if j in inverse else stage[j]
++        assert torch.equal(t, expected)
++    original = list(range(384)) + [-1]
++    for i, (m, _) in layers.items():
++        expected = original.copy()
++        if i == 3 and not moved:
++            expected[64], expected[271] = 271, 64
++        assert m.e58_table.tolist() == expected
++    dist.barrier(group=group)
++    moved = not moved
++    print(f'E58 {command} verified rank={rank}', flush=True)
+diff --git a/python/sglang/srt/layers/moe/e58_copy.py b/python/sglang/srt/layers/moe/e58_copy.py
+new file mode 100644
+index 0000000..b0675d9
+--- /dev/null
++++ b/python/sglang/srt/layers/moe/e58_copy.py
+@@ -0,0 +1,47 @@
++import cuda.bindings.runtime as rt
++import torch
++import torch.distributed as dist
++from flashinfer import block_scale_interleave
++
++def inverse_scale_order(t):
++    # Label each scale by its byte offset, then ask FlashInfer where it went.
++    labels = torch.arange(t.numel(), device=t.device).reshape_as(t)
++    assert t.numel() < 1 << 24
++    order = sum(block_scale_interleave((labels >> shift).byte()).long() << shift
++                for shift in (0, 8, 16))
++    return order.flatten().argsort()
++
++
++def copy_rows(dst, src):
++    assert dst.shape == src.shape and dst.element_size() == src.element_size() == 1
++    kind = rt.cudaMemcpyKind
++    direction = kind.cudaMemcpyHostToDevice if dst.is_cuda else kind.cudaMemcpyDeviceToHost
++    status, = rt.cudaMemcpy2DAsync(dst.data_ptr(), dst.stride(0), src.data_ptr(), src.stride(0),
++                                   src.size(1), src.size(0), direction, torch.cuda.current_stream().cuda_stream)
++    if status != rt.cudaError_t.cudaSuccess:
++        raise RuntimeError(status)
++
++
++def exchange(moves, incoming, resident, inverse, table, indices, group):
++    # Both processes finish using the current placement before either writes.
++    torch.cuda.synchronize()
++    dist.barrier(group=group)
++    # Disjoint rows of up/gate and columns of down. Stage incoming bytes
++    # before reusing their CPU slots on this stream.
++    for host, stage, _ in moves:
++        copy_rows(stage, host)
++    outgoing = list(resident)
++    for j in (1, 3):
++        src = resident[j]
++        outgoing[j] = src.flatten(1).index_select(1, inverse[j]).view_as(src)
++    for host, _, (j, i, rows) in moves:
++        copy_rows(host, outgoing[j][i, rows])
++    for j, dst in enumerate(resident):
++        src = incoming[j]
++        if j in inverse:
++            src = block_scale_interleave(src).view_as(dst)
++        dst.copy_(src)
++    # All captured batches read this same allocation on replay.
++    table[indices] = table[indices.flip(0)]
++    torch.cuda.synchronize()
++    dist.barrier(group=group)
+diff --git a/python/sglang/srt/layers/moe/kt_ep_wrapper.py b/python/sglang/srt/layers/moe/kt_ep_wrapper.py
+index 4273c9b..284d958 100644
+--- a/python/sglang/srt/layers/moe/kt_ep_wrapper.py
++++ b/python/sglang/srt/layers/moe/kt_ep_wrapper.py
+@@ -483,4 +483,6 @@ class KTEPWrapperMethod(FusedMoEMethodBase):
+             if self.streamer is not None:
+                 self.streamer.attach_layer(self)
++                from sglang.srt.layers.moe import e58
++                self.e58_table = e58.register(self, layer)
+             # 4. Executable topology contract (recipe T3.16d, review C9): the
+             # rank-0 ownership and contiguous expert split above are only
+@@ -642,4 +644,10 @@ class KTEPWrapperMethod(FusedMoEMethodBase):
+         )
+
++        ids = topk_output.topk_ids
++        # Slot 384 is a sentinel for padding. Capture even at identity.
++        slots = self.e58_table[ids.clamp(-1, 384)].to(ids.dtype)
++        topk_output = topk_output._replace(topk_ids=slots)
++        dispatch_output = dispatch_output._replace(topk_output=topk_output)
++
+         # Large prefill chunk: stream this layer's CPU experts to the GPUs and
+         # run them there (E22). Same decision on every rank (same token count).
+diff --git a/python/sglang/srt/managers/scheduler.py b/python/sglang/srt/managers/scheduler.py
+index cc81fbe..b785609 100644
+--- a/python/sglang/srt/managers/scheduler.py
++++ b/python/sglang/srt/managers/scheduler.py
+@@ -4852,4 +4852,6 @@ class Scheduler(
+             if empty_cache:
+                 current_platform.empty_cache()
++            from sglang.srt.layers.moe import e58
++            e58.on_flush()
+             # Per-DP-group leader logs once: ranks within a DP group are
+             # state-synchronous, but DP groups may diverge.

@@ -1,6 +1,6 @@
 # E58: move one pair at a time
 
-**Advance the staggered policy to a server test. Keep el8 in the launcher.** With recent routing history alone, the candidate reduced the CPU share from 12.06% to 7.92% on alternating tasks in replay. Two real GPU workers exchanged an expert pair in about 1.05 ms and restored the original weights. We have not measured end-to-end speed or quality with live placement.
+**A drained TP2 server exchanged one expert pair and rolled back exactly. Keep el8 in the launcher.** The candidate reduced CPU share from 12.06% to 7.92% on alternating tasks in replay. The server test verified the mechanism, not the policy. We have not timed automatic placement under load.
 
 ## Fewer moves beat chasing every hot expert
 
@@ -53,8 +53,23 @@ Both ranks matched independently loaded GPU bytes and original CPU arena bytes a
 
 **Excluded setup failure:** at 16:47:20 local time, an early single-process layout check raised `cudaErrorIllegalAddress` and GPU 0 logged Xid 31 before the first exchange. The process exited. Selecting each rank's CUDA device explicitly fixed the layout check. The final probe uses one process per rank and sets the device before building any resident tensors. No further Xid appeared through both measured runs. This was outside the serving process.
 
-## Next: one reversible server move
+## One live swap matched an independent static load
 
-This probe uses a subset of one layer, synthetic activations and a synthetic follow-on task. It does not run SGLang scheduling, the TP output reduction, streamed prefill or an entire model. Before enabling cadence, test an identity table on the packed TP2 server, drain both ranks and all kt and prefill work, then exchange a known pair. Compare with a static placement of those same experts, roll back and require identity with el8. Reject rank disagreement or interrupted writes by stopping the experimental server. Only then compare alternating C1/C4 wall time, actual routes, gap tails, corpus loss and finished tasks against el8. No launcher promotion from a replay or microbenchmark.
+We started two unmodified servers separately: el8, then el8 with checkpoint expert 116 replacing 117 in layer 3. Sorting changed only slots 64 and 271. A third server started from el8 with the [experimental overlay](server.patch). Each rank captured all 40 identity tables before serving. At an idle cache flush both ranks checked for pending work, fenced the GPU and CPU reads, exchanged their slices and verified bytes and tables before resuming. We reversed the move at the next requested idle boundary without restarting the server.
+
+| State | Static comparison | Changed corpus log probabilities / 65,653 | Changed generated IDs / 1,280 | Changed decode log probabilities / 1,280 |
+|---|---|---:|---:|---:|
+| Static replacement | Original el8 | 62,011 | 500 | 1,274 |
+| Identity | Original el8 | 0 | 0 | 0 |
+| Moved | Static replacement | 0 | 0 | 0 |
+| Rolled back | Original el8 | 0 | 0 | 0 |
+
+[Results](server.jsonl) include manifest hashes and digests of the four [decode cases](server_check.py): 110 and 2,024 prompt tokens at C1 and C4, 128 greedy outputs per request. These span the 1,024-token streamed-prefill threshold. The server logged captured decode at both widths. Each state also scored eight frozen texts. The diagnostic pair changed corpus loss by +0.001961 nats/token vs el8 (cluster z −2.81). It fails the absolute z limit of 2. Exact agreement with the matching static control proves that the move worked on these inputs, not that this pair is a good choice.
+
+Controls used recipe `a86cd3d`, overlay `396feb892`. The first experimental launch stopped at identity because the client compared tuples to JSON lists. Its saved outputs matched. Recipe `5f79850` fixed only the comparison. The full rerun used the same experimental overlay `ed0a586`, image `314749b5a268`, Flash-1214 packed TP2 262K × 4, 219 GPU experts per layer. No kernel alerts during the server tests.
+
+To reproduce in an isolated checkout, apply the patch to overlay `396feb892` and point `OVERLAY_DIR` at that copy. Use the original el8 map. After the identity comparison, create `/tmp/e58-move` inside the test container and POST `/flush_cache`. Require both `E58 move verified` rank messages before scoring. Repeat with `/tmp/e58-rollback`. Stop on any mismatch. The marker and flush are test controls only.
+
+**Next:** measure the cost of collecting routes and consulting the tables with moves disabled. Then test staggered moves at synchronized decode boundaries without flushing active requests. Compare C1/C4 wall time, stream gaps, actual CPU share, quality and finished work against el8. A drained move does not establish safe changes during active decoding.
 
 Run `bash evidence/e58/probe.sh` from the repository root on an idle pair with the local cache and overlay. For the [offline replay](swaps.py), run `PYTHONPATH=.:scripts python3 evidence/e58/swaps.py results/e56/a` in the recipe image with the original local route dumps. The script verifies their hashes against E56. The raw traces stay local.
