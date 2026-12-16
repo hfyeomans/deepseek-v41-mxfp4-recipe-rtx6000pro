@@ -28,7 +28,7 @@ The [262K × 4 qualification](../evidence/e54/README.md#qualified-tp2-default) s
 
 The other three runs used 1214 before patch 0062. The 64K × 4 override sets `CONTEXT_LENGTH=65536`. For 512K or 1M, set `CONTEXT_LENGTH` to `524288` or `1048576` and use `MAX_RUNNING_REQUESTS=1 MEM_FRACTION_STATIC=0.962` ([CONFIG](CONFIG.md)). Decode uses short code prompts. Stress and retrieval measure long-context capacity separately.
 
-[E55's scale-locking trial](../evidence/e55/README.md) saved 0.51–0.54 s on the first 16K prompt after priming but did not consistently improve 32K repository throughput. The qualified numbers below still use E54.
+[E55's scale-locking trial](../evidence/e55/README.md) saved 0.51–0.54 s on the first 16K prompt after priming but did not consistently improve 32K repository throughput. The [8 GiB row cache](../evidence/e55/README.md#the-8-gib-cache-slowed-fresh-prompts) slowed 23 of 24 fresh prompts and saved about 1% on repeats. The qualified numbers below still use E54.
 
 <!-- generated: python3 scripts/benchmarks_headline.py markdown -->
 

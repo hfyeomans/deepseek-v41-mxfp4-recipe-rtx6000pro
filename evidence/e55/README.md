@@ -48,8 +48,47 @@ Cells are wall / summed stream tok/s. Gaps are median per-run p95 in ms. Card pa
 
 Use the text files at recipe `e1975c7`. Apply [worker diagnostics](../e54/worker.patch) on overlay 0063 for B (`a7406288`), then [resident.patch](resident.patch) for S (`fea88e6b`). Follow [E54's procedure](../e54/README.md#reproduction) in B1, S1, S2, B2 order, substituting [prefill55.py](prefill55.py) with the checkpoint partition's `stat` path. Collect the partition counters and epoch seconds before launching and after priming. [readout55.py](readout55.py) describes the raw log inputs and aggregation. Raw machine logs stay local. [scale-test.py](scale-test.py) takes the snapshot directory in the CPU-only recipe image with `--ulimit memlock=-1` and ahead prefetch. It checked 6,144,217,088 page-rounded bytes locked and 72 exact groups, including empty, crossing and repeated rows.
 
-## Next: a real 8 GiB row cache
+## The 8 GiB cache slowed fresh prompts
+
+**Leave the row cache off.** It lost on 11/12 and 12/12 fresh prompts, with median paired throughput changes of −4.3% and −4.4%. Exact repeats gained 0.8% and 1.1%. Edits sharing 75% of the source characters gained 0.6% in each pair. The extra copies and indexing bought almost no reduction in partition reads. Two independent pairs establish the direction here, not a general penalty for caching.
 
 The [old experiment](../t348/README.md) set the knob to 8192 MiB. Each TP process split that across two tables, rounded capacity **up** to a power of two, then added tags. Four allocations of 16,777,216 rows × 272 bytes amount to 17 GiB of tensor capacity, not a measured resident set. Don't use that result as an 8 GiB comparison.
 
-The [independent cache candidate](cache.patch) applies to 0063 without worker diagnostics or scale locks. It divides the budget across tables and ranks, counts tags and resolves duplicate destination slots once for all three tensors. The [CPU test](cache-test.py) in the recipe image measured 2,228,224 bytes for a 1 MiB budget before the fix and 1,047,744 after. Mixed hits, collisions and refills matched the mapped rows byte for byte. This is preflight only. Compare 0/8192 MiB on identical launches before deciding whether to use it.
+The [independent cache candidate](cache.patch) applies to 0063 without worker diagnostics or scale locks. It divides the budget across tables and ranks, counts tags and resolves duplicate destination slots once for all three tensors. The [CPU test](cache-test.py) in the recipe image measured 2,228,224 bytes for a 1 MiB budget before the fix and 1,047,744 after. Mixed hits, collisions and refills matched the mapped rows byte for byte. Both live cache launches allocated four tables of 7,895,160 slots each.
+
+Z disables the cache. C sets 8192 MiB. Cells are median seconds to first token / effective prompt tok/s over three requests. All 24 prompt hashes, lengths and first token texts matched across launches. This checks the screen, not full output equivalence. The script corpus differs from the scale trial. Compare only within this table.
+
+| Prompt | [Z1](z1/prefill.json) | [C1](c1/prefill.json) | [C2](c2/prefill.json) | [Z2](z2/prefill.json) |
+|---|---:|---:|---:|---:|
+| Standard 16K | 3.801 / 4,226 | 3.961 / 4,055 | 4.089 / 3,928 | 3.860 / 4,161 |
+| Standard 32K | 7.227 / 4,419 | 7.722 / 4,147 | 7.765 / 4,124 | 7.374 / 4,343 |
+| Repository 16K | 3.608 / 4,158 | 3.697 / 3,992 | 3.769 / 3,871 | 3.596 / 4,130 |
+| Repository 32K | 7.036 / 4,465 | 7.257 / 4,319 | 7.278 / 4,329 | 7.020 / 4,459 |
+| Repeat 16K | 3.444 / 4,544 | 3.414 / 4,584 | 3.407 / 4,593 | 3.456 / 4,528 |
+| Repeat 32K | 6.901 / 4,521 | 6.855 / 4,551 | 6.845 / 4,558 | 6.887 / 4,531 |
+| Edit 16K | 3.455 / 4,511 | 3.434 / 4,539 | 3.433 / 4,540 | 3.455 / 4,511 |
+| Edit 32K | 6.884 / 4,535 | 6.854 / 4,555 | 6.854 / 4,554 | 6.893 / 4,529 |
+
+| Launch | Ready + prime, s | Startup / prefill GiB read | Fresh read IOPS | p99 join, ms | Prefill swap pages in / out |
+|---|---:|---:|---:|---:|---:|
+| [Z1](z1/diagnostics.json) | 192.3 | 286.01 / 33.54 | 112,743 | 283 | 3,051 / 0 |
+| [C1](c1/diagnostics.json) | 201.0 | 285.77 / 33.52 | 107,404 | 368 | 9,279 / 0 |
+| [C2](c2/diagnostics.json) | 210.9 | 286.85 / 33.52 | 105,545 | 373 | 101 / 0 |
+| [Z2](z2/diagnostics.json) | 201.4 | 286.55 / 33.52 | 111,283 | 314 | 17 / 0 |
+
+The cache reported 63.8% / 69.2% hits on fresh repository 16K / 32K and 99.5% / 99.0% on repeats. These are submitted Engram rows in timed fetches, including the other rank's indices masked to row zero. They are neither useful-row nor MoE expert hit rates. The control also read nearly nothing on repeats. Worker major faults were zero across all four runs.
+
+**The edit test stayed warm.** Targeted `POSIX_FADV_DONTNEED` left 33.78 GiB resident from 33.78–33.79 GiB. All 35,640,000 CPU expert pages in 40 arenas were resident before and after each workload. Those snapshots do not rule out transient eviction. To test pressure, release only the two Engram mappings on both ranks, verify eviction with `fincore`, then replay edits. Never flush the host.
+
+Decode cells are wall / summed stream tok/s. The gaps and card columns use the same definitions as the scale screen. No sampled thermal slowdown, kernel errors or OOM.
+
+| Launch | C1 | C2 | C4 | Gaps C1/C2/C4 | MiB free | W | °C |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| [Z1](z1/decode.json) | 57.94 / 64.16 | 92.67 / 102.55 | 118.02 / 128.39 | 16.39 / 22.09 / 39.18 | 232 / 77 | 263 / 262 | 85.6 / 80.2 |
+| [C1](c1/decode.json) | 57.97 / 64.17 | 92.98 / 102.65 | 117.22 / 127.36 | 16.51 / 21.85 / 38.21 | 230 / 77 | 265 / 265 | 87.2 / 80.9 |
+| [C2](c2/decode.json) | 58.10 / 64.34 | 91.92 / 101.37 | 117.45 / 127.75 | 16.42 / 22.30 / 39.29 | 230 / 77 | 268 / 264 | 87.1 / 80.7 |
+| [Z2](z2/decode.json) | 58.11 / 64.40 | 90.93 / 102.07 | 115.35 / 125.30 | 16.33 / 21.64 / 40.10 | 230 / 77 | 269 / 265 | 87.5 / 80.8 |
+
+### Reproduce the cache screen
+
+Use recipe `7148767` for the prompts. Apply [cache.patch](cache.patch) then [cache-worker.patch](cache-worker.patch) to overlay 0063 (`bddf72a46` with probes). Follow the scale procedure above in Z1, C1, C2, Z2 order with `ENGRAM_ROW_CACHE_MB=0` or `8192`. Set `SNAPSHOT_DIR` to the 1214 snapshot and run [prefill55b.py](prefill55b.py) with `PYTHONPATH=scripts` and the output path. Run [arenas.py](arenas.py) via `docker exec -i dsv41-kt python3 -` before prefill and after decode, appending to `arenas.jsonl`. Extract `E55b layer=` lines to `capacity.txt` and `E54 ` lines to `worker.txt`. Run `python3 evidence/e55/readout55.py z1 c1 c2 z2` on the local logs.

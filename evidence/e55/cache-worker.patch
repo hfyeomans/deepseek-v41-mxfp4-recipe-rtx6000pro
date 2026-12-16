@@ -1,0 +1,33 @@
+diff --git a/python/sglang/srt/layers/engram.py b/python/sglang/srt/layers/engram.py
+index 7eeffcecc..8499928d4 100644
+--- a/python/sglang/srt/layers/engram.py
++++ b/python/sglang/srt/layers/engram.py
+@@ -816,2 +816,3 @@ class _FileTable:
+         )
++        logger.info("E55b layer=%d capacity=%d", layer_id, self.row_cache.capacity if self.row_cache else 0)
+         # (ids, future) of the fetch for the forward in flight ...
+@@ -909,2 +910,6 @@ class _FileTable:
+         w_out, s_out = out
++        if local.numel() > 256:
++            import resource
++            faults = resource.getrusage(resource.RUSAGE_THREAD).ru_majflt
++            hits = self.stats["cache_hit"]
+         if self.row_cache is not None and release_gil:
+@@ -925,6 +930,8 @@ class _FileTable:
+             self.stats["cache_miss"] += int((~hit).sum().item())
+-            return out
+-        self.prefetch(local, release_gil=release_gil)
+-        torch.index_select(self.weight, 0, local, out=w_out)
+-        torch.index_select(self.scale, 0, local, out=s_out)
++        else:
++            self.prefetch(local, release_gil=release_gil)
++            torch.index_select(self.weight, 0, local, out=w_out)
++            torch.index_select(self.scale, 0, local, out=s_out)
++        if local.numel() > 256:
++            logger.info("E54 %d %s %d faults %d hits %d", time.time_ns(), os.path.basename(self.path), local.numel(), resource.getrusage(resource.RUSAGE_THREAD).ru_majflt - faults, self.stats["cache_hit"] - hits)
+         return out
+@@ -982,2 +989,4 @@ class _FileTable:
+             n = local.numel()
++            if n > 256:
++                logger.info("E54 %d %s %d join_us %d", time.time_ns(), os.path.basename(self.path), n, (time.perf_counter() - t) * 1e6)
+             if w.shape[0] != n:

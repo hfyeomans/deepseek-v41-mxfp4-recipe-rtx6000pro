@@ -15,18 +15,21 @@ for label in sys.argv[1:]:
     mf = load('manifest')
     print(label, mf['overlay']['short'], 'initial MiB', [r['resident_bytes']//2**20 for r in mf['box']['engram_residency']])
     assert not mf['errors'] and not (p/'kernel.log').stat().st_size
-    runs = load('prefill')['runs']
-    assert len(runs) == 18
+    prefill = load('prefill')
+    cache_trial = 'prior_to_drop' in prefill
+    runs = prefill['runs']
+    assert len(runs) == (24 if cache_trial else 18)
     key = [(r['sha256'], r['prompt_tokens'],r['text']) for r in runs]
     if first is None:
         first = key
     assert first == key, [(i, a, b) for i,(a,b) in enumerate(zip(first,key)) if a!=b]
     rows = []
     for line in (p/'worker.txt').read_text().splitlines():
-        m = re.search(r'TP(\d)\] E54 (\d+) model-000(4[78])-of-00048.safetensors (\d+) (faults|join_us) (\d+)',line)
+        m = re.search(r'TP(\d)\] E54 (\d+) model-000(4[78])-of-00048.safetensors (\d+) (faults|join_us) (\d+)(?: hits (\d+))?$',line)
         assert m,line
-        rank,ns,shard,n,tag,value = m.groups()
-        rows.append((int(ns),rank,shard,int(n),tag,int(value)))
+        rank,ns,shard,n,tag,value,hits = m.groups()
+        assert (hits is not None) == (cache_trial and tag=='faults')
+        rows.append((int(ns),rank,shard,int(n),tag,int(value),int(hits or 0)))
     groups = defaultdict(list)
     measurements = []
     fresh = []
@@ -43,6 +46,10 @@ for label in sys.argv[1:]:
         waits = [sum(x[5] for x in joins if x[1]==rank)/1000 for rank in '01']
         rec = dict(pair=r['pair'],target=r['target'],source=r['source'],state=r['state'],worker_majflt=faults,
                    joins=len(joins),fetches=len(chunk)-len(joins),rank_join_ms=waits,max_join_ms=max(x[5] for x in joins)/1000)
+        if cache_trial:
+            rec['lookup_rows'] = sum(x[3] for x in chunk if x[4]=='faults')
+            rec['hit_rows'] = sum(x[6] for x in chunk)
+            assert 0 <= rec['hit_rows'] <= rec['lookup_rows'] and rec['lookup_rows'] > 0
         measurements.append(rec)
         groups[r['source'],r['state'],r['target']].append([r['ttft_s'],r['prefill_tps'],faults,*waits,r['read_bytes']/2**30,r['reads']*1e9/(r['end_ns']-r['start_ns'])])
     for k,v in groups.items():
@@ -66,6 +73,17 @@ for label in sys.argv[1:]:
              'prefill_deltas':{k:int(live[-1][k])-int(live[0][k]) for k in ('pswpin','pswpout','psi_full_us')},
              'host_counter_deltas':{k:int(mem[-1][k])-int(mem[0][k]) for k in ('pswpin','pswpout','oom_kill')},
              'prefill':measurements}
+    if cache_trial:
+        extra['arenas'] = [json.loads(line) for line in (p/'arenas.jsonl').read_text().splitlines()]
+        assert len(extra['arenas'])==2 and all(a['resident']==a['pages']>0 for a in extra['arenas'])
+        extra['capacity_rows'] = list(map(int,re.findall(r'capacity=(\d+)',(p/'capacity.txt').read_text())))
+        assert len(extra['capacity_rows'])==4
+        assert 0 <= int(mf['config']['ENGRAM_ROW_CACHE_MB'])*2**20 - sum(extra['capacity_rows'])*272 < 4*272
+        assert bool(sum(x['hit_rows'] for x in measurements)) == bool(sum(extra['capacity_rows']))
+        print('drop GiB',*[round(sum(s['resident_bytes'] for s in state)/2**30,3) for state in (prefill['prior_to_drop'],runs[18]['before'])])
+        for k in groups:
+            g = [x for x in measurements if (x['source'],x['state'],x['target'])==k]
+            print(*k,'hit %',round(100*sum(x['hit_rows'] for x in g)/sum(x['lookup_rows'] for x in g),2))
     print(extra['free_mib'], extra['host_counter_deltas'],[(v['temp_max_c'],v['power_max_w'],v['thermal_slowdown_samples']) for v in power.values()])
     print('primed',extra['ready_and_primed_s'],'read GiB startup/prefill', round(extra['startup_read_bytes']/2**30,2), round(extra['prefill_read_bytes']/2**30,2),'p99',extra['fresh_join_p99_ms'],extra['prefill_deltas'])
     (p/'diagnostics.json').write_text(json.dumps(extra,indent=1)+'\n')
