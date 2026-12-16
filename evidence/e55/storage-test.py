@@ -21,7 +21,12 @@ for layer in (1, 14):
             start = count * rank // 2
             size = count * (rank + 1) // 2 - start
             table = _FileTable(str(snapshot), layer, start, size)
-            assert table.arm in ('mmap', 'packed', 'direct', 'stage')
+            if hasattr(table, 'packed_dir'):
+                assert table.packed_dir == os.environ.get('SGLANG_DSV41_ENGRAM_PACKED_DIR', '')
+                arm = 'packed' if table.packed_dir else 'mmap'
+            else:
+                arm = table.arm
+            assert arm in ('mmap', 'packed', 'direct', 'stage')
             torch.manual_seed(layer + rank)
             ids = torch.cat([torch.arange(31), torch.randint(size, (8192,)), torch.tensor([0, 0, size-1])])
             def check(local):
@@ -29,7 +34,7 @@ for layer in (1, 14):
                 for tensor, off, width in zip((w, s), offsets, (256, 8)):
                     expected = b''.join(os.pread(f.fileno(), width, off + (start + i)*width) for i in local.tolist())
                     assert tensor.view(torch.uint8).numpy().tobytes() == expected
-                if table.arm == 'stage':
+                if arm == 'stage':
                     table.copied(w)
                 return w.data_ptr()
             table.submit(ids)
@@ -43,6 +48,6 @@ for layer in (1, 14):
             table.submit(ids[1:])
             check(ids[2:])
             assert table.stats['chunk_hit'] == table.stats['ahead_dropped'] == table.stats['ahead_miss'] == 1
-            if table.arm == 'stage':
+            if arm == 'stage':
                 assert a != b and len(table.slots) == 2 and all(not slot['busy'] for slot in table.slots)
-            print(table.arm, layer, rank, 'exact', flush=True)
+            print(arm, layer, rank, 'exact', flush=True)

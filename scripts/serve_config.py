@@ -281,6 +281,10 @@ REGISTRY: tuple[Knob, ...] = (
          "Explicit decode capture list. SGLang derives [1, 2, 4] and pads bs=3 to 4, which cost C3 22 % (E26 B1); "
          "capturing 3 costs ~nothing. Qualified by the E27 served soak. CUDA_GRAPH_BS=\"\" falls back to the derived list.",
          sink=SERVER_ARG, empty_disables=True, evidence="evidence/e26-single-user/, evidence/e27-soak/"),
+    Knob("ENGRAM_PACKED_DIR", "str", "",
+         "Optional local Flash-1214 cache built by scripts/packed_engram.py (195.32 GiB extra). "
+         "Mounted read-only at /engram-packed. Empty uses original shards; an invalid cache stops launch.",
+         container_name="SGLANG_DSV41_ENGRAM_PACKED_DIR", evidence="evidence/e55/storage.md"),
     Knob("ENGRAM_FILE_PREFETCH", "str", "ahead",
          "How the Engram rows left in the checkpoint shard are fetched (T3.20/E36): ahead = layer 14's rows advised and "
          "gathered on a worker thread from layer 1's break; sync = serial MADV_WILLNEED per distinct page in the break; "
@@ -434,6 +438,7 @@ def container_env(r: dict[str, str]) -> list[str]:
         "SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE=1",
         "SGLANG_DSV41_ENGRAM_HOST_TABLE_LAYOUT=file",
         f"SGLANG_DSV41_ENGRAM_FILE_DIR={snapshot_dir}",
+        *(["SGLANG_DSV41_ENGRAM_PACKED_DIR=/engram-packed"] if r["ENGRAM_PACKED_DIR"] else []),
         f"SGLANG_DSV41_ENGRAM_FILE_PREFETCH={r['ENGRAM_FILE_PREFETCH']}",
         f"SGLANG_DSV41_ENGRAM_FILE_THREADS={r['ENGRAM_FILE_THREADS']}",
         f"SGLANG_DSV41_ENGRAM_CHUNK_AHEAD={r['ENGRAM_CHUNK_AHEAD']}",
@@ -672,6 +677,7 @@ def check_experiments(r: dict[str, str]) -> None:
     # The experiment branches are independent. An env declaration alone does not
     # mean the mounted worker or scheduler ever reads the value.
     readers = {
+        'ENGRAM_PACKED_DIR': 'layers/engram.py',
         'ENGRAM_ROW_CACHE_MB': 'layers/engram.py',
         'ENGRAM_ADMISSION_PREFETCH': 'managers/scheduler.py',
         'RUNTIME_EXPERT_MASK': 'eplb/expert_distribution.py',
@@ -851,6 +857,15 @@ def shared_blob_mounts(repo: Path, snapshot: str) -> list[str]:
 def shell_fragment(env: dict[str, str]) -> str:
     r = resolve(env)
     guards(r)
+    if r['ENGRAM_PACKED_DIR']:
+        import packed_engram
+        root = Path(r['ENGRAM_PACKED_DIR'])
+        if not root.is_absolute():
+            raise ConfigError('ENGRAM_PACKED_DIR requires an absolute path')
+        try:
+            packed_engram.check(Path(r['HF_MODEL_DIR']) / 'snapshots' / r['SNAPSHOT'], root)
+        except (OSError, KeyError, ValueError, TypeError, IndexError) as exc:
+            raise ConfigError(f'ENGRAM_PACKED_DIR: {exc}') from None
     lines = [f"{k.name}={shlex.quote(r[k.name])}" for k in REGISTRY if not k.removed]
     blobs = shared_blob_mounts(Path(r["HF_MODEL_DIR"]), r["SNAPSHOT"])
     lines.append(f"SHARED_BLOBS=({shlex.join(blobs)})")

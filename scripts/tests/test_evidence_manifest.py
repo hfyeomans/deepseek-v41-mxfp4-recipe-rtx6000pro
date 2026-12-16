@@ -47,7 +47,7 @@ def fake_collectors(**overrides):
         "hsmp_sample": lambda: {"fclk_mhz": 2100, "mclk_mhz": 3200},
         "meminfo": lambda: {"MemTotal": 1, "SwapUsed": 0},
         "pressure": lambda: {"io": "x"},
-        "engram_residency": lambda d, s: [{"shard": "s", "resident_bytes": 1, "size_bytes": 2, "resident_pct": 50.0}],
+        "engram_residency": lambda cfg: [{"shard": "s", "resident_bytes": 1, "size_bytes": 2, "resident_pct": 50.0}],
     }
     c.update(overrides)
     return c

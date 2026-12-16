@@ -61,7 +61,7 @@ class RealText:
 def residency() -> dict[str, int]:
     path = locate()
     cfg = load(path)["config"]
-    return {r["shard"]: r["resident_bytes"] for r in engram_residency(cfg["HF_MODEL_DIR"], cfg["SNAPSHOT"])}
+    return {r["shard"]: r["resident_bytes"] for r in engram_residency(cfg)}
 
 
 def one(url: str, model: str, prompt: str, flush) -> dict:

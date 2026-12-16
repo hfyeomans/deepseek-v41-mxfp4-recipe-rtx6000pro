@@ -173,10 +173,13 @@ def pressure() -> dict:
     return out
 
 
-def engram_residency(model_dir: str, snapshot: str) -> list[dict]:
-    """Page-cache residency of the two checkpoint shards that hold the Engram tables (E18 layout `file`)."""
-    snap = Path(_untilde(model_dir)) / "snapshots" / snapshot
-    paths = [snap / s for s in ENGRAM_SHARDS]
+def engram_residency(cfg: dict) -> list[dict]:
+    """Measure the files actually used for row gathers, including pre-E55f manifests."""
+    if cfg.get("ENGRAM_PACKED_DIR"):
+        paths = [Path(_untilde(cfg["ENGRAM_PACKED_DIR"])) / (s + ".packed") for s in ENGRAM_SHARDS]
+    else:
+        snap = Path(_untilde(cfg["HF_MODEL_DIR"])) / "snapshots" / cfg["SNAPSHOT"]
+        paths = [snap / s for s in ENGRAM_SHARDS]
     for p in paths:
         if not p.exists():
             raise FileNotFoundError(str(p))
@@ -232,7 +235,7 @@ def collect(env: dict[str, str], *, container: str | None = None, collectors: di
             "note": "sampled when docker run returned, before the server loaded weights",
             "meminfo": attempt("meminfo", c["meminfo"]),
             "pressure": attempt("pressure", c["pressure"]),
-            "engram_residency": attempt("engram", lambda: c["engram_residency"](resolved["HF_MODEL_DIR"], resolved["SNAPSHOT"])),
+            "engram_residency": attempt("engram", lambda: c["engram_residency"](resolved)),
         },
         "errors": errors,
     }

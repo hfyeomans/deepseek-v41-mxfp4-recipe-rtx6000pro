@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from evidence_manifest import stamp_or_exit
+from evidence_manifest import ENGRAM_SHARDS, stamp_or_exit
 from openai_client import chat_stream
 
 out = Path(sys.argv[1])
@@ -27,9 +27,11 @@ arm = os.environ['E55_STORAGE']
 report = {'storage': arm, 'runs': []}
 container = os.environ['E55_CONTAINER']
 packed = sorted((Path(os.environ['OVERLAY_DIR']) / 'python/sglang/build/e55').glob('*.packed'))
+if os.environ.get('ENGRAM_PACKED_DIR'):
+    packed = [Path(os.environ['ENGRAM_PACKED_DIR']) / (name + '.packed') for name in ENGRAM_SHARDS]
 
 def residency():
-    if arm != 'packed':
+    if arm != 'packed' or os.environ.get('ENGRAM_PACKED_DIR'):
         return bench['engram_state']()
     assert len(packed) == 2
     counts = subprocess.check_output(['fincore', '-bn', '-o', 'RES', *packed], text=True).split()

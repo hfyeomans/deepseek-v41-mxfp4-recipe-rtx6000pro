@@ -49,7 +49,7 @@ def engram_state() -> list[dict] | None:
         if path is None or not path.exists():
             return None
         cfg = load(path)["config"]
-        return engram_residency(cfg["HF_MODEL_DIR"], cfg["SNAPSHOT"])
+        return engram_residency(cfg)
     except Exception:  # noqa: BLE001 - residency is context, never a reason to skip the benchmark
         return None
 

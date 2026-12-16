@@ -1,0 +1,51 @@
+diff --git a/python/sglang/srt/layers/engram.py b/python/sglang/srt/layers/engram.py
+index 36936dc07..57adf2ad1 100644
+--- a/python/sglang/srt/layers/engram.py
++++ b/python/sglang/srt/layers/engram.py
+@@ -905,4 +905,13 @@ class _FileTable:
+         out: tuple[torch.Tensor, torch.Tensor],
+     ) -> tuple[torch.Tensor, torch.Tensor]:
++        if local.numel() <= 256:
++            return self._read_rows(local, release_gil, out)
++        import resource
++        faults = resource.getrusage(resource.RUSAGE_THREAD).ru_majflt
++        result = self._read_rows(local, release_gil, out)
++        logger.info("E54 %d %s %d faults %d", time.time_ns(), os.path.basename(self.path), local.numel(), resource.getrusage(resource.RUSAGE_THREAD).ru_majflt - faults)
++        return result
++
++    def _read_rows(self, local, release_gil, out):
+         """Advise, then gather the rows into `out` (CPU work only)."""
+         if self.packed_dir:
+@@ -971,4 +980,6 @@ class _FileTable:
+             w, s = pending[1].result()
+             n = local.numel()
++            if n > 256:
++                logger.info("E54 %d %s %d join_us %d", time.time_ns(), os.path.basename(self.path), n, (time.perf_counter() - t) * 1e6)
+             if w.shape[0] != n:
+                 w, s = w[:n], s[:n]
+diff --git a/python/sglang/srt/managers/scheduler.py b/python/sglang/srt/managers/scheduler.py
+index cc81fbe12..8641cf5bc 100644
+--- a/python/sglang/srt/managers/scheduler.py
++++ b/python/sglang/srt/managers/scheduler.py
+@@ -4847,4 +4847,21 @@ class Scheduler(
+             self.metrics_reporter.reset_metrics()
+
++            # E55e test overlay only. Release the mappings on each rank before
++            # the client requests eviction from the shared file cache.
++            if os.path.exists('/tmp/e55-reset'):
++                import mmap
++
++                with open('/tmp/e55-reset') as marker:
++                    mode = marker.read().strip()
++                assert mode in ('reset', 'evict')
++                runner = self.tp_worker.model_runner.model
++                layers = getattr(runner, 'model', runner).engram_ahead_layers
++                assert len(layers) == 2
++                for layer in layers:
++                    table = layer.embed.file_table
++                    assert table._pending is None and table._ahead_chunk is None
++                    table.mm.madvise(mmap.MADV_DONTNEED)
++                    logger.info('E55e %s %s', mode, os.path.basename(table.path))
++
+             if self.draft_worker:
+                 self.draft_worker.clear_cache_pool()

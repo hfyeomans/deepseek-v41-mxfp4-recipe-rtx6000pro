@@ -1,10 +1,14 @@
-"""Summarize E55f from the eight reviewed launch directories."""
+"""Summarize the E55f screen, or pass a directory of four qualification repeats."""
 import json
+import sys
 from pathlib import Path
 from statistics import median
 
 root = Path(__file__).resolve().parent
 labels = 'mmap1 packed1 direct1 stage1 stage2 direct2 packed2 mmap2'.split()
+if len(sys.argv) == 2:
+    root = Path(sys.argv[1])
+    labels = 'mmap1 packed1 packed2 mmap2'.split()
 trials = {}
 prompts = None
 configs = None
@@ -14,6 +18,8 @@ for label in labels:
 
     mf, p, d = load('manifest'), load('prefill'), load('diagnostics')
     assert not mf['errors'] and not mf['recipe']['dirty'] and not mf['overlay']['dirty']
+    if len(sys.argv) == 2:
+        assert bool(mf['config'].pop('ENGRAM_PACKED_DIR')) == label.startswith('packed')
     identity = (mf['config'], mf['boot_id'], mf['image'], mf['recipe'], mf['overlay'])
     if configs is None:
         configs = identity
