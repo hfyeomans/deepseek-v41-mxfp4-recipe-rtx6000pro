@@ -1,0 +1,139 @@
+diff --git a/python/sglang/srt/environ.py b/python/sglang/srt/environ.py
+index bcca51703..d94f1e882 100644
+--- a/python/sglang/srt/environ.py
++++ b/python/sglang/srt/environ.py
+@@ -1470,2 +1470,8 @@ class Envs:
+     SGLANG_DSV41_ENGRAM_FILE_THREADS = EnvInt(16)
++    # T3.48: user-space row cache for the file layout, MiB split evenly
++    # across the two Engram tables (264 B per row: ~22x denser than the page
++    # cache). Hits are served from RAM on the shared prefetch worker with no
++    # NVMe read and no WILLNEED; misses go through the mmap path and are
++    # inserted. 0 = off.
++    SGLANG_DSV41_ENGRAM_ROW_CACHE_MB = EnvInt(0)
+     # With the host table on, drop the checkpoint's page cache (posix_fadvise
+diff --git a/python/sglang/srt/layers/engram.py b/python/sglang/srt/layers/engram.py
+index 38bfda068..7eeffcecc 100644
+--- a/python/sglang/srt/layers/engram.py
++++ b/python/sglang/srt/layers/engram.py
+@@ -808,2 +808,10 @@ class _FileTable:
+         self._libc.madvise.argtypes = (ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int)
++        mb = envs.SGLANG_DSV41_ENGRAM_ROW_CACHE_MB.get()
++        # One host budget, split by table and then by the TP-owned row count.
++        budget = mb * 1024 * 1024 * rows // (2 * self.total_rows)
++        self.row_cache = (
++            _EngramRowCache(budget, self.dim, self.scale_cols)
++            if budget > 0
++            else None
++        )
+         # (ids, future) of the fetch for the forward in flight ...
+@@ -823,2 +831,4 @@ class _FileTable:
+             "chunk_dropped": 0,
++            "cache_hit": 0,
++            "cache_miss": 0,
+         }
+@@ -890,6 +900,31 @@ class _FileTable:
+     ) -> tuple[torch.Tensor, torch.Tensor]:
+-        """Advise, then gather the rows into `out` (CPU work only)."""
++        """Advise, then gather the rows into `out` (CPU work only).
++
++        T3.48: on the shared prefetch worker (release_gil=True, the only
++        thread that touches the row cache) the rows already cached are copied
++        from RAM with no NVMe read and no WILLNEED; the missing rows go
++        through the mmap path and are inserted. The launch-thread sync path
++        (release_gil=False) bypasses the cache so two threads never race on
++        it."""
++        w_out, s_out = out
++        if self.row_cache is not None and release_gil:
++            hit, slots = self.row_cache.lookup(local)
++            miss = local[~hit]
++            if miss.numel() > 0:
++                self.prefetch(miss, release_gil=True)
++                w_m = torch.index_select(self.weight, 0, miss)
++                s_m = torch.index_select(self.scale, 0, miss)
++                mrows = (~hit).nonzero(as_tuple=True)[0]
++                w_out.view(torch.uint8)[mrows] = w_m.view(torch.uint8)
++                s_out.view(torch.uint8)[mrows] = s_m.view(torch.uint8)
++                self.row_cache.copy_out(hit, slots, w_out, s_out)
++                self.row_cache.insert(miss, w_m, s_m)
++            else:
++                self.row_cache.copy_out(hit, slots, w_out, s_out)
++            self.stats["cache_hit"] += int(hit.sum().item())
++            self.stats["cache_miss"] += int((~hit).sum().item())
++            return out
+         self.prefetch(local, release_gil=release_gil)
+-        torch.index_select(self.weight, 0, local, out=out[0])
+-        torch.index_select(self.scale, 0, local, out=out[1])
++        torch.index_select(self.weight, 0, local, out=w_out)
++        torch.index_select(self.scale, 0, local, out=s_out)
+         return out
+@@ -1065,2 +1100,70 @@ bcg_engram_file_rows = eager_on_graph(True)(_engram_file_rows)
+
++
++
++class _EngramRowCache:
++    """T3.48: direct-mapped row cache for one file table. All access happens on
++    the single shared prefetch worker (the sync launch-thread path bypasses the
++    cache), so no lock is needed. A conflict overwrites the slot (no LRU): the
++    capacity is sized well above the served working set, so conflicts are rare
++    and every cached row is a valid row - the tag always matches the row that
++    won the slot. Row = [dim] FP8 weights + [scale_cols] UE8M0 scales.
++
++    The stores are uint8 (torch implements no index_put for the fp8 dtypes):
++    both fp8 formats are 1-byte, so the uint8 view is byte-identical. All
++    buffers are pinned to CPU explicitly: the loader's `with torch.device`
++    contexts otherwise land them on the GPU and blow the load-time VRAM peak.
++    """
++
++    def __init__(self, total_bytes: int, dim: int, scale_cols: int):
++        row_bytes = dim + scale_cols + 8  # int64 tag
++        c = total_bytes // row_bytes
++        if not c:
++            raise ValueError("Engram cache budget cannot fit a row and tag")
++        self.capacity = c
++        self.tags = torch.full((c,), -1, dtype=torch.int64, device="cpu")
++        self.w = torch.empty((c, dim), dtype=torch.uint8, device="cpu")
++        self.s = torch.empty((c, scale_cols), dtype=torch.uint8, device="cpu")
++
++    def lookup(self, local: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
++        slots = local % self.capacity
++        hit = self.tags[slots] == local
++        return hit, slots
++
++    def copy_out(
++        self,
++        hit: torch.Tensor,
++        slots: torch.Tensor,
++        w_out: torch.Tensor,
++        s_out: torch.Tensor,
++    ) -> None:
++        """Copy the hit rows into the output rows the caller passed (rows that
++        are not hit keep their caller-fetched values). Works on uint8 views so
++        fp8 index_put is never exercised."""
++        rows = hit.nonzero(as_tuple=True)[0]
++        if rows.numel() == 0:
++            return
++        w_out.view(torch.uint8)[rows] = self.w[slots[rows]]
++        s_out.view(torch.uint8)[rows] = self.s[slots[rows]]
++
++    def insert(self, local: torch.Tensor, w: torch.Tensor, s: torch.Tensor) -> None:
++        if local.numel() == 0:
++            return
++        # Duplicate destinations in index_put have undefined order. Pick the
++        # last miss once so the tag, weight and scale always have one owner.
++        slots, order = torch.sort(local % self.capacity, stable=True)
++        last = torch.ones_like(slots, dtype=torch.bool)
++        last[:-1] = slots[:-1] != slots[1:]
++        dst, src = slots[last], order[last]
++        self.tags[dst] = local[src]
++        self.w[dst] = w.view(torch.uint8)[src]
++        self.s[dst] = s.view(torch.uint8)[src]
++
++    def stats(self) -> dict:
++        return {
++            "capacity": self.capacity,
++            "filled": int((self.tags >= 0).sum().item()),
++        }
++
++
++
+ class EngramEmbedding(nn.Module):

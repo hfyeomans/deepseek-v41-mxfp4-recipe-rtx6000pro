@@ -1,0 +1,44 @@
+diff --git a/python/sglang/srt/layers/engram.py b/python/sglang/srt/layers/engram.py
+index 59efb4fa1..d6ee85707 100644
+--- a/python/sglang/srt/layers/engram.py
++++ b/python/sglang/srt/layers/engram.py
+@@ -779,3 +779,2 @@ class _FileTable:
+         self.mm = mmap.mmap(self.fd, 0, flags=mmap.MAP_SHARED, prot=mmap.PROT_READ)
+-        self.mm.madvise(mmap.MADV_RANDOM)  # 48-row lookups must not pull readahead windows
+         raw = torch.frombuffer(self.mm, dtype=torch.uint8)
+@@ -788,2 +787,11 @@ class _FileTable:
+         self.scale = raw[s_lo : s_lo + rows * self.scale_cols].view(torch.float8_e8m0fnu).view(rows, self.scale_cols)
++        # E55: populate only this rank's scales before disabling readahead.
++        self._libc = ctypes.CDLL(None, use_errno=True)
++        self._libc.mlock.argtypes = (ctypes.c_void_p, ctypes.c_size_t)
++        started = time.perf_counter()
++        if self._libc.mlock(self.scale.data_ptr(), self.scale.nbytes):
++            err = ctypes.get_errno()
++            raise OSError(err, os.strerror(err), self.path)
++        logger.info("E55 layer=%d mlocked=%d seconds=%.3f", layer_id, self.scale.nbytes, time.perf_counter() - started)
++        self.mm.madvise(mmap.MADV_RANDOM)  # 48-row lookups must not pull readahead windows
+         self.mode = envs.SGLANG_DSV41_ENGRAM_FILE_PREFETCH.get()
+@@ -806,3 +814,2 @@ class _FileTable:
+         self.worker = _shared_ahead_worker() if self.mode == "ahead" else None
+-        self._libc = ctypes.CDLL(None, use_errno=True)
+         self._libc.madvise.argtypes = (ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int)
+@@ -827,13 +834,9 @@ class _FileTable:
+     def _pages(self, local: torch.Tensor) -> list[int]:
+-        """Distinct mapping offsets for the pages read by both index_select calls."""
++        """Advise weight pages only. Scale pages are already locked."""
+         page = mmap.PAGESIZE
+-        pages = []
+-        for base, width in ((self.w_lo, self.dim), (self.s_lo, self.scale_cols)):
+-            start = base + local * width
+-            first = start.div(page, rounding_mode="floor").mul_(page)
+-            pages.append(first)
+-            # A shard header can shift 256-byte rows across a page boundary.
+-            # Aligned scale rows never straddle, so skip the mask for those.
+-            if base % width or page % width:
+-                pages.append(first[start - first > page - width] + page)
++        start = self.w_lo + local * self.dim
++        first = start.div(page, rounding_mode="floor").mul_(page)
++        pages = [first]
++        if self.w_lo % self.dim or page % self.dim:
++            pages.append(first[start - first > page - self.dim] + page)
+         return torch.unique(torch.cat(pages)).tolist()

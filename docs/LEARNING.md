@@ -157,6 +157,8 @@ Why here: the 2-GPU verdict is a bandwidth budget. Every offload design is bound
 
 **Check where the row ends.** A 256-byte row divides evenly into a 4 KiB page, but the 1214 weight arrays start at bytes 664 and 672. Every sixteenth row needs two pages. Prefetching just the first still gives correct answers because Linux fetches the missing page on demand. [E54](../evidence/e54/README.md) found the cost by testing each alignment alone and measuring worker faults and wait time on fresh prompts. Warm repeats hid almost all of it. Zero worker faults after the fix means the reads were issued early, not that NVMe stopped doing work.
 
+**Count cache bytes across ranks.** The original 8192 MiB row-cache experiment allowed 17 GiB of tensor storage on TP2. Both ranks got the whole budget, capacity rounded up and the calculation omitted tags. [E55](../evidence/e55/README.md#next-a-real-8-gib-row-cache) now checks the combined allocation and forces different rows into the same slot to verify that the tag, weight and scale agree. Allocated capacity and physical RAM in use are different measurements.
+
 | Topic | ★ | Read | Look at here |
 |---|---|---|---|
 | DRAM bandwidth: channels × width × MT/s; why 8 × DDR5-6400 is ~410 GB/s theoretical and ~250–300 achievable; STREAM | ★★ | John McCalpin's STREAM page (cs.virginia.edu/stream); Kingston KF564R32-32 datasheet for the DIMMs installed | E1/E1b; `docs/HARDWARE.md` memory table |

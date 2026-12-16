@@ -1,0 +1,71 @@
+import csv
+import json
+import re
+import statistics as st
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+root = Path('results/e55')
+first = None
+for label in sys.argv[1:]:
+    p = root / label
+    def load(file):
+        return json.loads((p / (file + '.json')).read_text())
+    mf = load('manifest')
+    print(label, mf['overlay']['short'], 'initial MiB', [r['resident_bytes']//2**20 for r in mf['box']['engram_residency']])
+    assert not mf['errors'] and not (p/'kernel.log').stat().st_size
+    runs = load('prefill')['runs']
+    assert len(runs) == 18
+    key = [(r['sha256'], r['prompt_tokens'],r['text']) for r in runs]
+    if first is None:
+        first = key
+    assert first == key, [(i, a, b) for i,(a,b) in enumerate(zip(first,key)) if a!=b]
+    rows = []
+    for line in (p/'worker.txt').read_text().splitlines():
+        m = re.search(r'TP(\d)\] E54 (\d+) model-000(4[78])-of-00048.safetensors (\d+) (faults|join_us) (\d+)',line)
+        assert m,line
+        rank,ns,shard,n,tag,value = m.groups()
+        rows.append((int(ns),rank,shard,int(n),tag,int(value)))
+    groups = defaultdict(list)
+    measurements = []
+    fresh = []
+    for i,r in enumerate(runs):
+        chunk = [x for x in rows if r['start_ns'] <= x[0] <= r['end_ns']]
+        joins = [x for x in chunk if x[4]=='join_us']
+        if r['state']=='fresh':
+            fresh.extend(x[5]/1000 for x in joins)
+        for rank in '01':
+            for shard in ('47','48'):
+                count = sum(x[3] for x in joins if x[1:3]==(rank,shard))
+                assert 0 <= r['prompt_tokens']*24-count <= 256,(i,rank,shard,count,r['prompt_tokens']*24)
+        faults = sum(x[5] for x in chunk if x[4]=='faults')
+        waits = [sum(x[5] for x in joins if x[1]==rank)/1000 for rank in '01']
+        rec = dict(pair=r['pair'],target=r['target'],source=r['source'],state=r['state'],worker_majflt=faults,
+                   joins=len(joins),fetches=len(chunk)-len(joins),rank_join_ms=waits,max_join_ms=max(x[5] for x in joins)/1000)
+        measurements.append(rec)
+        groups[r['source'],r['state'],r['target']].append([r['ttft_s'],r['prefill_tps'],faults,*waits,r['read_bytes']/2**30,r['reads']*1e9/(r['end_ns']-r['start_ns'])])
+    for k,v in groups.items():
+        print(*k, *(round(st.median(col),3) for col in zip(*v)))
+    levels = load('decode')['levels']
+    for c in levels:
+        assert len(c['runs'])==3 and all(r['completion_tokens']==[256]*c['concurrency'] for r in c['runs'])
+        print('C'+str(c['concurrency']), round(c['median_wall_tps'],2),round(c['median_tps'],2), round(st.median(r['p95_stream_gap_ms'] for r in c['runs']),2))
+    vram = list(csv.reader((p/'vram.csv').read_text().splitlines()))
+    power = load('thermal-summary')['thermal.csv']
+    mem = list(csv.DictReader((p/'host-memory.csv').read_text().splitlines()))
+    start, ready = [float((p/(name+'.time')).read_text()) for name in ('start','ready')]
+    rd0,rd1 = [int((p/(name+'.stat')).read_text().split()[2]) for name in ('start','ready')]
+    live = [r for r in mem if runs[0]['start_ns']/1e9 <= float(r['unix_s']) <= runs[-1]['end_ns']/1e9]
+    assert live and all(int(r['oom_kill'])==int(mem[0]['oom_kill']) for r in mem)
+    extra = {'free_mib':[min(int(v) for gpu,v in vram if gpu==g) for g in '01'],
+             'ready_and_primed_s':round(ready-start,3), 'startup_read_bytes':(rd1-rd0)*512,
+             'fresh_join_count':len(fresh),'fresh_join_p99_ms':st.quantiles(fresh,n=100,method='inclusive')[98],
+             'prefill_read_bytes':sum(r['read_bytes'] for r in runs),
+             'prefill_min_locked_kib':min(int(r['Mlocked_KiB']) for r in live),
+             'prefill_deltas':{k:int(live[-1][k])-int(live[0][k]) for k in ('pswpin','pswpout','psi_full_us')},
+             'host_counter_deltas':{k:int(mem[-1][k])-int(mem[0][k]) for k in ('pswpin','pswpout','oom_kill')},
+             'prefill':measurements}
+    print(extra['free_mib'], extra['host_counter_deltas'],[(v['temp_max_c'],v['power_max_w'],v['thermal_slowdown_samples']) for v in power.values()])
+    print('primed',extra['ready_and_primed_s'],'read GiB startup/prefill', round(extra['startup_read_bytes']/2**30,2), round(extra['prefill_read_bytes']/2**30,2),'p99',extra['fresh_join_p99_ms'],extra['prefill_deltas'])
+    (p/'diagnostics.json').write_text(json.dumps(extra,indent=1)+'\n')
