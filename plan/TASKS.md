@@ -196,7 +196,7 @@ Work top to bottom. [Protocols](EXPERIMENTS.md#dual-profile-experiments) define 
 | T6.1 | E53: validate experimental knobs against the mounted overlay, freeze task scoring and missing-fact fixtures. | Before trusting any optimized arm. |
 | T6.2 | E54: repair page spans in `scripts/engram-working-set.py` and overlay; export patch, compare to current mmap. | T6.1. |
 | T6.3 | E55a–c: scales, row cache, unconditional admission. Then E55d: preserve warm Engram during load (T3.50), E55e: verified eviction and pressure, E55f: aligned reads, repacking and graph-compatible staging. | T6.2 control. Record a decision for each arm. |
-| T6.3g | **E55g required:** measure workload-aware admission on the winning storage path. Start with a full-queue-only policy. Publish the decision even if the control wins. | After E55f, regardless of the pressure result. |
+| T6.3g | **E55g required: [adaptive workload-aware prefetch](EXPERIMENTS.md#adaptive-workload-aware-prefetch).** Start with first-chunk reads only when all slots are busy. Update the [recipe feature](../README.md#adaptive-workload-aware-prefetch) with the measured outcome, including a no-go. If qualified, document the activation rule and fallback in CONFIG. | After E55f, regardless of the pressure result. |
 | T6.4 | E56: record 1214 routes; fit maps and reserve unseen families before tuning. | T6.3g readout and shared control frozen. |
 | T7.1 | E57: serve el8 vs balanced static placement. | T6.4. |
 | T7.2 | E58: T3.8d / #6, 3b reversible arena swap then 3c cadence. | Only if benefit exceeds copy cost. |

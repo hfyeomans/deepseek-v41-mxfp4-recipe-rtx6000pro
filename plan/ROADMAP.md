@@ -37,7 +37,7 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 | E55d | Preserve warm Engram through load | T6.3 | done | [Both loaders had 0.020% of seeded pages at ready. Fresh prefill −0.21% / +0.11%.](../evidence/e55/restart.md) | Keep cleanup at readiness. |
 | E55e | Verified eviction and pressure | T6.3 | gpu-window | — | Separate warm edits from genuine misses. |
 | E55f | Aligned reads, repacking and staging | T6.3 | gpu-window | — | Select the storage control for E55g. |
-| E55g | Workload-aware admission | T6.3g | gpu-window | — | Required after E55f and before E56. Test full-queue-only prefetch against off, including idle and partial loads. |
+| E55g | [Adaptive workload-aware prefetch](../README.md#adaptive-workload-aware-prefetch) | T6.3g | gpu-window | — | Required after E55f and before E56. Test first-chunk reads only when all slots are busy. Publish the qualification decision in the recipe. |
 | E56 | Routing and static placement | T6.4 | gpu-window | — | Freeze held-out maps |
 | E57 | Static two-card coding map | T7.1 | gpu-window | — | General or workload-specific |
 | E58 | Runtime placement | T7.2 | gpu-window | — | Pay for swaps or stay static |

@@ -21,6 +21,14 @@ A measured answer to "can two RTX PRO 6000 Blackwell 96 GB serve DeepSeek-V4.1-F
 
 The bytes are read from the shard headers of `deepseek-ai/DeepSeek-V4.1-Flash@dba1be0a…` ([`evidence/budget-upstream-bf16fp8.json`](evidence/budget-upstream-bf16fp8.json)); the placement math is [`scripts/feasibility-calc.py`](scripts/feasibility-calc.py). The routed experts are **already MXFP4** in the upstream checkpoint (268.9 GiB); NVIDIA's NVFP4 re-quantization is 15.8 GiB *larger*. The 262K context itself is trivial — the source document was right about that and wrong about the model size (its "~151 GB backbone" is DeepSeek-**V4**-Flash).
 
+### Adaptive workload-aware prefetch
+
+**Phase 6 candidate for TP2.** When four agents are generating and a fifth submits a long prompt, the proposed policy starts reading that prompt’s first chunk of Engram rows from NVMe while it waits for a slot. If a slot is free, the prompt starts normally. The goal is a faster first token for the waiting agent without longer pauses for the other four.
+
+**What ships today:** [E54](evidence/e54/README.md) reads every page a row spans and fetches the next chunk while the model processes the current one. The adaptive feature would start the **first** chunk earlier. There’s no adaptive switch to enable yet.
+
+In [the always-on trial](evidence/e55/admission.md), early reads cut time to first token by 2–4% behind four active agents but slowed all 12 idle requests. [E55g](plan/EXPERIMENTS.md#adaptive-workload-aware-prefetch) will test the selective policy at 0, 1, 3 and 4 busy slots. It must save at least 5% from submission to first token in both full-load comparisons and pass the quality and performance checks before it can ship.
+
 ### The 2-GPU plan: three tiers
 
 `scripts/feasibility-calc.py evidence/budget-upstream-bf16fp8.json --gpus 2,3,4 --layout hybrid-cpu`:
@@ -29,7 +37,7 @@ The bytes are read from the shard headers of `deepseek-ai/DeepSeek-V4.1-Flash@db
 |---|---|---:|---:|---:|
 | **VRAM** | attention, shared expert, DSpark, embeddings (16.6 GiB) + as many routed experts as fit | 58% of experts (8,958) | 91% (13,916) | 100% |
 | **DRAM (246.8 GiB), CPU compute** | routed experts that do not fit VRAM, computed on the 16 Zen 5 cores (KTransformers `MXFP4` method, AVX-512, no AMX needed) | 42% = **112.1 GiB** | 25.3 GiB | 0 |
-| **NVMe** (Samsung 9100 PRO) + DRAM row cache | Engram tables, 188.8 GiB FP8, 48 random 264 B reads per token | 64 GiB cache | 64 GiB cache | or all in DRAM |
+| **NVMe** (Samsung 9100 PRO) + Linux page cache | Engram tables, 188.8 GiB FP8, 48 random 264 B lookups per token | 64 GiB budget | 64 GiB budget | or all in DRAM |
 | Host needed / margin | | 200 / **+47 GiB** | 113 / +134 | 88 / +159 |
 | DRAM read per decoded token | | 1.75 GiB | 0.40 GiB | 0 |
 | **Decode ceiling**, CPU compute at 125 GB/s measured DRAM read / **B2 split** with PCIe streaming (E4b) | | **~50 / ~78 tok/s** | ~119 / ~155 | ~200 (GPU-bound) |
@@ -37,7 +45,7 @@ The bytes are read from the shard headers of `deepseek-ai/DeepSeek-V4.1-Flash@db
 | Parallelism | | TP2 | TP2 + expert worker (SGLang) | TP4 |
 | Power on the 1,500 W PSU | | fine | CPU PPT cap | **needs 2,000 W or 225 W/card** |
 
-Engram tiering on 2 GPUs: full FP8 tables in DRAM do **not** fit (−78 GiB); FP4 (+13 GiB) or q3_K (+32 GiB) tables do; NVMe + 64 GiB cache (+47 GiB) is the default because E3 showed both drives sustain decode-rate lookups. Full derivation, options and the 3/4-GPU columns: [docs/FEASIBILITY.md](docs/FEASIBILITY.md).
+The two-card estimate budgets 64 GiB for cached Engram pages. Linux manages the actual size dynamically. The [separate application row cache](evidence/e55/README.md#the-8-gib-cache-slowed-fresh-prompts) is off. Full FP8 tables in DRAM would exceed the budget by 78 GiB. See [the placement math](docs/FEASIBILITY.md) for alternatives.
 
 Measured so far on this host ([docs/BENCHMARKS.md](docs/BENCHMARKS.md)): CPU DRAM read 125 GB/s (E1b; a two-CCD fabric limit, 30 % of the 409.6 theoretical — E25 measured it directly: 62–63 GB/s per CCD, 235 GB/s with both GPUs' DMA on top); GPU DMA reads of the same DRAM 114 GB/s over both x16 links and **additive** with the CPU's (E4/E4b, 234 GB/s together); GDDR7 ≈1,470 GB/s per card (E2); Engram-style random row gather 3.15 M whole rows/s from DRAM (Python-bound lower bound; re-measured 2026-10-11), 403K reads/s from the Samsung 9100 PRO, 347K from the Crucial T705 (E3); a native MXFP4×MXFP4 grouped GEMM for SM120 (`kernels/e13/`) that verifies and streams expert weights at 1,397 GB/s at decode shapes and reaches 1,060 TFLOPS dense at 300 W (E13).
 
@@ -148,10 +156,10 @@ scripts/bench-prefill.py --output results/prefill.json
 
 ## Requirements
 
-For the 2-GPU three-tier hybrid (the build target; no engine ships it yet):
+For the 2-GPU three-tier hybrid:
 
 - Two RTX PRO 6000 Blackwell 96 GB, PCIe 5.0 x16 each, P2P OK
-- ≥ 200 GiB host RAM: 112 GiB CPU-resident experts + 64 GiB Engram row cache + 24 GiB reserve (this host: 246.8 GiB, 8-channel DDR5-6400)
+- Plan for ≥ 200 GiB host RAM: 112 GiB CPU-resident experts + 64 GiB page cache budget + 24 GiB reserve (this host: 246.8 GiB, 8-channel DDR5-6400)
 - A CPU with AVX-512 or at least AVX2 and enough DRAM bandwidth to matter: decode tok/s ≈ 1000 / (5 ms + 1.75 GiB ÷ DRAM GB/s)
 - NVMe with ≥ 500 GiB free for the checkpoint and ~190 GiB of Engram tables served by random 264 B reads (Samsung 9100 PRO measured 403K reads/s)
 
