@@ -38,7 +38,7 @@ def residency():
     return [dict(shard=p.name, resident_bytes=int(count), size_bytes=p.stat().st_size)
             for p, count in zip(packed, counts, strict=True)]
 
-def measure(i, n, state, prompt):
+def prepare(state):
     prior = residency()
     assert prior and len(prior) == 2
     residuals = []
@@ -72,6 +72,10 @@ def measure(i, n, state, prompt):
             assert shard['resident_bytes'] > 0, before
         else:
             assert shard['resident_bytes'] == 0, before
+    return prior, residuals, before
+
+def measure(i, n, state, prompt):
+    prior, residuals, before = prepare(state)
     reads, total = disk()
     start = time.time_ns()
     r = chat_stream(url, 'dsv41-flash-hybrid', [{'role': 'user', 'content': prompt}], max_tokens=1)
@@ -86,13 +90,14 @@ def measure(i, n, state, prompt):
                                prior=prior, residual_bytes=residuals, before=before, text=r.text))
     print(i, n, state, r.prompt_tokens, round(r.ttft_s, 3), flush=True)
 
-for i in range(3):
-    for n in (16384, 32768):
-        prompt = text.take(n)
-        edit = prompt[:int(n*3.2)*3//4] + text.take(n//4)
-        order = ('warm', 'evicted') if (i + n//16384) % 2 else ('evicted', 'warm')
-        for state in order:
-            measure(i, n, 'fresh', prompt)
-            measure(i, n, state, edit)
-stamp_or_exit(report, out, 'e55/prefill55f.py')
-out.write_text(json.dumps(report, indent=2) + '\n')
+if __name__ == '__main__':
+    for i in range(3):
+        for n in (16384, 32768):
+            prompt = text.take(n)
+            edit = prompt[:int(n*3.2)*3//4] + text.take(n//4)
+            order = ('warm', 'evicted') if (i + n//16384) % 2 else ('evicted', 'warm')
+            for state in order:
+                measure(i, n, 'fresh', prompt)
+                measure(i, n, state, edit)
+    stamp_or_exit(report, out, 'e55/prefill55f.py')
+    out.write_text(json.dumps(report, indent=2) + '\n')

@@ -1,0 +1,184 @@
+diff --git a/python/sglang/srt/environ.py b/python/sglang/srt/environ.py
+index 72d842889..99a4d0041 100644
+--- a/python/sglang/srt/environ.py
++++ b/python/sglang/srt/environ.py
+@@ -1471,2 +1471,7 @@ class Envs:
+     SGLANG_DSV41_ENGRAM_FILE_THREADS = EnvInt(16)
++    # T3.49: when a request is admitted, hash its first prefill chunk rows and
++    # start their fetch on a dedicated worker (the chunk-ahead break cannot
++    # hide chunk 0). Advisory only: a mismatch or dropped fetch costs one
++    # extra worker fetch, never correctness.
++    SGLANG_DSV41_ENGRAM_ADMISSION_PREFETCH = EnvBool(False)
+     # With the host table on, drop the checkpoint's page cache (posix_fadvise
+diff --git a/python/sglang/srt/layers/engram.py b/python/sglang/srt/layers/engram.py
+index 36936dc07..7c7a7cf46 100644
+--- a/python/sglang/srt/layers/engram.py
++++ b/python/sglang/srt/layers/engram.py
+@@ -713,2 +713,5 @@ class _HostTable:
+ _AHEAD_WORKER: Optional[ThreadPoolExecutor] = None
++# An admitted chunk must never queue in front of active decode lookups.
++# ThreadPoolExecutor starts its thread only on the first submission.
++_ADMISSION_WORKER = ThreadPoolExecutor(1, thread_name_prefix="engram-admission")
+
+@@ -830,2 +833,6 @@ class _FileTable:
+         self._ahead_chunk: Optional[tuple[torch.Tensor, object]] = None
++        # T3.49: the admitted request's first-chunk fetch, adopted by the same
++        # submit path as chunk-ahead (a third slot, so it never evicts an
++        # in-flight chunked request's next-chunk fetch).
++        self._admission: Optional[tuple[torch.Tensor, object]] = None
+         self.stats = {
+@@ -839,2 +846,4 @@ class _FileTable:
+             "chunk_dropped": 0,
++            "adm_hit": 0,
++            "adm_dropped": 0,
+         }
+@@ -906,2 +915,11 @@ class _FileTable:
+     ) -> tuple[torch.Tensor, torch.Tensor]:
++        if local.numel() <= 256:
++            return self._read_rows(local, release_gil, out)
++        import resource
++        faults = resource.getrusage(resource.RUSAGE_THREAD).ru_majflt
++        result = self._read_rows(local, release_gil, out)
++        logger.info("E54 %d %s %d faults %d", time.time_ns(), os.path.basename(self.path), local.numel(), resource.getrusage(resource.RUSAGE_THREAD).ru_majflt - faults)
++        return result
++
++    def _read_rows(self, local, release_gil, out):
+         """Advise, then gather the rows into `out` (CPU work only)."""
+@@ -933,8 +951,9 @@ class _FileTable:
+
+-    def _start(self, local: torch.Tensor) -> tuple[torch.Tensor, object]:
++    def _start(self, local: torch.Tensor, *, admission: bool = False) -> tuple[torch.Tensor, object]:
+         local = local.clone()
+         out = self._staging(local.numel())
+-        return local, self.worker.submit(self._fetch, local, True, out)
++        worker = _ADMISSION_WORKER if admission else self.worker
++        return local, worker.submit(self._fetch, local, True, out)
+
+-    def submit(self, local: torch.Tensor, *, chunk_ahead: bool = False) -> None:
++    def submit(self, local: torch.Tensor, *, chunk_ahead: bool = False, admission: bool = False) -> None:
+         """Start fetching `local` (0-based, in-range row ids, CPU) on the worker;
+@@ -954,2 +973,12 @@ class _FileTable:
+             return
++        if admission:
++            if self._admission is not None:
++                # A burst must neither block admission nor grow the queue.
++                if not self._admission[1].done():
++                    self.stats["adm_dropped"] += 1
++                    return
++                self._admission[1].result()
++                self.stats["adm_dropped"] += 1
++            self._admission = self._start(local, admission=True)
++            return
+         if self._pending is not None:
+@@ -962,2 +991,7 @@ class _FileTable:
+             return
++        if self._covers(self._admission, local):
++            self._pending, self._admission = self._admission, None
++            self.stats["adm_hit"] += 1
++            logger.info("E55g adopted %d %s %d %d", time.time_ns(), os.path.basename(self.path), local.numel(), self._pending[1].done())
++            return
+         self._pending = self._start(local)
+@@ -972,2 +1006,4 @@ class _FileTable:
+             n = local.numel()
++            if n > 256:
++                logger.info("E54 %d %s %d join_us %d", time.time_ns(), os.path.basename(self.path), n, (time.perf_counter() - t) * 1e6)
+             if w.shape[0] != n:
+diff --git a/python/sglang/srt/managers/scheduler.py b/python/sglang/srt/managers/scheduler.py
+index cc81fbe12..bdf167674 100644
+--- a/python/sglang/srt/managers/scheduler.py
++++ b/python/sglang/srt/managers/scheduler.py
+@@ -3002,2 +3002,7 @@ class Scheduler(
+
++        entered = time.time_ns()
++        self._engram_admission_prefetch(req)
++        if len(req.origin_input_ids) > 8192:
++            logger.info("E55g admission %d %d %d %d %d", entered, len(req.origin_input_ids),
++                        len(self.running_batch.reqs), len(req.full_untruncated_fill_ids), time.time_ns() - entered)
+         added_to_grammar_queue = self.grammar_manager.process_req_with_grammar(req)
+@@ -3006,2 +3011,48 @@ class Scheduler(
+
++    def _engram_admission_prefetch(self, req: Req) -> None:
++        """T3.49: when a request is admitted, hash its first prefill chunk's
++        Engram rows and start their fetch on a separate worker, so the queue
++        wait and the decode in flight overlap the NVMe reads that the
++        chunk-ahead break cannot hide (it only covers chunks >= 1). Purely
++        advisory: the gather joins whatever fetch was submitted, and a
++        mismatch or a dropped fetch costs one extra worker fetch, never
++        correctness."""
++        if not envs.SGLANG_DSV41_ENGRAM_ADMISSION_PREFETCH.get():
++            return
++        if len(self.running_batch.reqs) < self.max_running_requests:
++            return
++        # DeepseekV4ForCausalLM keeps the hasher on its backbone.
++        runner_model = self.tp_worker.model_runner.model
++        model = getattr(runner_model, "model", runner_model)
++        layers = getattr(model, "engram_ahead_layers", None)
++        hasher = getattr(model, "engram_hasher", None)
++        if not layers or hasher is None or getattr(hasher, "history", None) is None:
++            return
++        # Admission precedes init_next_round_input on a fresh request.
++        fill = req.full_untruncated_fill_ids or req.origin_input_ids
++        size = get_schedule().chunked_prefill_size
++        if not size or size <= 0 or len(fill) < size:
++            return
++        tokens = list(fill[:size])
++        from sglang.srt.layers.engram import _engram_file_local_rows
++        from sglang.srt.model_executor.forward_batch_info import EngramNextChunk
++
++        n1 = hasher.max_ngram_size - 1
++        device = hasher.history.device
++        hash_ids = hasher.hash_chunk(
++            EngramNextChunk(
++                tokens=torch.tensor(tokens, dtype=torch.int32, device=device),
++                history=torch.zeros(1, n1, dtype=torch.int32, device=device),
++                start=0,
++            )
++        ).to("cpu", dtype=torch.int64)
++        for engram in layers:
++            tbl = engram.embed.file_table
++            tbl.submit(
++                _engram_file_local_rows(
++                    tbl, hash_ids[:, engram.layer_hash_index].reshape(-1)
++                ),
++                admission=True,
++            )
++
+     def handle_batch_generate_request(
+@@ -3870,2 +3921,5 @@ class Scheduler(
+
++        for item in can_run_list:
++            if len(item.origin_input_ids) > 8192:
++                logger.info("E55g selected %d %d", time.time_ns(), len(item.origin_input_ids))
+         # Create a new batch
+@@ -4387,2 +4441,11 @@ class Scheduler(
+         elif batch_result.has_sampled_token_ids:
++            # E55g diagnostic overlay only: replay distinct code continuations
++            # after sampling, before both the next forward and the client copy.
++            for i, req in enumerate(batch.reqs):
++                replay = (req.sampling_params.custom_params or {}).get('e55g')
++                if replay:
++                    step = getattr(req, '_e55g_step', 0)
++                    if step < len(replay):
++                        batch_result.next_token_ids[i].fill_(replay[step])
++                        req._e55g_step = step + 1
+             payload = RelayPayload(bonus_tokens=batch_result.next_token_ids)
+@@ -4848,2 +4911,19 @@ class Scheduler(
+
++            # E55e test overlay only. Release the mappings on each rank before
++            # the client requests eviction from the shared file cache.
++            if os.path.exists('/tmp/e55-reset'):
++                import mmap
++
++                with open('/tmp/e55-reset') as marker:
++                    mode = marker.read().strip()
++                assert mode in ('reset', 'evict')
++                runner = self.tp_worker.model_runner.model
++                layers = getattr(runner, 'model', runner).engram_ahead_layers
++                assert len(layers) == 2
++                for layer in layers:
++                    table = layer.embed.file_table
++                    assert table._pending is None and table._ahead_chunk is None
++                    table.mm.madvise(mmap.MADV_DONTNEED)
++                    logger.info('E55e %s %s', mode, os.path.basename(table.path))
++
+             if self.draft_worker:
