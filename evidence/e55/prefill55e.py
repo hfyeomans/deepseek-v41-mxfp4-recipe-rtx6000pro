@@ -1,0 +1,81 @@
+"""E55e: identical code edits with and without Linux file cache after the base prompt."""
+import hashlib
+import json
+import os
+import runpy
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from evidence_manifest import stamp_or_exit
+from openai_client import chat_stream
+
+out = Path(sys.argv[1])
+url = 'http://127.0.0.1:8000'
+flush = runpy.run_path('scripts/verify-batch-consistency.py')['flush_cache']
+bench = runpy.run_path('scripts/bench-prefill.py')
+files = subprocess.check_output(['git', 'ls-files', 'scripts/*.py'], text=True).splitlines()
+text = runpy.run_path('scripts/bench-engram-warmth.py')['RealText']([Path(p) for p in files])
+assert len(text.blob) >= 589824
+
+def disk():
+    reads, _, sectors = map(int, Path('/sys/class/block/nvme1n1p2/stat').read_text().split()[:3])
+    return reads, sectors * 512
+
+report = {'runs': []}
+container = os.environ['E55_CONTAINER']
+
+def measure(i, n, state, prompt):
+    prior = bench['engram_state']()
+    assert prior and len(prior) == 2
+    residuals = []
+    if state == 'warm':
+        flush(url)
+        before = bench['engram_state']()
+    else:
+        mode = 'reset' if state == 'fresh' else 'evict'
+        subprocess.run(['docker', 'exec', '-i', container, 'sh', '-c', 'cat > /tmp/e55-reset'],
+                       input=mode.encode(), check=True)
+        try:
+            flush(url)
+        finally:
+            subprocess.run(['docker', 'exec', container, 'rm', '/tmp/e55-reset'], check=True)
+        # DONTNEED is advisory. Retry before timing, never round a small residue to zero.
+        for _ in range(3):
+            subprocess.run([sys.executable, 'scripts/drop-engram-cache.py', os.environ['SNAPSHOT_DIR']], check=True)
+            before = bench['engram_state']()
+            assert before and len(before) == 2
+            residuals.append([s['resident_bytes'] for s in before])
+            if not any(residuals[-1]):
+                break
+    assert before and len(before) == 2
+    for shard in before:
+        if state == 'warm':
+            assert shard['resident_bytes'] > 0, before
+        else:
+            assert shard['resident_bytes'] == 0, before
+    reads, total = disk()
+    start = time.time_ns()
+    r = chat_stream(url, 'dsv41-flash-hybrid', [{'role': 'user', 'content': prompt}], max_tokens=1)
+    end = time.time_ns()
+    after_reads, after_bytes = disk()
+    assert r.prompt_tokens and r.completion_tokens == 1 and r.finish_reason in ('length', 'stop')
+    report['runs'].append(dict(pair=i, target=n, source='repo', state=state,
+                               sha256=hashlib.sha256(prompt.encode()).hexdigest(),
+                               start_ns=start, end_ns=end, prompt_tokens=r.prompt_tokens,
+                               reads=after_reads-reads, read_bytes=after_bytes-total,
+                               ttft_s=r.ttft_s, prefill_tps=r.prompt_tokens / r.ttft_s,
+                               prior=prior, residual_bytes=residuals, before=before, text=r.text))
+    print(i, n, state, r.prompt_tokens, round(r.ttft_s, 3), flush=True)
+
+for i in range(3):
+    for n in (16384, 32768):
+        prompt = text.take(n)
+        edit = prompt[:int(n*3.2)*3//4] + text.take(n//4)
+        order = ('warm', 'evicted') if (i + n//16384) % 2 else ('evicted', 'warm')
+        for state in order:
+            measure(i, n, 'fresh', prompt)
+            measure(i, n, state, edit)
+stamp_or_exit(report, out, 'e55/prefill55e.py')
+out.write_text(json.dumps(report, indent=2) + '\n')

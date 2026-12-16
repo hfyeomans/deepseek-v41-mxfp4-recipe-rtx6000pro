@@ -17,8 +17,9 @@ for label in sys.argv[1:]:
     print(label, mf['overlay']['short'], 'initial MiB', [r['resident_bytes']//2**20 for r in mf['box']['engram_residency']])
     assert not mf['errors'] and not (p/'kernel.log').stat().st_size
     prefill = load('prefill')
-    cache_trial = 'prior_to_drop' in prefill
     runs = prefill['runs']
+    eviction_trial = 'prior' in runs[0]
+    cache_trial = 'prior_to_drop' in prefill or eviction_trial
     admission_trial = 'peers' in runs[0]
     assert len(runs) == (12 if admission_trial else 24 if cache_trial else 18)
     if admission_trial:
@@ -35,6 +36,18 @@ for label in sys.argv[1:]:
     if first is None:
         first = key
     assert first == key, [(i, a, b) for i,(a,b) in enumerate(zip(first,key)) if a!=b]
+    if eviction_trial:
+        for i in range(0, len(runs), 4):
+            assert key[i:i+2] == key[i+2:i+4]
+            assert runs[i]['state'] == runs[i+2]['state'] == 'fresh'
+            assert {runs[i+1]['state'],runs[i+3]['state']} == {'warm','evicted'}
+        for r in runs:
+            assert len(r['before']) == 2 and all((s['resident_bytes'] > 0) == (r['state']=='warm') for s in r['before'])
+        events = re.findall(r'TP([01])\] E55e (reset|evict) model-000(4[78])-of-00048.safetensors', (p/'server.log').read_text())
+        modes = ['reset' if r['state']=='fresh' else 'evict' for r in runs if r['state']!='warm']
+        for rank in '01':
+            for shard in ('47','48'):
+                assert [mode for j,mode,s in events if j==rank and s==shard] == modes
     rows = []
     for line in (p/'worker.txt').read_text().splitlines():
         m = re.search(r'TP(\d)\] E54 (\d+) model-000(4[78])-of-00048.safetensors (\d+) (faults|join_us) (\d+)(?: hits (\d+))?$',line)
@@ -127,12 +140,21 @@ for label in sys.argv[1:]:
     if cache_trial or admission_trial or 'residency' in extra:
         extra['arenas'] = [json.loads(line) for line in (p/'arenas.jsonl').read_text().splitlines()]
         assert len(extra['arenas'])==2 and all(a['resident']==a['pages']>0 for a in extra['arenas'])
+    if eviction_trial:
+        extra['release_events'] = len(events)
+        extra['join_p99_ms'] = {}
+        for state in ('fresh', 'warm', 'evicted'):
+            values = [x[5]/1000 for r in runs if r['state']==state for x in rows
+                      if r['start_ns'] <= x[0] <= r['end_ns'] and x[4]=='join_us']
+            extra['join_p99_ms'][state] = st.quantiles(values,n=100,method='inclusive')[98]
+        print('p99 by state', extra['join_p99_ms'])
     if cache_trial:
         extra['capacity_rows'] = list(map(int,re.findall(r'capacity=(\d+)',(p/'capacity.txt').read_text())))
         assert len(extra['capacity_rows'])==4
         assert 0 <= int(mf['config']['ENGRAM_ROW_CACHE_MB'])*2**20 - sum(extra['capacity_rows'])*272 < 4*272
         assert bool(sum(x['hit_rows'] for x in measurements)) == bool(sum(extra['capacity_rows']))
-        print('drop GiB',*[round(sum(s['resident_bytes'] for s in state)/2**30,3) for state in (prefill['prior_to_drop'],runs[18]['before'])])
+        if not eviction_trial:
+            print('drop GiB',*[round(sum(s['resident_bytes'] for s in state)/2**30,3) for state in (prefill['prior_to_drop'],runs[18]['before'])])
         for k in groups:
             g = [x for x in measurements if (x['source'],x['state'],x['target'])==k]
             print(*k,'hit %',round(100*sum(x['hit_rows'] for x in g)/sum(x['lookup_rows'] for x in g),2))

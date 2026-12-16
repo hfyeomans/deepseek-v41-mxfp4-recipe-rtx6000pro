@@ -1,0 +1,28 @@
+diff --git a/python/sglang/srt/managers/scheduler.py b/python/sglang/srt/managers/scheduler.py
+index cc81fbe12..89a95c021 100644
+--- a/python/sglang/srt/managers/scheduler.py
++++ b/python/sglang/srt/managers/scheduler.py
+@@ -4847,4 +4847,23 @@ class Scheduler(
+             self.metrics_reporter.reset_metrics()
+
++            # E55e test overlay only. Release the mappings on each rank before
++            # the client requests eviction from the shared file cache.
++            if os.path.exists('/tmp/e55-reset'):
++                import mmap
++
++                with open('/tmp/e55-reset') as marker:
++                    mode = marker.read().strip()
++                assert mode in ('reset', 'evict')
++                runner = self.tp_worker.model_runner.model
++                layers = getattr(runner, 'model', runner).engram_ahead_layers
++                assert len(layers) == 2
++                for layer in layers:
++                    table = layer.embed.file_table
++                    assert table._pending is None and table._ahead_chunk is None
++                    table.mm.madvise(mmap.MADV_DONTNEED)
++                    if mode == 'reset' and table.row_cache is not None:
++                        table.row_cache.tags.fill_(-1)
++                    logger.info('E55e %s %s', mode, os.path.basename(table.path))
++
+             if self.draft_worker:
+                 self.draft_worker.clear_cache_pool()

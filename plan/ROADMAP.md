@@ -35,7 +35,7 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 | E54 | Complete Engram page coverage | T6.2 | done | [Fresh 32K prefill +29–32% standard, +19–22% repository after cold starts. Post-stress 16K/32K: 4,524/4,602 tok/s at 3.55/6.95 s.](../evidence/e54/README.md) | Use patch 0063 as the mmap control. Decode unchanged within tolerance. |
 | E55a–c | Scales, cache and admission | T6.3 | done | [Scales saved 0.51–0.54 s on the first 16K. Cache lost 4.3–4.4% on fresh prompts.](../evidence/e55/README.md) [Early reads cut queued TTFT 2–4% but slowed all idle prompts.](../evidence/e55/admission.md) | Keep E54. |
 | E55d | Preserve warm Engram through load | T6.3 | done | [Both loaders had 0.020% of seeded pages at ready. Fresh prefill −0.21% / +0.11%.](../evidence/e55/restart.md) | Keep cleanup at readiness. |
-| E55e | Verified eviction and pressure | T6.3 | gpu-window | — | Separate warm edits from genuine misses. |
+| E55e | Verified eviction as a pressure proxy | T6.3 | done | [8 GiB cache: evicted edit TTFT −11–13%, fresh +6%, original + evicted edit −3%.](../evidence/e55/eviction.md) | Keep the cache off. Reuse verified eviction in E55f and E55g. |
 | E55f | Aligned reads, repacking and staging | T6.3 | gpu-window | — | Select the storage control for E55g. |
 | E55g | [Adaptive workload-aware prefetch](../README.md#adaptive-workload-aware-prefetch) | T6.3g | gpu-window | — | Required after E55f and before E56. Test first-chunk reads only when all slots are busy. Publish the qualification decision in the recipe. |
 | E56 | Routing and static placement | T6.4 | gpu-window | — | Freeze held-out maps |
