@@ -1,0 +1,15 @@
+diff --git a/python/sglang/srt/model_loader/weight_utils.py b/python/sglang/srt/model_loader/weight_utils.py
+index fd659e7c9..a209cf78d 100644
+--- a/python/sglang/srt/model_loader/weight_utils.py
++++ b/python/sglang/srt/model_loader/weight_utils.py
+@@ -1283,4 +1283,5 @@ def buffered_multi_thread_safetensors_weights_iterator(
+                     yield name, state_dict[name]
++                keep_engram = any('.engram.embed.' in key for key in state_dict)
+                 del state_dict
+-                if drop_cache_after_load:
++                if drop_cache_after_load or not keep_engram:
+                     # DONTNEED reduces page-cache pressure after copying weights,
+@@ -1288,2 +1289,3 @@ def buffered_multi_thread_safetensors_weights_iterator(
+                     _drop_file_cache_after_load(st_file)
++                    logger.info('E55d advised %s', os.path.basename(st_file))
+                 pbar.update(1)

@@ -4,6 +4,8 @@
 
 The [8 GiB cache](#the-8-gib-cache-slowed-fresh-prompts) slowed 23/24 fresh prompts. [Early reads at admission](admission.md) saved about 250 ms after a slot opened, but lost time on all 12 idle requests.
 
+[Releasing ordinary shards during startup](restart.md) left just 0.020% of the seeded Engram pages resident at readiness, exactly the same as the control.
+
 ## Resident scales helped most just after startup
 
 Four independent launches used 1214, 262K × 4, GPU 0 and 1 at 300 W, chunk 8192, 219 GPU experts per layer, no speculation. B is E54 with worker timings. S requests `mlock` on each rank's share of both scale arrays before disabling readahead, then issues page hints only for weights. This measures the combination, not the effect of locking alone. Both arms start with zero Engram pages resident. Readiness includes a 9,205-token priming request before the measured prompts.

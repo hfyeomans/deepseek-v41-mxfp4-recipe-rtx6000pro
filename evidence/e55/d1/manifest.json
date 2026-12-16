@@ -1,0 +1,210 @@
+{
+ "schema": 1,
+ "written_utc": "2026-12-16T03:07:52Z",
+ "recipe": {
+  "dir": "~/dev/src/deepseek-v41-fp4-recipe-rtx6000pro",
+  "sha": "2b9b1372d7f8fb5c5062dd60c77272588a97440f",
+  "short": "2b9b1372",
+  "branch": "phase6/shared-1214",
+  "dirty": false
+ },
+ "overlay": {
+  "dir": "~/dev/src/deepseek-v41-fp4-recipe-rtx6000pro/.amp/in/phase6/load-probe",
+  "sha": "48f095d783230018ed17098e0712dfd2b41777e3",
+  "short": "48f095d7",
+  "branch": "HEAD",
+  "dirty": false
+ },
+ "image": {
+  "tag": "dsv41-kt:recipe",
+  "id": "sha256:314749b5a268817b3f2be0664845df8a584d8d7a27cfb40c750d476aec95f04a"
+ },
+ "container": {
+  "name": "dsv41-kt",
+  "id": "1328e866cf8fcbff35b459f015962c3ac0e71767cf850955155bccb16391ced3",
+  "created": "2026-12-16T03:07:51.905052123Z",
+  "image_id": "sha256:314749b5a268817b3f2be0664845df8a584d8d7a27cfb40c750d476aec95f04a"
+ },
+ "config": {
+  "PROFILE": "qualified",
+  "PROFILE_OVERRIDES": "OVERLAY_DIR",
+  "IMAGE": "dsv41-kt:recipe",
+  "TP_GPU_IDS": "0,1",
+  "CONTAINER_NAME": "dsv41-kt",
+  "SERVED_MODEL_NAME": "dsv41-flash-hybrid",
+  "BIND_ADDRESS": "127.0.0.1",
+  "API_KEY_FILE": "",
+  "PORT": "8000",
+  "HF_MODEL_DIR": "~/.cache/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash-1214",
+  "SNAPSHOT": "8108c1f477ea07125394e8be834696f6f9b13cfe",
+  "OVERLAY_DIR": "~/dev/src/deepseek-v41-fp4-recipe-rtx6000pro/.amp/in/phase6/load-probe",
+  "KERNEL_CACHE_DIR": "~/.cache/dsv41-recipe/kernel-cache",
+  "MANIFEST_DIR": "~/.cache/dsv41-recipe/manifests",
+  "BIOS_SLOT": "3",
+  "KT_NUM_GPU_EXPERTS": "219",
+  "KT_EXPERT_MAP": "~/dev/src/deepseek-v41-fp4-recipe-rtx6000pro/config/expert-map-el8-mix-219.json",
+  "KT_CPUINFER": "16",
+  "HOST_THREAD_CPUS": "16-31",
+  "KT_MAX_DEFERRED": "4",
+  "KT_GPU_PREFILL_MIN_TOKENS": "1024",
+  "KT_GPU_PREFILL_LOG": "0",
+  "KT_NAN_PROBE_MIN_TOKENS": "0",
+  "DSPARK": "0",
+  "DSPARK_K": "5",
+  "NGRAM": "0",
+  "NGRAM_DRAFT_TOKENS": "5",
+  "NGRAM_BREADTH": "1",
+  "MEM_FRACTION_STATIC": "0.96",
+  "CONTEXT_LENGTH": "262144",
+  "CHUNKED_PREFILL_SIZE": "8192",
+  "MAX_RUNNING_REQUESTS": "4",
+  "SGLANG_LOGPROB_CHUNK_SIZE": "512",
+  "MAX_TOTAL_TOKENS": "1064960",
+  "CUDA_GRAPH_MAX_BS": "4",
+  "CUDA_GRAPH_BS": "1 2 3 4",
+  "ENGRAM_FILE_PREFETCH": "ahead",
+  "ENGRAM_FILE_THREADS": "16",
+  "ENGRAM_CHUNK_AHEAD": "1",
+  "ENGRAM_ADMISSION_PREFETCH": "0",
+  "ENGRAM_ROW_CACHE_MB": "0",
+  "DECODER_SWA_BOUNDED_REPLAY": "0",
+  "BOUNDED_REPLAY_TAIL": "2560",
+  "RUNTIME_EXPERT_MASK": "0",
+  "RUNTIME_EXPERT_MASK_DIR": "",
+  "EXTRA_SERVER_ARGS": "",
+  "EXTRA_DOCKER_ENV": "",
+  "EXTRA_DOCKER_ARGS": "",
+  "SGLANG_DSV41_EXPANDABLE_SEGMENTS_AFTER_CAPTURE": "1",
+  "KT_REJECT_NAN_ROWS": "1",
+  "SGLANG_DSV41_CLAMP_MAX_NEW_TOKENS": "1",
+  "SGLANG_FLASHINFER_MOE_FUSED_FINALIZE": "0",
+  "SGLANG_DSV41_SORT_DECODE_TOPK": "1",
+  "SGLANG_DSV41_FP8_GEMV": "0",
+  "REASONING_EFFORT": "high",
+  "KT_NAN_INJECT": "",
+  "KT_TIMELINE": "0",
+  "KT_TIMELINE_DIR": "",
+  "KT_TIMELINE_SAMPLE": "0",
+  "KT_TIMELINE_MAX_RECORDS": "0",
+  "KT_TIMELINE_DUMP_MAX": "0",
+  "KT_TIMELINE_DUMP_MAX_TOKENS": "0",
+  "KT_TIMELINE_DUMP_LAYERS": "",
+  "KT_FORCE_SYNC_SUBMIT": "0",
+  "SGLANG_BCG_DEBUG_SYNC": "0",
+  "SGLANG_BCG_DEBUG_EAGER": "",
+  "SGLANG_BCG_DEBUG_INPUTS": "0",
+  "SGLANG_BCG_DEBUG_LAYER_BREAKS": "0",
+  "SGLANG_DSV41_STEP_FINGERPRINT_DIR": "",
+  "SGLANG_DSV41_STEP_FINGERPRINT_TRIGGER_SEQ_LEN": "0"
+ },
+ "resolved_line": "resolved: experts gpu=219 cpu=165 deferral D=4 cpuinfer=16 chunk=8192 mem_fraction=0.96 context=262144 slots=4 max_total_tokens=1064960 capture_bs=[1 2 3 4] dspark=0 dspark_k=5 ngram=0 ngram_draft=5 ngram_breadth=1 gpu_prefill_min=1024 logprob_chunk=512 reject_nan_rows=1 expandable_after_capture=1 fused_finalize=0 sort_decode_topk=1 fp8_gemv=0 host_thread_cpus=16-31 engram_prefetch=ahead engram_chunk_ahead=1 expert_map=expert-map-el8-mix-219.json tp_gpu_ids=0,1 image=dsv41-kt:recipe profile=qualified overrides=[OVERLAY_DIR]",
+ "bios": {
+  "slot_declared": "3",
+  "hsmp": {
+   "fclk_mhz": 2100,
+   "mclk_mhz": 3200,
+   "ddr_rate_mts": 6400,
+   "ddr_theoretical_gbps": 410,
+   "ddr_utilised_gbps": 4,
+   "ddr_utilisation_pct": 1,
+   "socket_power_w": 92.501,
+   "cclk_limit_mhz": 4772
+  }
+ },
+ "gpus": [
+  {
+   "index": 0,
+   "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+   "power_limit_w": 300.0,
+   "driver": "620.70.10",
+   "memory_total_mib": 97887
+  },
+  {
+   "index": 1,
+   "name": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+   "power_limit_w": 300.0,
+   "driver": "620.70.10",
+   "memory_total_mib": 97887
+  }
+ ],
+ "kernel": "7.2.6-070206-generic",
+ "boot_id": "5b5b861d-c629-42da-9d97-da33e949d788",
+ "box": {
+  "note": "sampled when docker run returned, before the server loaded weights",
+  "meminfo": {
+   "unit": "kB",
+   "MemTotal": 258806392,
+   "MemFree": 210491120,
+   "MemAvailable": 249574256,
+   "Buffers": 139072,
+   "Cached": 40365968,
+   "Active(file)": 1518880,
+   "Inactive(file)": 38979604,
+   "SwapTotal": 8388604,
+   "SwapFree": 7984024,
+   "Dirty": 1620,
+   "Shmem": 4936,
+   "SwapUsed": 404580
+  },
+  "pressure": {
+   "cpu": {
+    "some": {
+     "avg10": 0.31,
+     "avg60": 0.29,
+     "avg300": 0.08,
+     "total": 29607610
+    },
+    "full": {
+     "avg10": 0.0,
+     "avg60": 0.0,
+     "avg300": 0.0,
+     "total": 0
+    }
+   },
+   "io": {
+    "some": {
+     "avg10": 5.9,
+     "avg60": 1.66,
+     "avg300": 2.86,
+     "total": 625969081
+    },
+    "full": {
+     "avg10": 5.9,
+     "avg60": 1.66,
+     "avg300": 2.85,
+     "total": 621876209
+    }
+   },
+   "memory": {
+    "some": {
+     "avg10": 0.0,
+     "avg60": 0.0,
+     "avg300": 0.06,
+     "total": 27781832
+    },
+    "full": {
+     "avg10": 0.0,
+     "avg60": 0.0,
+     "avg300": 0.06,
+     "total": 27718914
+    }
+   }
+  },
+  "engram_residency": [
+   {
+    "shard": "model-00047-of-00048.safetensors",
+    "resident_bytes": 19149615104,
+    "size_bytes": 101535150936,
+    "resident_pct": 18.86
+   },
+   {
+    "shard": "model-00048-of-00048.safetensors",
+    "resident_bytes": 19154690048,
+    "size_bytes": 101537926640,
+    "resident_pct": 18.86
+   }
+  ]
+ },
+ "errors": [],
+ "content_hash": "694f31b5bf9abdc56611d01e2be1a5878e893420af08ba2b12ab8c6b8f423b8b"
+}

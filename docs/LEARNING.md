@@ -163,6 +163,8 @@ Why here: the 2-GPU verdict is a bandwidth budget. Every offload design is bound
 
 **Check when the data is ready.** [E55c](../evidence/e55/admission.md) traced the first chunk on both ranks. Behind four decodes the worker finished all 48 table reads before the model asked for them. With a free server it finished none of 48 in time. Both paths used the fetched rows. Only the queue gave the work time to finish early. Measure from submission as well as from the moment a slot opens, and check the gaps the other agents see.
 
+**Measure the same pages at each boundary.** [E55d](../evidence/e55/restart.md) seeded 35.67 GiB from the actual prompt bodies. At readiness only 0.020% matched, then 4.164% after priming and 99.989% after the workload. An end-of-run snapshot would make a cold restart look warm. The readiness request can reload pages too, so matching pages give an upper bound on how much survived.
+
 | Topic | ★ | Read | Look at here |
 |---|---|---|---|
 | DRAM bandwidth: channels × width × MT/s; why 8 × DDR5-6400 is ~410 GB/s theoretical and ~250–300 achievable; STREAM | ★★ | John McCalpin's STREAM page (cs.virginia.edu/stream); Kingston KF564R32-32 datasheet for the DIMMs installed | E1/E1b; `docs/HARDWARE.md` memory table |

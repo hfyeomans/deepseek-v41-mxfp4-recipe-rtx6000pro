@@ -8,6 +8,7 @@ from pathlib import Path
 
 root = Path('results/e55')
 first = None
+seed = None
 for label in sys.argv[1:]:
     p = root / label
     def load(file):
@@ -101,7 +102,29 @@ for label in sys.argv[1:]:
              'prefill_deltas':{k:int(live[-1][k])-int(live[0][k]) for k in ('pswpin','pswpout','psi_full_us')},
              'host_counter_deltas':{k:int(mem[-1][k])-int(mem[0][k]) for k in ('pswpin','pswpout','oom_kill')},
              'prefill':measurements}
-    if cache_trial or admission_trial:
+    if (p/'pages.jsonl').exists():
+        phases = [json.loads(line) for line in (p/'pages.jsonl').read_text().splitlines()]
+        assert [x['phase'] for x in phases] == ['seed','ready','prime','end']
+        initial = phases[0]['shards']
+        if seed is None:
+            seed = initial
+        assert initial == seed and len(seed)==2
+        for shard, observed in zip(seed,mf['box']['engram_residency'],strict=True):
+            assert observed['shard']==shard['shard'] and observed['resident_bytes']==shard['target']*4096
+            assert shard['target']==shard['matched']==shard['resident']>0
+        for phase in phases:
+            for a,b in zip(seed,phase['shards'],strict=True):
+                assert all(a[k]==b[k] for k in ('shard','sha256','target'))
+                assert 0<=b['matched']<=min(b['resident'],b['target'])
+        extra['residency'] = phases
+        extra['ready_before_prime_s'] = round(float((p/'seen.time').read_text())-start,3)
+        extra['non_engram_gib_at_cleanup'] = float(re.search(r'\(([\d.]+) GiB was resident\)',(p/'wait.txt').read_text())[1])
+        advised = re.findall(r'TP([01])\] E55d advised model-(\d+)-of-00048.safetensors',(p/'server.log').read_text())
+        assert sorted(advised)==([(rank,f'{i:05d}') for rank in '01' for i in range(1,47)] if label.startswith('d') else [])
+        extra['advice_calls'] = len(advised)
+        print('ready',extra['ready_before_prime_s'], 'non-Engram GiB',extra['non_engram_gib_at_cleanup'],
+              'retained %',*[round(100*sum(x['matched'] for x in phase['shards'])/sum(x['target'] for x in seed),3) for phase in phases])
+    if cache_trial or admission_trial or 'residency' in extra:
         extra['arenas'] = [json.loads(line) for line in (p/'arenas.jsonl').read_text().splitlines()]
         assert len(extra['arenas'])==2 and all(a['resident']==a['pages']>0 for a in extra['arenas'])
     if cache_trial:
