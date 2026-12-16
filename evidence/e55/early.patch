@@ -1,0 +1,122 @@
+diff --git a/python/sglang/srt/environ.py b/python/sglang/srt/environ.py
+index bcca51703..c8f1ab305 100644
+--- a/python/sglang/srt/environ.py
++++ b/python/sglang/srt/environ.py
+@@ -1470,2 +1470,7 @@ class Envs:
+     SGLANG_DSV41_ENGRAM_FILE_THREADS = EnvInt(16)
++    # T3.49: when a request is admitted, hash its first prefill chunk rows and
++    # start their fetch on a dedicated worker (the chunk-ahead break cannot
++    # hide chunk 0). Advisory only: a mismatch or dropped fetch costs one
++    # extra worker fetch, never correctness.
++    SGLANG_DSV41_ENGRAM_ADMISSION_PREFETCH = EnvBool(False)
+     # With the host table on, drop the checkpoint's page cache (posix_fadvise
+diff --git a/python/sglang/srt/layers/engram.py b/python/sglang/srt/layers/engram.py
+index 38bfda068..c36cea105 100644
+--- a/python/sglang/srt/layers/engram.py
++++ b/python/sglang/srt/layers/engram.py
+@@ -713,2 +713,5 @@ class _HostTable:
+ _AHEAD_WORKER: Optional[ThreadPoolExecutor] = None
++# An admitted chunk must never queue in front of active decode lookups.
++# ThreadPoolExecutor starts its thread only on the first submission.
++_ADMISSION_WORKER = ThreadPoolExecutor(1, thread_name_prefix="engram-admission")
+
+@@ -814,2 +817,6 @@ class _FileTable:
+         self._ahead_chunk: Optional[tuple[torch.Tensor, object]] = None
++        # T3.49: the admitted request's first-chunk fetch, adopted by the same
++        # submit path as chunk-ahead (a third slot, so it never evicts an
++        # in-flight chunked request's next-chunk fetch).
++        self._admission: Optional[tuple[torch.Tensor, object]] = None
+         self.stats = {
+@@ -823,2 +830,4 @@ class _FileTable:
+             "chunk_dropped": 0,
++            "adm_hit": 0,
++            "adm_dropped": 0,
+         }
+@@ -908,8 +917,9 @@ class _FileTable:
+
+-    def _start(self, local: torch.Tensor) -> tuple[torch.Tensor, object]:
++    def _start(self, local: torch.Tensor, *, admission: bool = False) -> tuple[torch.Tensor, object]:
+         local = local.clone()
+         out = self._staging(local.numel())
+-        return local, self.worker.submit(self._fetch, local, True, out)
++        worker = _ADMISSION_WORKER if admission else self.worker
++        return local, worker.submit(self._fetch, local, True, out)
+
+-    def submit(self, local: torch.Tensor, *, chunk_ahead: bool = False) -> None:
++    def submit(self, local: torch.Tensor, *, chunk_ahead: bool = False, admission: bool = False) -> None:
+         """Start fetching `local` (0-based, in-range row ids, CPU) on the worker;
+@@ -929,2 +939,12 @@ class _FileTable:
+             return
++        if admission:
++            if self._admission is not None:
++                # A burst must neither block admission nor grow the queue.
++                if not self._admission[1].done():
++                    self.stats["adm_dropped"] += 1
++                    return
++                self._admission[1].result()
++                self.stats["adm_dropped"] += 1
++            self._admission = self._start(local, admission=True)
++            return
+         if self._pending is not None:
+@@ -937,2 +957,6 @@ class _FileTable:
+             return
++        if self._covers(self._admission, local):
++            self._pending, self._admission = self._admission, None
++            self.stats["adm_hit"] += 1
++            return
+         self._pending = self._start(local)
+diff --git a/python/sglang/srt/managers/scheduler.py b/python/sglang/srt/managers/scheduler.py
+index cc81fbe12..301afcc82 100644
+--- a/python/sglang/srt/managers/scheduler.py
++++ b/python/sglang/srt/managers/scheduler.py
+@@ -3002,2 +3002,3 @@ class Scheduler(
+
++        self._engram_admission_prefetch(req)
+         added_to_grammar_queue = self.grammar_manager.process_req_with_grammar(req)
+@@ -3006,2 +3007,46 @@ class Scheduler(
+
++    def _engram_admission_prefetch(self, req: Req) -> None:
++        """T3.49: when a request is admitted, hash its first prefill chunk's
++        Engram rows and start their fetch on a separate worker, so the queue
++        wait and the decode in flight overlap the NVMe reads that the
++        chunk-ahead break cannot hide (it only covers chunks >= 1). Purely
++        advisory: the gather joins whatever fetch was submitted, and a
++        mismatch or a dropped fetch costs one extra worker fetch, never
++        correctness."""
++        if not envs.SGLANG_DSV41_ENGRAM_ADMISSION_PREFETCH.get():
++            return
++        # DeepseekV4ForCausalLM keeps the hasher on its backbone.
++        runner_model = self.tp_worker.model_runner.model
++        model = getattr(runner_model, "model", runner_model)
++        layers = getattr(model, "engram_ahead_layers", None)
++        hasher = getattr(model, "engram_hasher", None)
++        if not layers or hasher is None or getattr(hasher, "history", None) is None:
++            return
++        # Admission precedes init_next_round_input on a fresh request.
++        fill = req.full_untruncated_fill_ids or req.origin_input_ids
++        size = get_schedule().chunked_prefill_size
++        if not size or size <= 0 or len(fill) < size:
++            return
++        tokens = list(fill[:size])
++        from sglang.srt.layers.engram import _engram_file_local_rows
++        from sglang.srt.model_executor.forward_batch_info import EngramNextChunk
++
++        n1 = hasher.max_ngram_size - 1
++        device = hasher.history.device
++        hash_ids = hasher.hash_chunk(
++            EngramNextChunk(
++                tokens=torch.tensor(tokens, dtype=torch.int32, device=device),
++                history=torch.zeros(1, n1, dtype=torch.int32, device=device),
++                start=0,
++            )
++        ).to("cpu", dtype=torch.int64)
++        for engram in layers:
++            tbl = engram.embed.file_table
++            tbl.submit(
++                _engram_file_local_rows(
++                    tbl, hash_ids[:, engram.layer_hash_index].reshape(-1)
++                ),
++                admission=True,
++            )
++
+     def handle_batch_generate_request(

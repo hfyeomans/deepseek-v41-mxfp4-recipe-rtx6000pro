@@ -295,16 +295,13 @@ REGISTRY: tuple[Knob, ...] = (
          "fetch only (A/B comparator).",
          sink=CONTAINER_ENV, container_name="SGLANG_DSV41_ENGRAM_CHUNK_AHEAD", evidence="evidence/t320-engram-prefetch/chunk-ahead/"),
     Knob("ENGRAM_ADMISSION_PREFETCH", "flag", "0",
-         "T3.49: when a request is admitted, hash its first prefill chunk's Engram rows and start their fetch on the "
-         "shared worker, overlapping the queue wait / the decode in flight (chunk-ahead cannot hide chunk 0, the "
-         "+1.7-3.1 s cold cost per request, E40). Advisory-only: a mismatch or a dropped fetch costs one extra worker "
-         "fetch, never correctness. Needs the overlay's t349 admission slot.",
-         sink=CONTAINER_ENV, container_name="SGLANG_DSV41_ENGRAM_ADMISSION_PREFETCH", evidence="evidence/t349/"),
+         "Off. Requires an experimental overlay. E55c fetched first-chunk rows at admission on a separate worker. "
+         "It helped behind four active decodes but slowed every idle request.",
+         sink=CONTAINER_ENV, container_name="SGLANG_DSV41_ENGRAM_ADMISSION_PREFETCH", evidence="evidence/e55/admission.md"),
     Knob("ENGRAM_ROW_CACHE_MB", "int", "0",
-         "T3.48: MiB of user-space Engram row cache (264 B rows, ~22x denser than the page cache), split evenly "
-         "across the two tables. Hits are served from RAM on the shared prefetch worker with no NVMe read and no "
-         "WILLNEED; misses go through the mmap path and are inserted. 0 = off (measured as an experiment, not a flip).",
-         sink=CONTAINER_ENV, container_name="SGLANG_DSV41_ENGRAM_ROW_CACHE_MB", evidence="evidence/t348/"),
+         "Off. E55b budgets MiB across both ranks and tables including tags. The older T3.48 overlay allocates "
+         "per rank and rounds up. Neither ships in the default overlay.",
+         sink=CONTAINER_ENV, container_name="SGLANG_DSV41_ENGRAM_ROW_CACHE_MB", evidence="evidence/e55/"),
     Knob("DECODER_SWA_BOUNDED_REPLAY", "flag", "0",
          "Off. The launcher refuses both variants: 128 rows lost accuracy and 2560 slowed prefill and failed on short extends.",
          sink=SERVER_ARG, evidence="evidence/e35-bounded-replay/, evidence/e35ii/"),

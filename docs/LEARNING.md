@@ -161,6 +161,8 @@ Why here: the 2-GPU verdict is a bandwidth budget. Every offload design is bound
 
 **Measure what a hit saves.** On repeats, the 8 GiB cache hit on over 99% of submitted rows, but Linux already served nearly all those reads from RAM. The application cache added work on fresh prompts and saved about 1% on repeats. Even after we asked Linux to discard the mapped files, 33.78 GiB remained resident. Check the pages before calling a run cold.
 
+**Check when the data is ready.** [E55c](../evidence/e55/admission.md) traced the first chunk on both ranks. Behind four decodes the worker finished all 48 table reads before the model asked for them. With a free server it finished none of 48 in time. Both paths used the fetched rows. Only the queue gave the work time to finish early. Measure from submission as well as from the moment a slot opens, and check the gaps the other agents see.
+
 | Topic | ★ | Read | Look at here |
 |---|---|---|---|
 | DRAM bandwidth: channels × width × MT/s; why 8 × DDR5-6400 is ~410 GB/s theoretical and ~250–300 achievable; STREAM | ★★ | John McCalpin's STREAM page (cs.virginia.edu/stream); Kingston KF564R32-32 datasheet for the DIMMs installed | E1/E1b; `docs/HARDWARE.md` memory table |

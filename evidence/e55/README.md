@@ -2,6 +2,8 @@
 
 **Keep [E54](../e54/README.md) as the TP2 default.** Locking Engram scales saved about half a second on the first measured 16K prompt in both launch pairs. The benefit faded as the control warmed up. Fresh repository 32K prefill changed by +4.5% and −1.5%. That does not justify reserving 5.72 GiB on every launch. These runs did not qualify a new default.
 
+The [8 GiB cache](#the-8-gib-cache-slowed-fresh-prompts) slowed 23/24 fresh prompts. [Early reads at admission](admission.md) saved about 250 ms after a slot opened, but lost time on all 12 idle requests.
+
 ## Resident scales helped most just after startup
 
 Four independent launches used 1214, 262K × 4, GPU 0 and 1 at 300 W, chunk 8192, 219 GPU experts per layer, no speculation. B is E54 with worker timings. S requests `mlock` on each rank's share of both scale arrays before disabling readahead, then issues page hints only for weights. This measures the combination, not the effect of locking alone. Both arms start with zero Engram pages resident. Readiness includes a 9,205-token priming request before the measured prompts.

@@ -1,5 +1,7 @@
 # T3.49 — admission-time Engram prefetch for chunk 0 (first cut, 2026-10-23)
 
+**Historical timing only.** This test did not verify that the forward used the prefetched rows. [E55c](../e55/admission.md) found two ways the hook could do nothing, then measured actual adoption with all four slots busy. Use that result for 1214.
+
 Overlay branch `t349-admission-prefetch` (worktree `/tmp/sglang-t349`, commit `e496e9d3e` on `deec7a6f`):
 a third `_FileTable` slot (`_admission`) adopted by the forward's submit path (same pattern as
 T3.20 (c) chunk-ahead), filled by the scheduler at request admission

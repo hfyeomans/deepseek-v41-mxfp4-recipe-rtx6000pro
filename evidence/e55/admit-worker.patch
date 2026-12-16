@@ -1,0 +1,37 @@
+diff --git a/python/sglang/srt/layers/engram.py b/python/sglang/srt/layers/engram.py
+index c36cea105..e08c99676 100644
+--- a/python/sglang/srt/layers/engram.py
++++ b/python/sglang/srt/layers/engram.py
+@@ -900,2 +900,5 @@ class _FileTable:
+         """Advise, then gather the rows into `out` (CPU work only)."""
++        if local.numel() > 256:
++            import resource
++            faults = resource.getrusage(resource.RUSAGE_THREAD).ru_majflt
+         self.prefetch(local, release_gil=release_gil)
+@@ -903,2 +906,4 @@ class _FileTable:
+         torch.index_select(self.scale, 0, local, out=out[1])
++        if local.numel() > 256:
++            logger.info("E54 %d %s %d faults %d", time.time_ns(), os.path.basename(self.path), local.numel(), resource.getrusage(resource.RUSAGE_THREAD).ru_majflt - faults)
+         return out
+@@ -960,2 +965,4 @@ class _FileTable:
+             self.stats["adm_hit"] += 1
++            if local.numel() > 256:
++                logger.info("E55c adopted %d %s %d %d", time.time_ns(), os.path.basename(self.path), local.numel(), self._pending[1].done())
+             return
+@@ -971,2 +978,4 @@ class _FileTable:
+             n = local.numel()
++            if n > 256:
++                logger.info("E54 %d %s %d join_us %d", time.time_ns(), os.path.basename(self.path), n, (time.perf_counter() - t) * 1e6)
+             if w.shape[0] != n:
+diff --git a/python/sglang/srt/managers/scheduler.py b/python/sglang/srt/managers/scheduler.py
+index 301afcc82..edbbfcd7e 100644
+--- a/python/sglang/srt/managers/scheduler.py
++++ b/python/sglang/srt/managers/scheduler.py
+@@ -3002,3 +3002,7 @@ class Scheduler(
+
++        entered = time.time_ns()
+         self._engram_admission_prefetch(req)
++        if len(req.origin_input_ids) > 8192:
++            logger.info("E55c admission %d %d %d %d %d", entered, len(req.origin_input_ids),
++                        len(self.running_batch.reqs), len(req.full_untruncated_fill_ids), time.time_ns() - entered)
+         added_to_grammar_queue = self.grammar_manager.process_req_with_grammar(req)
