@@ -206,6 +206,8 @@ Why here: the specs that appear in `docs/HARDWARE.md` and gate feasibility.
 
 Why here: "honest statistics" is in the goal. Every claim in `docs/BENCHMARKS.md` must be reproducible from a JSON in `results/` produced by this harness.
 
+**A routing win can depend on what you ask.** In [E56](../evidence/e56/README.md), moving popular coding experts to GPU nearly halved CPU routes on new code reviews but almost doubled them on math with thinking enabled. With a fixed GPU budget, each promotion displaces another expert. Score each workload separately and count layers that still need the CPU: moving five of six selections onto the GPU can leave a layer waiting on the sixth. Only a live comparison can tell how much of that wait overlaps GPU work.
+
 | Topic | ★ | Read | Look at here |
 |---|---|---|---|
 | Decode tok/s from `usage` counts, excluding TTFT; prefill tok/s; warm-up; repeated trials; medians not means | ★ | `scripts/bench-decode.py` docstring and `test-openai-client.py` | — |
