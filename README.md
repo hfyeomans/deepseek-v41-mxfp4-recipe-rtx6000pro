@@ -27,11 +27,9 @@ The bytes are read from the shard headers of `deepseek-ai/DeepSeek-V4.1-Flash@db
 
 ### Adaptive workload-aware prefetch
 
-**Phase 6 candidate for TP2.** When four agents are generating and a fifth submits a long prompt, the proposed policy starts reading that prompt’s first chunk of Engram rows from NVMe while it waits for a slot. If a slot is free, the prompt starts normally. The goal is a faster first token for the waiting agent without longer pauses for the other four.
+**Tested and left out of the launcher.** When four agents were generating, [E55g](evidence/e55/adaptive/README.md) read the fifth prompt’s first chunk of Engram rows while it waited for a slot. With packed rows, this saved about 0.13 seconds to first token (1.34% and 1.30% in two comparisons). Both missed the 5% target.
 
-**What ships today:** [E54](evidence/e54/README.md) reads every page a row spans and fetches the next chunk while the model processes the current one. The adaptive feature would start the **first** chunk earlier. There’s no adaptive switch to enable yet.
-
-In [the always-on trial](evidence/e55/admission.md), early reads cut time to first token by 2–4% behind four active agents but slowed all 12 idle requests. [E55g](plan/EXPERIMENTS.md#adaptive-workload-aware-prefetch) will test the selective policy at 0, 1, 3 and 4 busy slots. It must save at least 5% from submission to first token in both full-load comparisons and pass the quality and performance checks before it can ship.
+Both the original reader and packed Engram still [fetch the next chunk](evidence/e54/README.md) while the model processes the current one. You don’t need to enable that separately.
 
 ### The 2-GPU plan: three tiers
 

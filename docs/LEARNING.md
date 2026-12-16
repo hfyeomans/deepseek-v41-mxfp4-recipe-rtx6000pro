@@ -171,6 +171,8 @@ Why here: the 2-GPU verdict is a bandwidth budget. Every offload design is bound
 
 **Separate a new prompt from a cold file.** [Packed qualification](../evidence/e55/repeat/README.md) saved 9–12% on cold prompts but only about 1% on warm edits. After stress, 35–36% of the packed files were already in RAM and standard 32K TTFT was almost unchanged. Clearing the prefix cache forces fresh model work. It does not force fresh disk reads. Measure residency on the files the worker actually reads, which can differ from the files the loader checks.
 
+**Measure the longest pause an agent sees.** In [E55g](../evidence/e55/adaptive/README.md#a-free-slot-exposed-a-multi-second-pause), a single agent typically saw a p95 gap of 16.5 ms and a longest gap of 5.27 s when a 32K prompt arrived. One pause in a 128-token stream barely moves p95. With all four slots busy the new prompt waited instead. Measure both the new prompt's latency and existing streams' longest gaps at partial load before choosing a scheduler policy.
+
 | Topic | ★ | Read | Look at here |
 |---|---|---|---|
 | DRAM bandwidth: channels × width × MT/s; why 8 × DDR5-6400 is ~410 GB/s theoretical and ~250–300 achievable; STREAM | ★★ | John McCalpin's STREAM page (cs.virginia.edu/stream); Kingston KF564R32-32 datasheet for the DIMMs installed | E1/E1b; `docs/HARDWARE.md` memory table |

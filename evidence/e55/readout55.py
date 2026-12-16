@@ -18,18 +18,21 @@ for label in sys.argv[1:]:
     assert not mf['errors'] and not (p/'kernel.log').stat().st_size
     prefill = load('prefill')
     runs = prefill['runs']
-    eviction_trial = 'prior' in runs[0]
+    adaptive = 'active' in runs[0]
+    eviction_trial = 'prior' in runs[0] or adaptive
     storage = prefill.get('storage')
     cache_trial = 'prior_to_drop' in prefill or (eviction_trial and not storage)
     admission_trial = 'peers' in runs[0]
-    assert len(runs) == (12 if admission_trial else 24 if cache_trial or storage else 18)
+    assert len(runs) == (72 if adaptive else 12 if admission_trial else 24 if cache_trial or storage else 18)
     if admission_trial:
-        admissions, adopted = [], []
+        admissions, adopted, selected = [], [], []
         enabled = int(mf['config']['ENGRAM_ADMISSION_PREFETCH'])
         for line in (p/'admission.txt').read_text().splitlines():
-            rank, tag, record = re.search(r'TP(\d)\] E55c (admission|adopted) (.*)$', line).groups()
+            rank, tag, record = re.search(r'TP(\d)\] E55[cg] (admission|adopted|selected) (.*)$', line).groups()
             if tag=='admission':
                 admissions.append((rank, *map(int,record.split())))
+            elif tag=='selected':
+                selected.append((rank, *map(int,record.split())))
             else:
                 ns, shard, n, ready = record.split()
                 adopted.append((rank, int(ns), shard[9:11], int(n), int(ready)))
@@ -38,10 +41,15 @@ for label in sys.argv[1:]:
         first = key
     assert first == key, [(i, a, b) for i,(a,b) in enumerate(zip(first,key)) if a!=b]
     if eviction_trial:
-        for i in range(0, len(runs), 4):
-            assert key[i:i+2] == key[i+2:i+4]
-            assert runs[i]['state'] == runs[i+2]['state'] == 'fresh'
-            assert {runs[i+1]['state'],runs[i+3]['state']} == {'warm','evicted'}
+        if adaptive:
+            for i in range(0, len(runs), 3):
+                assert [r['state'] for r in runs[i:i+3]] == ['fresh', 'warm', 'evicted']
+                assert key[i+1][:2] == key[i+2][:2]
+        else:
+            for i in range(0, len(runs), 4):
+                assert key[i:i+2] == key[i+2:i+4]
+                assert runs[i]['state'] == runs[i+2]['state'] == 'fresh'
+                assert {runs[i+1]['state'],runs[i+3]['state']} == {'warm','evicted'}
         for r in runs:
             assert len(r['before']) == 2 and all((s['resident_bytes'] > 0) == (r['state']=='warm' and storage != 'direct') for s in r['before'])
             assert all(s['shard'].endswith('.packed') == (storage == 'packed') for s in r['before'])
@@ -63,7 +71,7 @@ for label in sys.argv[1:]:
     for i,r in enumerate(runs):
         chunk = [x for x in rows if r['start_ns'] <= x[0] <= r['end_ns']]
         joins = [x for x in chunk if x[4]=='join_us']
-        if r['state']=='fresh' or admission_trial:
+        if r['state']=='fresh' or (admission_trial and not adaptive):
             fresh.extend(x[5]/1000 for x in joins)
         for rank in '01':
             for shard in ('47','48'):
@@ -77,8 +85,16 @@ for label in sys.argv[1:]:
             arr = sorted(x for x in admissions if r['start_ns'] <= x[1] <= r['end_ns'])
             used = sorted(x for x in adopted if r['start_ns'] <= x[1] <= r['end_ns'])
             assert [x[0] for x in arr] == ['0','1'] and all(x[2]==r['prompt_tokens'] and x[3]==len(r['peers']) for x in arr), arr
-            assert len(r['peers'])==(4 if r['state']=='queued' else 0)
-            assert sorted((x[0],x[2],x[3]) for x in used) == [(j,s,8192*24) for j in '01' for s in ('47','48')]*enabled,used
+            expect = enabled
+            if adaptive:
+                assert len(r['peers']) == r['active']
+                expect = enabled and r['active'] == 4
+                starts = [x for x in selected if r['start_ns'] <= x[1] <= r['end_ns']]
+                assert {x[0] for x in starts} == {'0','1'} and all(x[2]==r['prompt_tokens'] for x in starts)
+                rec['selected_s'] = [(min(x[1] for x in starts if x[0]==j)-r['start_ns'])/1e9 for j in '01']
+            else:
+                assert len(r['peers'])==(4 if r['state']=='queued' else 0)
+            assert sorted((x[0],x[2],x[3]) for x in used) == [(j,s,8192*24) for j in '01' for s in ('47','48')]*expect,used
             rec.update(active=len(r['peers']), fill_lengths=[x[4] for x in arr],
                        admission_ms=[x[5]/1e6 for x in arr], adopted=len(used), ready=sum(x[4] for x in used),
                        first_join_s=(min(x[0] for x in joins)-r['start_ns'])/1e9)

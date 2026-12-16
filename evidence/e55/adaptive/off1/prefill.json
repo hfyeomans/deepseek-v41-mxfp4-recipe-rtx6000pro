@@ -1,0 +1,4221 @@
+{
+ "storage": "packed",
+ "runs": [
+  {
+   "pair": 0,
+   "target": 16384,
+   "source": "repo",
+   "state": "fresh",
+   "active": 4,
+   "sha256": "0128c6ed80fea2c767851462a9595ef88da2655e13967a3cbca6fd4031dc575a",
+   "start_ns": 1797437833185811811,
+   "end_ns": 1797437839465902940,
+   "prompt_tokens": 15649,
+   "reads": 452043,
+   "read_bytes": 1852432384,
+   "ttft_s": 6.279789517007885,
+   "prefill_tps": 2491.9625025037844,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 0,
+     "start_ns": 1797437831935650927,
+     "end_ns": 1797437835840980159,
+     "ttft_s": 0.8644931820017518,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d6db36df11f443902c2bd1121a61b8b7b22303df234d42ffaaab25995b5382c8",
+     "text_sha256": "2e48c971b668749c241919499cf72c6735e6db5c0f81cad52aa2fcf5a6907bcb"
+    },
+    {
+     "fixture": 1,
+     "start_ns": 1797437831985657850,
+     "end_ns": 1797437835841532408,
+     "ttft_s": 0.8784184380056104,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "84a9c48ccd89e26af21ac35e868ebed44057cd6e95d3f8a163437b1d1ca0f744",
+     "text_sha256": "776a1941b93e037c38df9ecd4288840a7fb3d9e5b6f396db7723d74940171d28"
+    },
+    {
+     "fixture": 2,
+     "start_ns": 1797437832035661628,
+     "end_ns": 1797437835841670024,
+     "ttft_s": 0.8285438439925201,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "37b66b2d161e40a12d5c34773bec5a216bff7f5843ce14a15e56f3adaac2994c",
+     "text_sha256": "b85f814147a8669ddc8f99edf4403da6debd637f5b8304f1a5a11bd5dbaff671"
+    },
+    {
+     "fixture": 3,
+     "start_ns": 1797437832085653608,
+     "end_ns": 1797437835841124315,
+     "ttft_s": 0.7782046229986008,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d844046b6103950ea0e7385188941140bdefa6153d92512fe89a282925d220c7",
+     "text_sha256": "ab0b5294e78c1ff5ef1ff94e16f2d16cf2ee36434977873f908f15eba8831fc8"
+    }
+   ],
+   "peer_wall_tps": 131.0797482770218,
+   "p95_ms": 26.381429997854866,
+   "max_ms": 90.08193100453354
+  },
+  {
+   "pair": 0,
+   "target": 16384,
+   "source": "repo",
+   "state": "warm",
+   "active": 4,
+   "sha256": "240b22531a6bbd8a84156ea4671d2b70f17bb18164244ec5f9affcb2a077a68f",
+   "start_ns": 1797437841441994992,
+   "end_ns": 1797437847422965406,
+   "prompt_tokens": 15586,
+   "reads": 106545,
+   "read_bytes": 443817984,
+   "ttft_s": 5.980567629012512,
+   "prefill_tps": 2606.1071401300246,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 955969536,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.91
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 955973632,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.91
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 0,
+     "start_ns": 1797437840191777243,
+     "end_ns": 1797437844030432401,
+     "ttft_s": 0.8295472000027075,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d6db36df11f443902c2bd1121a61b8b7b22303df234d42ffaaab25995b5382c8",
+     "text_sha256": "2e48c971b668749c241919499cf72c6735e6db5c0f81cad52aa2fcf5a6907bcb"
+    },
+    {
+     "fixture": 1,
+     "start_ns": 1797437840241771567,
+     "end_ns": 1797437844030540914,
+     "ttft_s": 0.8329572869988624,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "84a9c48ccd89e26af21ac35e868ebed44057cd6e95d3f8a163437b1d1ca0f744",
+     "text_sha256": "776a1941b93e037c38df9ecd4288840a7fb3d9e5b6f396db7723d74940171d28"
+    },
+    {
+     "fixture": 2,
+     "start_ns": 1797437840291782105,
+     "end_ns": 1797437844030305641,
+     "ttft_s": 0.7825959619949572,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "37b66b2d161e40a12d5c34773bec5a216bff7f5843ce14a15e56f3adaac2994c",
+     "text_sha256": "b85f814147a8669ddc8f99edf4403da6debd637f5b8304f1a5a11bd5dbaff671"
+    },
+    {
+     "fixture": 3,
+     "start_ns": 1797437840341781867,
+     "end_ns": 1797437844030675686,
+     "ttft_s": 0.7328003669972531,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d844046b6103950ea0e7385188941140bdefa6153d92512fe89a282925d220c7",
+     "text_sha256": "ab0b5294e78c1ff5ef1ff94e16f2d16cf2ee36434977873f908f15eba8831fc8"
+    }
+   ],
+   "peer_wall_tps": 133.37159281553832,
+   "p95_ms": 26.5322759951232,
+   "max_ms": 78.85005600110162
+  },
+  {
+   "pair": 0,
+   "target": 16384,
+   "source": "repo",
+   "state": "evicted",
+   "active": 4,
+   "sha256": "240b22531a6bbd8a84156ea4671d2b70f17bb18164244ec5f9affcb2a077a68f",
+   "start_ns": 1797437849692411470,
+   "end_ns": 1797437855886832919,
+   "prompt_tokens": 15586,
+   "reads": 448987,
+   "read_bytes": 1839198208,
+   "ttft_s": 6.194011223007692,
+   "prefill_tps": 2516.3015433529904,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 0,
+     "start_ns": 1797437848442190256,
+     "end_ns": 1797437852323533844,
+     "ttft_s": 0.8333374880021438,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d6db36df11f443902c2bd1121a61b8b7b22303df234d42ffaaab25995b5382c8",
+     "text_sha256": "2e48c971b668749c241919499cf72c6735e6db5c0f81cad52aa2fcf5a6907bcb"
+    },
+    {
+     "fixture": 1,
+     "start_ns": 1797437848492209497,
+     "end_ns": 1797437852323346513,
+     "ttft_s": 0.8497631569916848,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "84a9c48ccd89e26af21ac35e868ebed44057cd6e95d3f8a163437b1d1ca0f744",
+     "text_sha256": "776a1941b93e037c38df9ecd4288840a7fb3d9e5b6f396db7723d74940171d28"
+    },
+    {
+     "fixture": 2,
+     "start_ns": 1797437848542199685,
+     "end_ns": 1797437852323733814,
+     "ttft_s": 0.8003119180066278,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "37b66b2d161e40a12d5c34773bec5a216bff7f5843ce14a15e56f3adaac2994c",
+     "text_sha256": "b85f814147a8669ddc8f99edf4403da6debd637f5b8304f1a5a11bd5dbaff671"
+    },
+    {
+     "fixture": 3,
+     "start_ns": 1797437848592211846,
+     "end_ns": 1797437852323856528,
+     "ttft_s": 0.7500333170028171,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d844046b6103950ea0e7385188941140bdefa6153d92512fe89a282925d220c7",
+     "text_sha256": "ab0b5294e78c1ff5ef1ff94e16f2d16cf2ee36434977873f908f15eba8831fc8"
+    }
+   ],
+   "peer_wall_tps": 131.90211731834322,
+   "p95_ms": 26.472905999980867,
+   "max_ms": 93.17320999980439
+  },
+  {
+   "pair": 0,
+   "target": 16384,
+   "source": "repo",
+   "state": "fresh",
+   "active": 0,
+   "sha256": "0128c6ed80fea2c767851462a9595ef88da2655e13967a3cbca6fd4031dc575a",
+   "start_ns": 1797437856824424476,
+   "end_ns": 1797437860431245742,
+   "prompt_tokens": 15649,
+   "reads": 465433,
+   "read_bytes": 1906413568,
+   "ttft_s": 3.606426874990575,
+   "prefill_tps": 4339.197921499766,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": []
+  },
+  {
+   "pair": 0,
+   "target": 16384,
+   "source": "repo",
+   "state": "warm",
+   "active": 0,
+   "sha256": "240b22531a6bbd8a84156ea4671d2b70f17bb18164244ec5f9affcb2a077a68f",
+   "start_ns": 1797437861127781358,
+   "end_ns": 1797437864537919032,
+   "prompt_tokens": 15586,
+   "reads": 105722,
+   "read_bytes": 433037312,
+   "ttft_s": 3.4098871479945956,
+   "prefill_tps": 4570.825755675332,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 953204736,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.91
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 953208832,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.91
+    }
+   ],
+   "text": "D",
+   "peers": []
+  },
+  {
+   "pair": 0,
+   "target": 16384,
+   "source": "repo",
+   "state": "evicted",
+   "active": 0,
+   "sha256": "240b22531a6bbd8a84156ea4671d2b70f17bb18164244ec5f9affcb2a077a68f",
+   "start_ns": 1797437865520588875,
+   "end_ns": 1797437869148378748,
+   "prompt_tokens": 15586,
+   "reads": 462804,
+   "read_bytes": 1895645184,
+   "ttft_s": 3.627558186009992,
+   "prefill_tps": 4296.554100802249,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": []
+  },
+  {
+   "pair": 0,
+   "target": 16384,
+   "source": "repo",
+   "state": "fresh",
+   "active": 3,
+   "sha256": "0128c6ed80fea2c767851462a9595ef88da2655e13967a3cbca6fd4031dc575a",
+   "start_ns": 1797437871356165273,
+   "end_ns": 1797437875031178201,
+   "prompt_tokens": 15649,
+   "reads": 454319,
+   "read_bytes": 1860890624,
+   "ttft_s": 3.674683895005728,
+   "prefill_tps": 4258.597595637708,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 0,
+     "start_ns": 1797437870105984429,
+     "end_ns": 1797437877120754474,
+     "ttft_s": 0.7292896689905319,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d6db36df11f443902c2bd1121a61b8b7b22303df234d42ffaaab25995b5382c8",
+     "text_sha256": "2e48c971b668749c241919499cf72c6735e6db5c0f81cad52aa2fcf5a6907bcb"
+    },
+    {
+     "fixture": 1,
+     "start_ns": 1797437870155990040,
+     "end_ns": 1797437877120903578,
+     "ttft_s": 0.7302950980083551,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "84a9c48ccd89e26af21ac35e868ebed44057cd6e95d3f8a163437b1d1ca0f744",
+     "text_sha256": "776a1941b93e037c38df9ecd4288840a7fb3d9e5b6f396db7723d74940171d28"
+    },
+    {
+     "fixture": 2,
+     "start_ns": 1797437870205983513,
+     "end_ns": 1797437877120642386,
+     "ttft_s": 0.6801440080016619,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "37b66b2d161e40a12d5c34773bec5a216bff7f5843ce14a15e56f3adaac2994c",
+     "text_sha256": "b85f814147a8669ddc8f99edf4403da6debd637f5b8304f1a5a11bd5dbaff671"
+    }
+   ],
+   "peer_wall_tps": 54.740474101507,
+   "p95_ms": 23.77084200270474,
+   "max_ms": 1857.8592370031402
+  },
+  {
+   "pair": 0,
+   "target": 16384,
+   "source": "repo",
+   "state": "warm",
+   "active": 3,
+   "sha256": "240b22531a6bbd8a84156ea4671d2b70f17bb18164244ec5f9affcb2a077a68f",
+   "start_ns": 1797437879106112802,
+   "end_ns": 1797437882568939463,
+   "prompt_tokens": 15586,
+   "reads": 105719,
+   "read_bytes": 433025024,
+   "ttft_s": 3.462454393011285,
+   "prefill_tps": 4501.431132626388,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 955318272,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.91
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 955322368,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.91
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 0,
+     "start_ns": 1797437877855893010,
+     "end_ns": 1797437884626112760,
+     "ttft_s": 0.7053340790007496,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d6db36df11f443902c2bd1121a61b8b7b22303df234d42ffaaab25995b5382c8",
+     "text_sha256": "2e48c971b668749c241919499cf72c6735e6db5c0f81cad52aa2fcf5a6907bcb"
+    },
+    {
+     "fixture": 1,
+     "start_ns": 1797437877905912722,
+     "end_ns": 1797437884626277978,
+     "ttft_s": 0.6962401130003855,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "84a9c48ccd89e26af21ac35e868ebed44057cd6e95d3f8a163437b1d1ca0f744",
+     "text_sha256": "776a1941b93e037c38df9ecd4288840a7fb3d9e5b6f396db7723d74940171d28"
+    },
+    {
+     "fixture": 2,
+     "start_ns": 1797437877955929690,
+     "end_ns": 1797437884626207863,
+     "ttft_s": 0.6460611619986594,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "37b66b2d161e40a12d5c34773bec5a216bff7f5843ce14a15e56f3adaac2994c",
+     "text_sha256": "b85f814147a8669ddc8f99edf4403da6debd637f5b8304f1a5a11bd5dbaff671"
+    }
+   ],
+   "peer_wall_tps": 56.71760199973314,
+   "p95_ms": 23.601458000484854,
+   "max_ms": 1842.6343400060432
+  },
+  {
+   "pair": 0,
+   "target": 16384,
+   "source": "repo",
+   "state": "evicted",
+   "active": 3,
+   "sha256": "240b22531a6bbd8a84156ea4671d2b70f17bb18164244ec5f9affcb2a077a68f",
+   "start_ns": 1797437886896911064,
+   "end_ns": 1797437890584639203,
+   "prompt_tokens": 15586,
+   "reads": 451977,
+   "read_bytes": 1851297792,
+   "ttft_s": 3.687349831991014,
+   "prefill_tps": 4226.883998035037,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 0,
+     "start_ns": 1797437885646741046,
+     "end_ns": 1797437892937271711,
+     "ttft_s": 0.7235316379956203,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d6db36df11f443902c2bd1121a61b8b7b22303df234d42ffaaab25995b5382c8",
+     "text_sha256": "2e48c971b668749c241919499cf72c6735e6db5c0f81cad52aa2fcf5a6907bcb"
+    },
+    {
+     "fixture": 1,
+     "start_ns": 1797437885696771755,
+     "end_ns": 1797437892937370720,
+     "ttft_s": 0.7287510399910389,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "84a9c48ccd89e26af21ac35e868ebed44057cd6e95d3f8a163437b1d1ca0f744",
+     "text_sha256": "776a1941b93e037c38df9ecd4288840a7fb3d9e5b6f396db7723d74940171d28"
+    },
+    {
+     "fixture": 2,
+     "start_ns": 1797437885746760090,
+     "end_ns": 1797437892937432142,
+     "ttft_s": 0.6785919690009905,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "37b66b2d161e40a12d5c34773bec5a216bff7f5843ce14a15e56f3adaac2994c",
+     "text_sha256": "b85f814147a8669ddc8f99edf4403da6debd637f5b8304f1a5a11bd5dbaff671"
+    }
+   ],
+   "peer_wall_tps": 52.66990398354412,
+   "p95_ms": 26.766847004182637,
+   "max_ms": 1855.0810880115023
+  },
+  {
+   "pair": 0,
+   "target": 16384,
+   "source": "repo",
+   "state": "fresh",
+   "active": 1,
+   "sha256": "0128c6ed80fea2c767851462a9595ef88da2655e13967a3cbca6fd4031dc575a",
+   "start_ns": 1797437895204696943,
+   "end_ns": 1797437898939452604,
+   "prompt_tokens": 15649,
+   "reads": 459815,
+   "read_bytes": 1883541504,
+   "ttft_s": 3.734397374006221,
+   "prefill_tps": 4190.502089822306,
+   "residual_bytes": [
+    [
+     4096,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 0,
+     "start_ns": 1797437893954457291,
+     "end_ns": 1797437899991594601,
+     "ttft_s": 0.37914174899924546,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d6db36df11f443902c2bd1121a61b8b7b22303df234d42ffaaab25995b5382c8",
+     "text_sha256": "2e48c971b668749c241919499cf72c6735e6db5c0f81cad52aa2fcf5a6907bcb"
+    }
+   ],
+   "peer_wall_tps": 21.202101828623142,
+   "p95_ms": 17.014612996717915,
+   "max_ms": 1888.3278800058179
+  },
+  {
+   "pair": 0,
+   "target": 16384,
+   "source": "repo",
+   "state": "warm",
+   "active": 1,
+   "sha256": "240b22531a6bbd8a84156ea4671d2b70f17bb18164244ec5f9affcb2a077a68f",
+   "start_ns": 1797437901988441049,
+   "end_ns": 1797437905446939975,
+   "prompt_tokens": 15586,
+   "reads": 105720,
+   "read_bytes": 433029120,
+   "ttft_s": 3.4581598279910395,
+   "prefill_tps": 4507.021298970565,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 954150912,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.91
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 954150912,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.91
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 0,
+     "start_ns": 1797437900738267876,
+     "end_ns": 1797437906469413240,
+     "ttft_s": 0.35990778599807527,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d6db36df11f443902c2bd1121a61b8b7b22303df234d42ffaaab25995b5382c8",
+     "text_sha256": "2e48c971b668749c241919499cf72c6735e6db5c0f81cad52aa2fcf5a6907bcb"
+    }
+   ],
+   "peer_wall_tps": 22.334104593477555,
+   "p95_ms": 16.959039989160374,
+   "max_ms": 1836.8302989983931
+  },
+  {
+   "pair": 0,
+   "target": 16384,
+   "source": "repo",
+   "state": "evicted",
+   "active": 1,
+   "sha256": "240b22531a6bbd8a84156ea4671d2b70f17bb18164244ec5f9affcb2a077a68f",
+   "start_ns": 1797437908812081736,
+   "end_ns": 1797437912477452755,
+   "prompt_tokens": 15586,
+   "reads": 458254,
+   "read_bytes": 1878933504,
+   "ttft_s": 3.665011979988776,
+   "prefill_tps": 4252.646399275271,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 0,
+     "start_ns": 1797437907561905368,
+     "end_ns": 1797437913523045544,
+     "ttft_s": 0.3779743570048595,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d6db36df11f443902c2bd1121a61b8b7b22303df234d42ffaaab25995b5382c8",
+     "text_sha256": "2e48c971b668749c241919499cf72c6735e6db5c0f81cad52aa2fcf5a6907bcb"
+    }
+   ],
+   "peer_wall_tps": 21.472402295677874,
+   "p95_ms": 16.95984099933412,
+   "max_ms": 1843.2371039962163
+  },
+  {
+   "pair": 0,
+   "target": 32768,
+   "source": "repo",
+   "state": "fresh",
+   "active": 0,
+   "sha256": "e92376e7ff6f346e9ae3d383f272af3943966efce8e56589a6fcd11df11cd8e2",
+   "start_ns": 1797437914510487779,
+   "end_ns": 1797437921598294216,
+   "prompt_tokens": 30855,
+   "reads": 840553,
+   "read_bytes": 3443322880,
+   "ttft_s": 7.087195910993614,
+   "prefill_tps": 4353.625945649099,
+   "residual_bytes": [
+    [
+     4096,
+     0
+    ],
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": []
+  },
+  {
+   "pair": 0,
+   "target": 32768,
+   "source": "repo",
+   "state": "warm",
+   "active": 0,
+   "sha256": "01d42eefe1e7cf3418b3e7e7acd4527d5e84111e0e36982dabbaa0c1b7beffb6",
+   "start_ns": 1797437922391463956,
+   "end_ns": 1797437929209877088,
+   "prompt_tokens": 30353,
+   "reads": 194535,
+   "read_bytes": 796815360,
+   "ttft_s": 6.818087403007667,
+   "prefill_tps": 4451.8349803803285,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 1721491456,
+     "size_bytes": 104859287552,
+     "resident_pct": 1.64
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 1721294848,
+     "size_bytes": 104862158848,
+     "resident_pct": 1.64
+    }
+   ],
+   "text": "The",
+   "peers": []
+  },
+  {
+   "pair": 0,
+   "target": 32768,
+   "source": "repo",
+   "state": "evicted",
+   "active": 0,
+   "sha256": "01d42eefe1e7cf3418b3e7e7acd4527d5e84111e0e36982dabbaa0c1b7beffb6",
+   "start_ns": 1797437930401004373,
+   "end_ns": 1797437937391247502,
+   "prompt_tokens": 30353,
+   "reads": 842581,
+   "read_bytes": 3451211776,
+   "ttft_s": 6.98974539100891,
+   "prefill_tps": 4342.504383499268,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "The",
+   "peers": []
+  },
+  {
+   "pair": 0,
+   "target": 32768,
+   "source": "repo",
+   "state": "fresh",
+   "active": 3,
+   "sha256": "e92376e7ff6f346e9ae3d383f272af3943966efce8e56589a6fcd11df11cd8e2",
+   "start_ns": 1797437939758306459,
+   "end_ns": 1797437946828595949,
+   "prompt_tokens": 30855,
+   "reads": 838540,
+   "read_bytes": 3434659840,
+   "ttft_s": 7.069658353007981,
+   "prefill_tps": 4364.425897168268,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 0,
+     "start_ns": 1797437938508096601,
+     "end_ns": 1797437948908770653,
+     "ttft_s": 0.7123561070038704,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d6db36df11f443902c2bd1121a61b8b7b22303df234d42ffaaab25995b5382c8",
+     "text_sha256": "2e48c971b668749c241919499cf72c6735e6db5c0f81cad52aa2fcf5a6907bcb"
+    },
+    {
+     "fixture": 1,
+     "start_ns": 1797437938558109904,
+     "end_ns": 1797437948908463973,
+     "ttft_s": 0.7121140039962484,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "84a9c48ccd89e26af21ac35e868ebed44057cd6e95d3f8a163437b1d1ca0f744",
+     "text_sha256": "776a1941b93e037c38df9ecd4288840a7fb3d9e5b6f396db7723d74940171d28"
+    },
+    {
+     "fixture": 2,
+     "start_ns": 1797437938608110237,
+     "end_ns": 1797437948908671635,
+     "ttft_s": 0.6622713279939489,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "37b66b2d161e40a12d5c34773bec5a216bff7f5843ce14a15e56f3adaac2994c",
+     "text_sha256": "b85f814147a8669ddc8f99edf4403da6debd637f5b8304f1a5a11bd5dbaff671"
+    }
+   ],
+   "peer_wall_tps": 36.92068399414542,
+   "p95_ms": 24.043961995630525,
+   "max_ms": 5245.240379997995
+  },
+  {
+   "pair": 0,
+   "target": 32768,
+   "source": "repo",
+   "state": "warm",
+   "active": 3,
+   "sha256": "01d42eefe1e7cf3418b3e7e7acd4527d5e84111e0e36982dabbaa0c1b7beffb6",
+   "start_ns": 1797437950971860219,
+   "end_ns": 1797437957842697942,
+   "prompt_tokens": 30353,
+   "reads": 194223,
+   "read_bytes": 795537408,
+   "ttft_s": 6.870019245005096,
+   "prefill_tps": 4418.182674243365,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 1764409344,
+     "size_bytes": 104859287552,
+     "resident_pct": 1.68
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 1764220928,
+     "size_bytes": 104862158848,
+     "resident_pct": 1.68
+    }
+   ],
+   "text": "The",
+   "peers": [
+    {
+     "fixture": 0,
+     "start_ns": 1797437949721615960,
+     "end_ns": 1797437959845250783,
+     "ttft_s": 0.7059052459953818,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d6db36df11f443902c2bd1121a61b8b7b22303df234d42ffaaab25995b5382c8",
+     "text_sha256": "2e48c971b668749c241919499cf72c6735e6db5c0f81cad52aa2fcf5a6907bcb"
+    },
+    {
+     "fixture": 1,
+     "start_ns": 1797437949771644455,
+     "end_ns": 1797437959845057733,
+     "ttft_s": 0.6958487749943743,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "84a9c48ccd89e26af21ac35e868ebed44057cd6e95d3f8a163437b1d1ca0f744",
+     "text_sha256": "776a1941b93e037c38df9ecd4288840a7fb3d9e5b6f396db7723d74940171d28"
+    },
+    {
+     "fixture": 2,
+     "start_ns": 1797437949821628844,
+     "end_ns": 1797437959845172485,
+     "ttft_s": 0.6460698940063594,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "37b66b2d161e40a12d5c34773bec5a216bff7f5843ce14a15e56f3adaac2994c",
+     "text_sha256": "b85f814147a8669ddc8f99edf4403da6debd637f5b8304f1a5a11bd5dbaff671"
+    }
+   ],
+   "peer_wall_tps": 37.93104025518444,
+   "p95_ms": 23.59560898912605,
+   "max_ms": 5209.836622001603
+  },
+  {
+   "pair": 0,
+   "target": 32768,
+   "source": "repo",
+   "state": "evicted",
+   "active": 3,
+   "sha256": "01d42eefe1e7cf3418b3e7e7acd4527d5e84111e0e36982dabbaa0c1b7beffb6",
+   "start_ns": 1797437962310069543,
+   "end_ns": 1797437969314983597,
+   "prompt_tokens": 30353,
+   "reads": 840783,
+   "read_bytes": 3443847168,
+   "ttft_s": 7.004262187008862,
+   "prefill_tps": 4333.504256350819,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "The",
+   "peers": [
+    {
+     "fixture": 0,
+     "start_ns": 1797437961059834367,
+     "end_ns": 1797437971374223336,
+     "ttft_s": 0.71559606899973,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d6db36df11f443902c2bd1121a61b8b7b22303df234d42ffaaab25995b5382c8",
+     "text_sha256": "2e48c971b668749c241919499cf72c6735e6db5c0f81cad52aa2fcf5a6907bcb"
+    },
+    {
+     "fixture": 1,
+     "start_ns": 1797437961109844635,
+     "end_ns": 1797437971374365419,
+     "ttft_s": 0.7148567999975057,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "84a9c48ccd89e26af21ac35e868ebed44057cd6e95d3f8a163437b1d1ca0f744",
+     "text_sha256": "776a1941b93e037c38df9ecd4288840a7fb3d9e5b6f396db7723d74940171d28"
+    },
+    {
+     "fixture": 2,
+     "start_ns": 1797437961159851558,
+     "end_ns": 1797437971374471057,
+     "ttft_s": 0.6647108079923782,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "37b66b2d161e40a12d5c34773bec5a216bff7f5843ce14a15e56f3adaac2994c",
+     "text_sha256": "b85f814147a8669ddc8f99edf4403da6debd637f5b8304f1a5a11bd5dbaff671"
+    }
+   ],
+   "peer_wall_tps": 37.2286500766708,
+   "p95_ms": 23.7972409959184,
+   "max_ms": 5209.559374998207
+  },
+  {
+   "pair": 0,
+   "target": 32768,
+   "source": "repo",
+   "state": "fresh",
+   "active": 1,
+   "sha256": "e92376e7ff6f346e9ae3d383f272af3943966efce8e56589a6fcd11df11cd8e2",
+   "start_ns": 1797437973775615465,
+   "end_ns": 1797437980799416482,
+   "prompt_tokens": 30855,
+   "reads": 839828,
+   "read_bytes": 3439939584,
+   "ttft_s": 7.023384601998259,
+   "prefill_tps": 4393.181030015256,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 0,
+     "start_ns": 1797437972525463995,
+     "end_ns": 1797437981731555477,
+     "ttft_s": 0.33933869800239336,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d6db36df11f443902c2bd1121a61b8b7b22303df234d42ffaaab25995b5382c8",
+     "text_sha256": "2e48c971b668749c241919499cf72c6735e6db5c0f81cad52aa2fcf5a6907bcb"
+    }
+   ],
+   "peer_wall_tps": 13.90383750262194,
+   "p95_ms": 16.533140995306894,
+   "max_ms": 5235.2061929996125
+  },
+  {
+   "pair": 0,
+   "target": 32768,
+   "source": "repo",
+   "state": "warm",
+   "active": 1,
+   "sha256": "01d42eefe1e7cf3418b3e7e7acd4527d5e84111e0e36982dabbaa0c1b7beffb6",
+   "start_ns": 1797437983773222304,
+   "end_ns": 1797437990624199293,
+   "prompt_tokens": 30353,
+   "reads": 194356,
+   "read_bytes": 796082176,
+   "ttft_s": 6.8504267829994205,
+   "prefill_tps": 4430.81883238669,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 1738289152,
+     "size_bytes": 104859287552,
+     "resident_pct": 1.66
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 1738055680,
+     "size_bytes": 104862158848,
+     "resident_pct": 1.66
+    }
+   ],
+   "text": "The",
+   "peers": [
+    {
+     "fixture": 0,
+     "start_ns": 1797437982523016883,
+     "end_ns": 1797437991532209348,
+     "ttft_s": 0.320682042001863,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d6db36df11f443902c2bd1121a61b8b7b22303df234d42ffaaab25995b5382c8",
+     "text_sha256": "2e48c971b668749c241919499cf72c6735e6db5c0f81cad52aa2fcf5a6907bcb"
+    }
+   ],
+   "peer_wall_tps": 14.207710679649688,
+   "p95_ms": 16.603996002231725,
+   "max_ms": 5205.133373994613
+  },
+  {
+   "pair": 0,
+   "target": 32768,
+   "source": "repo",
+   "state": "evicted",
+   "active": 1,
+   "sha256": "01d42eefe1e7cf3418b3e7e7acd4527d5e84111e0e36982dabbaa0c1b7beffb6",
+   "start_ns": 1797437993982467849,
+   "end_ns": 1797438001022091490,
+   "prompt_tokens": 30353,
+   "reads": 841892,
+   "read_bytes": 3448389632,
+   "ttft_s": 7.039204773012898,
+   "prefill_tps": 4311.992757529684,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "The",
+   "peers": [
+    {
+     "fixture": 0,
+     "start_ns": 1797437992732314726,
+     "end_ns": 1797438001963681668,
+     "ttft_s": 0.34601419599493966,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d6db36df11f443902c2bd1121a61b8b7b22303df234d42ffaaab25995b5382c8",
+     "text_sha256": "2e48c971b668749c241919499cf72c6735e6db5c0f81cad52aa2fcf5a6907bcb"
+    }
+   ],
+   "peer_wall_tps": 13.865768829710117,
+   "p95_ms": 16.44504800788127,
+   "max_ms": 5206.574627009104
+  },
+  {
+   "pair": 0,
+   "target": 32768,
+   "source": "repo",
+   "state": "fresh",
+   "active": 4,
+   "sha256": "e92376e7ff6f346e9ae3d383f272af3943966efce8e56589a6fcd11df11cd8e2",
+   "start_ns": 1797438004340233540,
+   "end_ns": 1797438013971219259,
+   "prompt_tokens": 30855,
+   "reads": 852933,
+   "read_bytes": 3493613568,
+   "ttft_s": 9.630486138994456,
+   "prefill_tps": 3203.8881064441935,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 0,
+     "start_ns": 1797438003090051965,
+     "end_ns": 1797438006996288159,
+     "ttft_s": 0.8392427990038414,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d6db36df11f443902c2bd1121a61b8b7b22303df234d42ffaaab25995b5382c8",
+     "text_sha256": "2e48c971b668749c241919499cf72c6735e6db5c0f81cad52aa2fcf5a6907bcb"
+    },
+    {
+     "fixture": 1,
+     "start_ns": 1797438003140056955,
+     "end_ns": 1797438006996547868,
+     "ttft_s": 0.8530741360009415,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "84a9c48ccd89e26af21ac35e868ebed44057cd6e95d3f8a163437b1d1ca0f744",
+     "text_sha256": "776a1941b93e037c38df9ecd4288840a7fb3d9e5b6f396db7723d74940171d28"
+    },
+    {
+     "fixture": 2,
+     "start_ns": 1797438003190055205,
+     "end_ns": 1797438006996626647,
+     "ttft_s": 0.80324505000317,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "37b66b2d161e40a12d5c34773bec5a216bff7f5843ce14a15e56f3adaac2994c",
+     "text_sha256": "b85f814147a8669ddc8f99edf4403da6debd637f5b8304f1a5a11bd5dbaff671"
+    },
+    {
+     "fixture": 3,
+     "start_ns": 1797438003240056129,
+     "end_ns": 1797438006996471384,
+     "ttft_s": 0.7534053679992212,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d844046b6103950ea0e7385188941140bdefa6153d92512fe89a282925d220c7",
+     "text_sha256": "ab0b5294e78c1ff5ef1ff94e16f2d16cf2ee36434977873f908f15eba8831fc8"
+    }
+   ],
+   "peer_wall_tps": 131.0611063853713,
+   "p95_ms": 26.98390299337916,
+   "max_ms": 93.90444800374098
+  },
+  {
+   "pair": 0,
+   "target": 32768,
+   "source": "repo",
+   "state": "warm",
+   "active": 4,
+   "sha256": "01d42eefe1e7cf3418b3e7e7acd4527d5e84111e0e36982dabbaa0c1b7beffb6",
+   "start_ns": 1797438016017071277,
+   "end_ns": 1797438025348063982,
+   "prompt_tokens": 30353,
+   "reads": 194140,
+   "read_bytes": 795197440,
+   "ttft_s": 9.330337412000517,
+   "prefill_tps": 3253.15137702957,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 1777606656,
+     "size_bytes": 104859287552,
+     "resident_pct": 1.7
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 1777422336,
+     "size_bytes": 104862158848,
+     "resident_pct": 1.7
+    }
+   ],
+   "text": "The",
+   "peers": [
+    {
+     "fixture": 0,
+     "start_ns": 1797438014766833768,
+     "end_ns": 1797438018585371567,
+     "ttft_s": 0.8016675730032148,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d6db36df11f443902c2bd1121a61b8b7b22303df234d42ffaaab25995b5382c8",
+     "text_sha256": "2e48c971b668749c241919499cf72c6735e6db5c0f81cad52aa2fcf5a6907bcb"
+    },
+    {
+     "fixture": 1,
+     "start_ns": 1797438014816873520,
+     "end_ns": 1797438018585155763,
+     "ttft_s": 0.8071105009876192,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "84a9c48ccd89e26af21ac35e868ebed44057cd6e95d3f8a163437b1d1ca0f744",
+     "text_sha256": "776a1941b93e037c38df9ecd4288840a7fb3d9e5b6f396db7723d74940171d28"
+    },
+    {
+     "fixture": 2,
+     "start_ns": 1797438014866885751,
+     "end_ns": 1797438018585540200,
+     "ttft_s": 0.7572597619873704,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "37b66b2d161e40a12d5c34773bec5a216bff7f5843ce14a15e56f3adaac2994c",
+     "text_sha256": "b85f814147a8669ddc8f99edf4403da6debd637f5b8304f1a5a11bd5dbaff671"
+    },
+    {
+     "fixture": 3,
+     "start_ns": 1797438014916868828,
+     "end_ns": 1797438018585469264,
+     "ttft_s": 0.7074622429936426,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d844046b6103950ea0e7385188941140bdefa6153d92512fe89a282925d220c7",
+     "text_sha256": "ab0b5294e78c1ff5ef1ff94e16f2d16cf2ee36434977873f908f15eba8831fc8"
+    }
+   ],
+   "peer_wall_tps": 134.07681609393742,
+   "p95_ms": 26.329230997362174,
+   "max_ms": 88.64974199968856
+  },
+  {
+   "pair": 0,
+   "target": 32768,
+   "source": "repo",
+   "state": "evicted",
+   "active": 4,
+   "sha256": "01d42eefe1e7cf3418b3e7e7acd4527d5e84111e0e36982dabbaa0c1b7beffb6",
+   "start_ns": 1797438027814718257,
+   "end_ns": 1797438037395554829,
+   "prompt_tokens": 30353,
+   "reads": 855329,
+   "read_bytes": 3503628288,
+   "ttft_s": 9.580343201989308,
+   "prefill_tps": 3168.2581051686498,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "The",
+   "peers": [
+    {
+     "fixture": 0,
+     "start_ns": 1797438026564562040,
+     "end_ns": 1797438030453765783,
+     "ttft_s": 0.8378923630079953,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d6db36df11f443902c2bd1121a61b8b7b22303df234d42ffaaab25995b5382c8",
+     "text_sha256": "2e48c971b668749c241919499cf72c6735e6db5c0f81cad52aa2fcf5a6907bcb"
+    },
+    {
+     "fixture": 1,
+     "start_ns": 1797438026614571446,
+     "end_ns": 1797438030454036399,
+     "ttft_s": 0.8537468049908057,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "84a9c48ccd89e26af21ac35e868ebed44057cd6e95d3f8a163437b1d1ca0f744",
+     "text_sha256": "776a1941b93e037c38df9ecd4288840a7fb3d9e5b6f396db7723d74940171d28"
+    },
+    {
+     "fixture": 2,
+     "start_ns": 1797438026664567583,
+     "end_ns": 1797438030453880345,
+     "ttft_s": 0.8035824959952151,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "37b66b2d161e40a12d5c34773bec5a216bff7f5843ce14a15e56f3adaac2994c",
+     "text_sha256": "b85f814147a8669ddc8f99edf4403da6debd637f5b8304f1a5a11bd5dbaff671"
+    },
+    {
+     "fixture": 3,
+     "start_ns": 1797438026714576288,
+     "end_ns": 1797438030453956219,
+     "ttft_s": 0.753361331007909,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "d844046b6103950ea0e7385188941140bdefa6153d92512fe89a282925d220c7",
+     "text_sha256": "ab0b5294e78c1ff5ef1ff94e16f2d16cf2ee36434977873f908f15eba8831fc8"
+    }
+   ],
+   "peer_wall_tps": 131.637324929335,
+   "p95_ms": 26.67320800537709,
+   "max_ms": 92.34754199860618
+  },
+  {
+   "pair": 1,
+   "target": 16384,
+   "source": "repo",
+   "state": "fresh",
+   "active": 3,
+   "sha256": "ddb178faba94e1fd0860b3068e0f5c7a67122832c92f0b9a3d3bd05857053f1f",
+   "start_ns": 1797438039782204615,
+   "end_ns": 1797438043378786887,
+   "prompt_tokens": 14588,
+   "reads": 422150,
+   "read_bytes": 1729126400,
+   "ttft_s": 3.596188800991513,
+   "prefill_tps": 4056.516720139363,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 4,
+     "start_ns": 1797438038531997732,
+     "end_ns": 1797438045317511063,
+     "ttft_s": 0.6187852610019036,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4b3c98f8af73baf4ae7e6f396ca884db1d1bacebc5bef1a83c32fe088e712ff5",
+     "text_sha256": "6c8778b0e425fa389b3a268b6c1775bb9a43c1f2a68a1adefeda1e0855d36ee6"
+    },
+    {
+     "fixture": 5,
+     "start_ns": 1797438038582014480,
+     "end_ns": 1797438045317608740,
+     "ttft_s": 0.6148011710029095,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "adcbcc77634b9c1e8e9677b123ebbc332b0d4e62c0fcddf6636aa16f45f34c8d",
+     "text_sha256": "842392edb8c55c4ad9a462324cdf42c93ca16091a393253666ed979d4f8fba3c"
+    },
+    {
+     "fixture": 6,
+     "start_ns": 1797438038632019139,
+     "end_ns": 1797438045317409030,
+     "ttft_s": 0.564653477005777,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "17ba01d97b52866770eb866ccfa4806831c5d6bd3fdda0a1496f59ceda613198",
+     "text_sha256": "61542430cce728c2ee2030653def838d8aef00b7ec630e34088e586f45380cdf"
+    }
+   ],
+   "peer_wall_tps": 56.5903349819607,
+   "p95_ms": 23.60738599963952,
+   "max_ms": 1791.3958080025623
+  },
+  {
+   "pair": 1,
+   "target": 16384,
+   "source": "repo",
+   "state": "warm",
+   "active": 3,
+   "sha256": "933c4aa27b51139795a5a09a48ed461e1eee49769028337397ecefe9e0945f26",
+   "start_ns": 1797438047292663826,
+   "end_ns": 1797438050693622715,
+   "prompt_tokens": 14413,
+   "reads": 112527,
+   "read_bytes": 460910592,
+   "ttft_s": 3.4006175770045957,
+   "prefill_tps": 4238.347792313526,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 904007680,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.86
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 904003584,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.86
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 4,
+     "start_ns": 1797438046042479627,
+     "end_ns": 1797438052603935326,
+     "ttft_s": 0.6155123180069495,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4b3c98f8af73baf4ae7e6f396ca884db1d1bacebc5bef1a83c32fe088e712ff5",
+     "text_sha256": "6c8778b0e425fa389b3a268b6c1775bb9a43c1f2a68a1adefeda1e0855d36ee6"
+    },
+    {
+     "fixture": 5,
+     "start_ns": 1797438046092484647,
+     "end_ns": 1797438052603843648,
+     "ttft_s": 0.6023261310037924,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "adcbcc77634b9c1e8e9677b123ebbc332b0d4e62c0fcddf6636aa16f45f34c8d",
+     "text_sha256": "842392edb8c55c4ad9a462324cdf42c93ca16091a393253666ed979d4f8fba3c"
+    },
+    {
+     "fixture": 6,
+     "start_ns": 1797438046142488205,
+     "end_ns": 1797438052603999052,
+     "ttft_s": 0.5520860079996055,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "17ba01d97b52866770eb866ccfa4806831c5d6bd3fdda0a1496f59ceda613198",
+     "text_sha256": "61542430cce728c2ee2030653def838d8aef00b7ec630e34088e586f45380cdf"
+    }
+   ],
+   "peer_wall_tps": 58.52303028120655,
+   "p95_ms": 23.397261000354774,
+   "max_ms": 1783.2479009957751
+  },
+  {
+   "pair": 1,
+   "target": 16384,
+   "source": "repo",
+   "state": "evicted",
+   "active": 3,
+   "sha256": "933c4aa27b51139795a5a09a48ed461e1eee49769028337397ecefe9e0945f26",
+   "start_ns": 1797438054854401508,
+   "end_ns": 1797438058435244560,
+   "prompt_tokens": 14413,
+   "reads": 430367,
+   "read_bytes": 1762783232,
+   "ttft_s": 3.580461520003155,
+   "prefill_tps": 4025.458706783504,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 4,
+     "start_ns": 1797438053604176678,
+     "end_ns": 1797438060396890014,
+     "ttft_s": 0.6153581270045834,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4b3c98f8af73baf4ae7e6f396ca884db1d1bacebc5bef1a83c32fe088e712ff5",
+     "text_sha256": "6c8778b0e425fa389b3a268b6c1775bb9a43c1f2a68a1adefeda1e0855d36ee6"
+    },
+    {
+     "fixture": 5,
+     "start_ns": 1797438053654197362,
+     "end_ns": 1797438060396786388,
+     "ttft_s": 0.6113247540051816,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "adcbcc77634b9c1e8e9677b123ebbc332b0d4e62c0fcddf6636aa16f45f34c8d",
+     "text_sha256": "842392edb8c55c4ad9a462324cdf42c93ca16091a393253666ed979d4f8fba3c"
+    },
+    {
+     "fixture": 6,
+     "start_ns": 1797438053704190845,
+     "end_ns": 1797438060396635772,
+     "ttft_s": 0.5611263339960715,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "17ba01d97b52866770eb866ccfa4806831c5d6bd3fdda0a1496f59ceda613198",
+     "text_sha256": "61542430cce728c2ee2030653def838d8aef00b7ec630e34088e586f45380cdf"
+    }
+   ],
+   "peer_wall_tps": 56.531165236265466,
+   "p95_ms": 23.763600998790935,
+   "max_ms": 1781.586877987138
+  },
+  {
+   "pair": 1,
+   "target": 16384,
+   "source": "repo",
+   "state": "fresh",
+   "active": 1,
+   "sha256": "ddb178faba94e1fd0860b3068e0f5c7a67122832c92f0b9a3d3bd05857053f1f",
+   "start_ns": 1797438062609778856,
+   "end_ns": 1797438066175304201,
+   "prompt_tokens": 14588,
+   "reads": 423017,
+   "read_bytes": 1732677632,
+   "ttft_s": 3.565257884998573,
+   "prefill_tps": 4091.7096239746033,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 4,
+     "start_ns": 1797438061359576980,
+     "end_ns": 1797438067105583815,
+     "ttft_s": 0.3104202430113219,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4b3c98f8af73baf4ae7e6f396ca884db1d1bacebc5bef1a83c32fe088e712ff5",
+     "text_sha256": "6c8778b0e425fa389b3a268b6c1775bb9a43c1f2a68a1adefeda1e0855d36ee6"
+    }
+   ],
+   "peer_wall_tps": 22.276339669547227,
+   "p95_ms": 16.484927997225896,
+   "max_ms": 1780.361550001544
+  },
+  {
+   "pair": 1,
+   "target": 16384,
+   "source": "repo",
+   "state": "warm",
+   "active": 1,
+   "sha256": "933c4aa27b51139795a5a09a48ed461e1eee49769028337397ecefe9e0945f26",
+   "start_ns": 1797438069072908972,
+   "end_ns": 1797438072456826919,
+   "prompt_tokens": 14413,
+   "reads": 112712,
+   "read_bytes": 461717504,
+   "ttft_s": 3.3835898749966873,
+   "prefill_tps": 4259.677009470337,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 882655232,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.84
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 882618368,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.84
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 4,
+     "start_ns": 1797438067822742399,
+     "end_ns": 1797438073334780199,
+     "ttft_s": 0.29662776400800794,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4b3c98f8af73baf4ae7e6f396ca884db1d1bacebc5bef1a83c32fe088e712ff5",
+     "text_sha256": "6c8778b0e425fa389b3a268b6c1775bb9a43c1f2a68a1adefeda1e0855d36ee6"
+    }
+   ],
+   "peer_wall_tps": 23.221901707568115,
+   "p95_ms": 16.156174999196082,
+   "max_ms": 1764.4354200019734
+  },
+  {
+   "pair": 1,
+   "target": 16384,
+   "source": "repo",
+   "state": "evicted",
+   "active": 1,
+   "sha256": "933c4aa27b51139795a5a09a48ed461e1eee49769028337397ecefe9e0945f26",
+   "start_ns": 1797438075591179024,
+   "end_ns": 1797438079170026842,
+   "prompt_tokens": 14413,
+   "reads": 431314,
+   "read_bytes": 1766662144,
+   "ttft_s": 3.5785626400029287,
+   "prefill_tps": 4027.5947216584714,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 4,
+     "start_ns": 1797438074341051821,
+     "end_ns": 1797438080096570380,
+     "ttft_s": 0.3082886030024383,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4b3c98f8af73baf4ae7e6f396ca884db1d1bacebc5bef1a83c32fe088e712ff5",
+     "text_sha256": "6c8778b0e425fa389b3a268b6c1775bb9a43c1f2a68a1adefeda1e0855d36ee6"
+    }
+   ],
+   "peer_wall_tps": 22.239525194449122,
+   "p95_ms": 16.508934000739828,
+   "max_ms": 1779.5410189864924
+  },
+  {
+   "pair": 1,
+   "target": 16384,
+   "source": "repo",
+   "state": "fresh",
+   "active": 4,
+   "sha256": "ddb178faba94e1fd0860b3068e0f5c7a67122832c92f0b9a3d3bd05857053f1f",
+   "start_ns": 1797438082293767193,
+   "end_ns": 1797438088326217109,
+   "prompt_tokens": 14588,
+   "reads": 433411,
+   "read_bytes": 1775251456,
+   "ttft_s": 6.032126281003002,
+   "prefill_tps": 2418.384383951318,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 4,
+     "start_ns": 1797438081043600350,
+     "end_ns": 1797438084818757630,
+     "ttft_s": 0.7341473179985769,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4b3c98f8af73baf4ae7e6f396ca884db1d1bacebc5bef1a83c32fe088e712ff5",
+     "text_sha256": "6c8778b0e425fa389b3a268b6c1775bb9a43c1f2a68a1adefeda1e0855d36ee6"
+    },
+    {
+     "fixture": 5,
+     "start_ns": 1797438081093595436,
+     "end_ns": 1797438084818903579,
+     "ttft_s": 0.7456544969900278,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "adcbcc77634b9c1e8e9677b123ebbc332b0d4e62c0fcddf6636aa16f45f34c8d",
+     "text_sha256": "842392edb8c55c4ad9a462324cdf42c93ca16091a393253666ed979d4f8fba3c"
+    },
+    {
+     "fixture": 6,
+     "start_ns": 1797438081143596179,
+     "end_ns": 1797438084819160144,
+     "ttft_s": 0.6954638169991085,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "17ba01d97b52866770eb866ccfa4806831c5d6bd3fdda0a1496f59ceda613198",
+     "text_sha256": "61542430cce728c2ee2030653def838d8aef00b7ec630e34088e586f45380cdf"
+    },
+    {
+     "fixture": 7,
+     "start_ns": 1797438081193601570,
+     "end_ns": 1797438084819293464,
+     "ttft_s": 0.6458637659961823,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "1ef8384d9fb7f3ed76385ea532505f51fab862644aa7a172f7a142d354ee271b",
+     "text_sha256": "0674e00d2d7768140a017db20eceb674c802ac987175a1d889da7e2456d5a5f3"
+    }
+   ],
+   "peer_wall_tps": 135.60424127203046,
+   "p95_ms": 27.180197997950017,
+   "max_ms": 83.31769000506029
+  },
+  {
+   "pair": 1,
+   "target": 16384,
+   "source": "repo",
+   "state": "warm",
+   "active": 4,
+   "sha256": "933c4aa27b51139795a5a09a48ed461e1eee49769028337397ecefe9e0945f26",
+   "start_ns": 1797438090296488387,
+   "end_ns": 1797438096117968261,
+   "prompt_tokens": 14413,
+   "reads": 112447,
+   "read_bytes": 460582912,
+   "ttft_s": 5.820998962997692,
+   "prefill_tps": 2476.035486626785,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 919592960,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.88
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 919564288,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.88
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 4,
+     "start_ns": 1797438089046255856,
+     "end_ns": 1797438092787736899,
+     "ttft_s": 0.7185688710014801,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4b3c98f8af73baf4ae7e6f396ca884db1d1bacebc5bef1a83c32fe088e712ff5",
+     "text_sha256": "6c8778b0e425fa389b3a268b6c1775bb9a43c1f2a68a1adefeda1e0855d36ee6"
+    },
+    {
+     "fixture": 5,
+     "start_ns": 1797438089096264752,
+     "end_ns": 1797438092787557731,
+     "ttft_s": 0.7204394770087674,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "adcbcc77634b9c1e8e9677b123ebbc332b0d4e62c0fcddf6636aa16f45f34c8d",
+     "text_sha256": "842392edb8c55c4ad9a462324cdf42c93ca16091a393253666ed979d4f8fba3c"
+    },
+    {
+     "fixture": 6,
+     "start_ns": 1797438089146265655,
+     "end_ns": 1797438092787852743,
+     "ttft_s": 0.6708815279998817,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "17ba01d97b52866770eb866ccfa4806831c5d6bd3fdda0a1496f59ceda613198",
+     "text_sha256": "61542430cce728c2ee2030653def838d8aef00b7ec630e34088e586f45380cdf"
+    },
+    {
+     "fixture": 7,
+     "start_ns": 1797438089196280290,
+     "end_ns": 1797438092787922288,
+     "ttft_s": 0.6206510500051081,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "1ef8384d9fb7f3ed76385ea532505f51fab862644aa7a172f7a142d354ee271b",
+     "text_sha256": "0674e00d2d7768140a017db20eceb674c802ac987175a1d889da7e2456d5a5f3"
+    }
+   ],
+   "peer_wall_tps": 136.83742506312225,
+   "p95_ms": 26.937023998470977,
+   "max_ms": 74.23264700628351
+  },
+  {
+   "pair": 1,
+   "target": 16384,
+   "source": "repo",
+   "state": "evicted",
+   "active": 4,
+   "sha256": "933c4aa27b51139795a5a09a48ed461e1eee49769028337397ecefe9e0945f26",
+   "start_ns": 1797438098370139282,
+   "end_ns": 1797438104420215479,
+   "prompt_tokens": 14413,
+   "reads": 441935,
+   "read_bytes": 1810165760,
+   "ttft_s": 6.049771970996517,
+   "prefill_tps": 2382.403844161071,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 4,
+     "start_ns": 1797438097119931908,
+     "end_ns": 1797438100891952150,
+     "ttft_s": 0.7438110999937635,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4b3c98f8af73baf4ae7e6f396ca884db1d1bacebc5bef1a83c32fe088e712ff5",
+     "text_sha256": "6c8778b0e425fa389b3a268b6c1775bb9a43c1f2a68a1adefeda1e0855d36ee6"
+    },
+    {
+     "fixture": 5,
+     "start_ns": 1797438097169964509,
+     "end_ns": 1797438100891885200,
+     "ttft_s": 0.7569231669913279,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "adcbcc77634b9c1e8e9677b123ebbc332b0d4e62c0fcddf6636aa16f45f34c8d",
+     "text_sha256": "842392edb8c55c4ad9a462324cdf42c93ca16091a393253666ed979d4f8fba3c"
+    },
+    {
+     "fixture": 6,
+     "start_ns": 1797438097219953676,
+     "end_ns": 1797438100891805891,
+     "ttft_s": 0.7067562340089353,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "17ba01d97b52866770eb866ccfa4806831c5d6bd3fdda0a1496f59ceda613198",
+     "text_sha256": "61542430cce728c2ee2030653def838d8aef00b7ec630e34088e586f45380cdf"
+    },
+    {
+     "fixture": 7,
+     "start_ns": 1797438097269951214,
+     "end_ns": 1797438100891679822,
+     "ttft_s": 0.6564457259955816,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "1ef8384d9fb7f3ed76385ea532505f51fab862644aa7a172f7a142d354ee271b",
+     "text_sha256": "0674e00d2d7768140a017db20eceb674c802ac987175a1d889da7e2456d5a5f3"
+    }
+   ],
+   "peer_wall_tps": 135.73628113101734,
+   "p95_ms": 27.02657699410338,
+   "max_ms": 85.56591400702018
+  },
+  {
+   "pair": 1,
+   "target": 16384,
+   "source": "repo",
+   "state": "fresh",
+   "active": 0,
+   "sha256": "ddb178faba94e1fd0860b3068e0f5c7a67122832c92f0b9a3d3bd05857053f1f",
+   "start_ns": 1797438105346135391,
+   "end_ns": 1797438108925357480,
+   "prompt_tokens": 14588,
+   "reads": 423846,
+   "read_bytes": 1736073216,
+   "ttft_s": 3.57884326200292,
+   "prefill_tps": 4076.1773936519767,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": []
+  },
+  {
+   "pair": 1,
+   "target": 16384,
+   "source": "repo",
+   "state": "warm",
+   "active": 0,
+   "sha256": "933c4aa27b51139795a5a09a48ed461e1eee49769028337397ecefe9e0945f26",
+   "start_ns": 1797438109614235265,
+   "end_ns": 1797438112955548306,
+   "prompt_tokens": 14413,
+   "reads": 112958,
+   "read_bytes": 462675968,
+   "ttft_s": 3.3410299659881275,
+   "prefill_tps": 4313.939158500567,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 868032512,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.83
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 868040704,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.83
+    }
+   ],
+   "text": "D",
+   "peers": []
+  },
+  {
+   "pair": 1,
+   "target": 16384,
+   "source": "repo",
+   "state": "evicted",
+   "active": 0,
+   "sha256": "933c4aa27b51139795a5a09a48ed461e1eee49769028337397ecefe9e0945f26",
+   "start_ns": 1797438113932197004,
+   "end_ns": 1797438117488313651,
+   "prompt_tokens": 14413,
+   "reads": 432320,
+   "read_bytes": 1770782720,
+   "ttft_s": 3.5558337319962448,
+   "prefill_tps": 4053.3391284042245,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": []
+  },
+  {
+   "pair": 1,
+   "target": 32768,
+   "source": "repo",
+   "state": "fresh",
+   "active": 1,
+   "sha256": "4de936d200d583fa403379036fbc3a1e79cbc142ceeffc13e69cfc54990cb252",
+   "start_ns": 1797438119674935475,
+   "end_ns": 1797438126812189425,
+   "prompt_tokens": 31416,
+   "reads": 917322,
+   "read_bytes": 3757350912,
+   "ttft_s": 7.136859888996696,
+   "prefill_tps": 4401.935933818154,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 4,
+     "start_ns": 1797438118424803384,
+     "end_ns": 1797438127712673387,
+     "ttft_s": 0.30880391600658186,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4b3c98f8af73baf4ae7e6f396ca884db1d1bacebc5bef1a83c32fe088e712ff5",
+     "text_sha256": "6c8778b0e425fa389b3a268b6c1775bb9a43c1f2a68a1adefeda1e0855d36ee6"
+    }
+   ],
+   "peer_wall_tps": 13.781415971439712,
+   "p95_ms": 16.557166003622115,
+   "max_ms": 5265.856588011957
+  },
+  {
+   "pair": 1,
+   "target": 32768,
+   "source": "repo",
+   "state": "warm",
+   "active": 1,
+   "sha256": "9a56af884ae95e24fe82a8538e392f483171fa91ef64b8e4077e51d7b48bfc38",
+   "start_ns": 1797438129769068178,
+   "end_ns": 1797438136719247359,
+   "prompt_tokens": 31841,
+   "reads": 199631,
+   "read_bytes": 817717248,
+   "ttft_s": 6.949730868000188,
+   "prefill_tps": 4581.616267560929,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 1893642240,
+     "size_bytes": 104859287552,
+     "resident_pct": 1.81
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 1893699584,
+     "size_bytes": 104862158848,
+     "resident_pct": 1.81
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 4,
+     "start_ns": 1797438128518821022,
+     "end_ns": 1797438137556075743,
+     "ttft_s": 0.2860398460034048,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4b3c98f8af73baf4ae7e6f396ca884db1d1bacebc5bef1a83c32fe088e712ff5",
+     "text_sha256": "6c8778b0e425fa389b3a268b6c1775bb9a43c1f2a68a1adefeda1e0855d36ee6"
+    }
+   ],
+   "peer_wall_tps": 14.163593253885447,
+   "p95_ms": 16.193040006328374,
+   "max_ms": 5293.62673999276
+  },
+  {
+   "pair": 1,
+   "target": 32768,
+   "source": "repo",
+   "state": "evicted",
+   "active": 1,
+   "sha256": "9a56af884ae95e24fe82a8538e392f483171fa91ef64b8e4077e51d7b48bfc38",
+   "start_ns": 1797438140024086796,
+   "end_ns": 1797438147173920571,
+   "prompt_tokens": 31841,
+   "reads": 897357,
+   "read_bytes": 3675574272,
+   "ttft_s": 7.149336718008271,
+   "prefill_tps": 4453.699868380316,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 4,
+     "start_ns": 1797438138773917829,
+     "end_ns": 1797438148062055749,
+     "ttft_s": 0.3093377700133715,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4b3c98f8af73baf4ae7e6f396ca884db1d1bacebc5bef1a83c32fe088e712ff5",
+     "text_sha256": "6c8778b0e425fa389b3a268b6c1775bb9a43c1f2a68a1adefeda1e0855d36ee6"
+    }
+   ],
+   "peer_wall_tps": 13.781018445514212,
+   "p95_ms": 16.429194001830183,
+   "max_ms": 5300.60676499852
+  },
+  {
+   "pair": 1,
+   "target": 32768,
+   "source": "repo",
+   "state": "fresh",
+   "active": 4,
+   "sha256": "4de936d200d583fa403379036fbc3a1e79cbc142ceeffc13e69cfc54990cb252",
+   "start_ns": 1797438150464430345,
+   "end_ns": 1797438160031557683,
+   "prompt_tokens": 31416,
+   "reads": 924686,
+   "read_bytes": 3787513856,
+   "ttft_s": 9.566348528998788,
+   "prefill_tps": 3284.011648202827,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 4,
+     "start_ns": 1797438149214245463,
+     "end_ns": 1797438152998663665,
+     "ttft_s": 0.7452569470042363,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4b3c98f8af73baf4ae7e6f396ca884db1d1bacebc5bef1a83c32fe088e712ff5",
+     "text_sha256": "6c8778b0e425fa389b3a268b6c1775bb9a43c1f2a68a1adefeda1e0855d36ee6"
+    },
+    {
+     "fixture": 5,
+     "start_ns": 1797438149264250123,
+     "end_ns": 1797438152998994101,
+     "ttft_s": 0.757750806005788,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "adcbcc77634b9c1e8e9677b123ebbc332b0d4e62c0fcddf6636aa16f45f34c8d",
+     "text_sha256": "842392edb8c55c4ad9a462324cdf42c93ca16091a393253666ed979d4f8fba3c"
+    },
+    {
+     "fixture": 6,
+     "start_ns": 1797438149314250988,
+     "end_ns": 1797438152999204287,
+     "ttft_s": 0.708203442991362,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "17ba01d97b52866770eb866ccfa4806831c5d6bd3fdda0a1496f59ceda613198",
+     "text_sha256": "61542430cce728c2ee2030653def838d8aef00b7ec630e34088e586f45380cdf"
+    },
+    {
+     "fixture": 7,
+     "start_ns": 1797438149364258902,
+     "end_ns": 1797438152999104838,
+     "ttft_s": 0.657966804006719,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "1ef8384d9fb7f3ed76385ea532505f51fab862644aa7a172f7a142d354ee271b",
+     "text_sha256": "0674e00d2d7768140a017db20eceb674c802ac987175a1d889da7e2456d5a5f3"
+    }
+   ],
+   "peer_wall_tps": 135.27227740324818,
+   "p95_ms": 27.257264009676874,
+   "max_ms": 87.6538580050692
+  },
+  {
+   "pair": 1,
+   "target": 32768,
+   "source": "repo",
+   "state": "warm",
+   "active": 4,
+   "sha256": "9a56af884ae95e24fe82a8538e392f483171fa91ef64b8e4077e51d7b48bfc38",
+   "start_ns": 1797438162095228640,
+   "end_ns": 1797438171449763850,
+   "prompt_tokens": 31841,
+   "reads": 199359,
+   "read_bytes": 816574464,
+   "ttft_s": 9.3540291209938,
+   "prefill_tps": 3403.9876921633013,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 1925361664,
+     "size_bytes": 104859287552,
+     "resident_pct": 1.84
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 1925328896,
+     "size_bytes": 104862158848,
+     "resident_pct": 1.84
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 4,
+     "start_ns": 1797438160845040514,
+     "end_ns": 1797438164587589605,
+     "ttft_s": 0.7410285819933051,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4b3c98f8af73baf4ae7e6f396ca884db1d1bacebc5bef1a83c32fe088e712ff5",
+     "text_sha256": "6c8778b0e425fa389b3a268b6c1775bb9a43c1f2a68a1adefeda1e0855d36ee6"
+    },
+    {
+     "fixture": 5,
+     "start_ns": 1797438160895055319,
+     "end_ns": 1797438164587661613,
+     "ttft_s": 0.7444523489975836,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "adcbcc77634b9c1e8e9677b123ebbc332b0d4e62c0fcddf6636aa16f45f34c8d",
+     "text_sha256": "842392edb8c55c4ad9a462324cdf42c93ca16091a393253666ed979d4f8fba3c"
+    },
+    {
+     "fixture": 6,
+     "start_ns": 1797438160945043935,
+     "end_ns": 1797438164587398438,
+     "ttft_s": 0.694219207012793,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "17ba01d97b52866770eb866ccfa4806831c5d6bd3fdda0a1496f59ceda613198",
+     "text_sha256": "61542430cce728c2ee2030653def838d8aef00b7ec630e34088e586f45380cdf"
+    },
+    {
+     "fixture": 7,
+     "start_ns": 1797438160995034974,
+     "end_ns": 1797438164587726790,
+     "ttft_s": 0.6446518529992318,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "1ef8384d9fb7f3ed76385ea532505f51fab862644aa7a172f7a142d354ee271b",
+     "text_sha256": "0674e00d2d7768140a017db20eceb674c802ac987175a1d889da7e2456d5a5f3"
+    }
+   ],
+   "peer_wall_tps": 136.80013825449473,
+   "p95_ms": 26.539858008618467,
+   "max_ms": 104.03897700598463
+  },
+  {
+   "pair": 1,
+   "target": 32768,
+   "source": "repo",
+   "state": "evicted",
+   "active": 4,
+   "sha256": "9a56af884ae95e24fe82a8538e392f483171fa91ef64b8e4077e51d7b48bfc38",
+   "start_ns": 1797438173939648679,
+   "end_ns": 1797438183545311005,
+   "prompt_tokens": 31841,
+   "reads": 904852,
+   "read_bytes": 3706273792,
+   "ttft_s": 9.605226241998025,
+   "prefill_tps": 3314.966165063137,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 4,
+     "start_ns": 1797438172689475164,
+     "end_ns": 1797438176478243434,
+     "ttft_s": 0.7482599439972546,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4b3c98f8af73baf4ae7e6f396ca884db1d1bacebc5bef1a83c32fe088e712ff5",
+     "text_sha256": "6c8778b0e425fa389b3a268b6c1775bb9a43c1f2a68a1adefeda1e0855d36ee6"
+    },
+    {
+     "fixture": 5,
+     "start_ns": 1797438172739477020,
+     "end_ns": 1797438176478525327,
+     "ttft_s": 0.7583281519910088,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "adcbcc77634b9c1e8e9677b123ebbc332b0d4e62c0fcddf6636aa16f45f34c8d",
+     "text_sha256": "842392edb8c55c4ad9a462324cdf42c93ca16091a393253666ed979d4f8fba3c"
+    },
+    {
+     "fixture": 6,
+     "start_ns": 1797438172789467248,
+     "end_ns": 1797438176478423144,
+     "ttft_s": 0.7081333170062862,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "17ba01d97b52866770eb866ccfa4806831c5d6bd3fdda0a1496f59ceda613198",
+     "text_sha256": "61542430cce728c2ee2030653def838d8aef00b7ec630e34088e586f45380cdf"
+    },
+    {
+     "fixture": 7,
+     "start_ns": 1797438172839479610,
+     "end_ns": 1797438176478852018,
+     "ttft_s": 0.6585462729999563,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "1ef8384d9fb7f3ed76385ea532505f51fab862644aa7a172f7a142d354ee271b",
+     "text_sha256": "0674e00d2d7768140a017db20eceb674c802ac987175a1d889da7e2456d5a5f3"
+    }
+   ],
+   "peer_wall_tps": 135.11456361473833,
+   "p95_ms": 27.03248600300867,
+   "max_ms": 101.78358299890533
+  },
+  {
+   "pair": 1,
+   "target": 32768,
+   "source": "repo",
+   "state": "fresh",
+   "active": 0,
+   "sha256": "4de936d200d583fa403379036fbc3a1e79cbc142ceeffc13e69cfc54990cb252",
+   "start_ns": 1797438184688430377,
+   "end_ns": 1797438191773701676,
+   "prompt_tokens": 31416,
+   "reads": 918460,
+   "read_bytes": 3762012160,
+   "ttft_s": 7.084957676997874,
+   "prefill_tps": 4434.18315708443,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": []
+  },
+  {
+   "pair": 1,
+   "target": 32768,
+   "source": "repo",
+   "state": "warm",
+   "active": 0,
+   "sha256": "9a56af884ae95e24fe82a8538e392f483171fa91ef64b8e4077e51d7b48bfc38",
+   "start_ns": 1797438192555103093,
+   "end_ns": 1797438199455222862,
+   "prompt_tokens": 31841,
+   "reads": 199681,
+   "read_bytes": 817893376,
+   "ttft_s": 6.8995960829925025,
+   "prefill_tps": 4614.907831849467,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 1880956928,
+     "size_bytes": 104859287552,
+     "resident_pct": 1.79
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 1881055232,
+     "size_bytes": 104862158848,
+     "resident_pct": 1.79
+    }
+   ],
+   "text": "D",
+   "peers": []
+  },
+  {
+   "pair": 1,
+   "target": 32768,
+   "source": "repo",
+   "state": "evicted",
+   "active": 0,
+   "sha256": "9a56af884ae95e24fe82a8538e392f483171fa91ef64b8e4077e51d7b48bfc38",
+   "start_ns": 1797438200656491026,
+   "end_ns": 1797438207786907091,
+   "prompt_tokens": 31841,
+   "reads": 898534,
+   "read_bytes": 3680395264,
+   "ttft_s": 7.130074061002233,
+   "prefill_tps": 4465.732014503689,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": []
+  },
+  {
+   "pair": 1,
+   "target": 32768,
+   "source": "repo",
+   "state": "fresh",
+   "active": 3,
+   "sha256": "4de936d200d583fa403379036fbc3a1e79cbc142ceeffc13e69cfc54990cb252",
+   "start_ns": 1797438210193991755,
+   "end_ns": 1797438217328601874,
+   "prompt_tokens": 31416,
+   "reads": 914920,
+   "read_bytes": 3747512320,
+   "ttft_s": 7.133828156001982,
+   "prefill_tps": 4403.806667752213,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 4,
+     "start_ns": 1797438208943749818,
+     "end_ns": 1797438219253920721,
+     "ttft_s": 0.6202781559986761,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4b3c98f8af73baf4ae7e6f396ca884db1d1bacebc5bef1a83c32fe088e712ff5",
+     "text_sha256": "6c8778b0e425fa389b3a268b6c1775bb9a43c1f2a68a1adefeda1e0855d36ee6"
+    },
+    {
+     "fixture": 5,
+     "start_ns": 1797438208993771774,
+     "end_ns": 1797438219253807692,
+     "ttft_s": 0.615821628991398,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "adcbcc77634b9c1e8e9677b123ebbc332b0d4e62c0fcddf6636aa16f45f34c8d",
+     "text_sha256": "842392edb8c55c4ad9a462324cdf42c93ca16091a393253666ed979d4f8fba3c"
+    },
+    {
+     "fixture": 6,
+     "start_ns": 1797438209043809894,
+     "end_ns": 1797438219254004156,
+     "ttft_s": 0.5659932630078401,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "17ba01d97b52866770eb866ccfa4806831c5d6bd3fdda0a1496f59ceda613198",
+     "text_sha256": "61542430cce728c2ee2030653def838d8aef00b7ec630e34088e586f45380cdf"
+    }
+   ],
+   "peer_wall_tps": 37.24447403636882,
+   "p95_ms": 24.127638011123054,
+   "max_ms": 5272.580906996154
+  },
+  {
+   "pair": 1,
+   "target": 32768,
+   "source": "repo",
+   "state": "warm",
+   "active": 3,
+   "sha256": "9a56af884ae95e24fe82a8538e392f483171fa91ef64b8e4077e51d7b48bfc38",
+   "start_ns": 1797438221316284497,
+   "end_ns": 1797438228271526154,
+   "prompt_tokens": 31841,
+   "reads": 199542,
+   "read_bytes": 817324032,
+   "ttft_s": 6.954687546007335,
+   "prefill_tps": 4578.350902087588,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 1910255616,
+     "size_bytes": 104859287552,
+     "resident_pct": 1.82
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 1910263808,
+     "size_bytes": 104862158848,
+     "resident_pct": 1.82
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 4,
+     "start_ns": 1797438220066103541,
+     "end_ns": 1797438230160998008,
+     "ttft_s": 0.6068666299979668,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4b3c98f8af73baf4ae7e6f396ca884db1d1bacebc5bef1a83c32fe088e712ff5",
+     "text_sha256": "6c8778b0e425fa389b3a268b6c1775bb9a43c1f2a68a1adefeda1e0855d36ee6"
+    },
+    {
+     "fixture": 5,
+     "start_ns": 1797438220116124886,
+     "end_ns": 1797438230160851067,
+     "ttft_s": 0.5925493450049544,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "adcbcc77634b9c1e8e9677b123ebbc332b0d4e62c0fcddf6636aa16f45f34c8d",
+     "text_sha256": "842392edb8c55c4ad9a462324cdf42c93ca16091a393253666ed979d4f8fba3c"
+    },
+    {
+     "fixture": 6,
+     "start_ns": 1797438220166107392,
+     "end_ns": 1797438230160742995,
+     "ttft_s": 0.5426693320041522,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "17ba01d97b52866770eb866ccfa4806831c5d6bd3fdda0a1496f59ceda613198",
+     "text_sha256": "61542430cce728c2ee2030653def838d8aef00b7ec630e34088e586f45380cdf"
+    }
+   ],
+   "peer_wall_tps": 38.03903064616357,
+   "p95_ms": 23.622790002264082,
+   "max_ms": 5299.842297012219
+  },
+  {
+   "pair": 1,
+   "target": 32768,
+   "source": "repo",
+   "state": "evicted",
+   "active": 3,
+   "sha256": "9a56af884ae95e24fe82a8538e392f483171fa91ef64b8e4077e51d7b48bfc38",
+   "start_ns": 1797438232658155661,
+   "end_ns": 1797438239801514799,
+   "prompt_tokens": 31841,
+   "reads": 894989,
+   "read_bytes": 3665874944,
+   "ttft_s": 7.1427101050066995,
+   "prefill_tps": 4457.831765800068,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 4,
+     "start_ns": 1797438231407932852,
+     "end_ns": 1797438241720700943,
+     "ttft_s": 0.6216620120103471,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4b3c98f8af73baf4ae7e6f396ca884db1d1bacebc5bef1a83c32fe088e712ff5",
+     "text_sha256": "6c8778b0e425fa389b3a268b6c1775bb9a43c1f2a68a1adefeda1e0855d36ee6"
+    },
+    {
+     "fixture": 5,
+     "start_ns": 1797438231457929490,
+     "end_ns": 1797438241720862546,
+     "ttft_s": 0.6170667970000068,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "adcbcc77634b9c1e8e9677b123ebbc332b0d4e62c0fcddf6636aa16f45f34c8d",
+     "text_sha256": "842392edb8c55c4ad9a462324cdf42c93ca16091a393253666ed979d4f8fba3c"
+    },
+    {
+     "fixture": 6,
+     "start_ns": 1797438231507930454,
+     "end_ns": 1797438241720588755,
+     "ttft_s": 0.566867245011963,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "17ba01d97b52866770eb866ccfa4806831c5d6bd3fdda0a1496f59ceda613198",
+     "text_sha256": "61542430cce728c2ee2030653def838d8aef00b7ec630e34088e586f45380cdf"
+    }
+   ],
+   "peer_wall_tps": 37.234812162387655,
+   "p95_ms": 24.181989007047378,
+   "max_ms": 5308.461460997933
+  },
+  {
+   "pair": 2,
+   "target": 16384,
+   "source": "repo",
+   "state": "fresh",
+   "active": 4,
+   "sha256": "1e8b39e62c26ada1b77f0958ca23411897a1d1f5455fbbbd03c31448f46244ce",
+   "start_ns": 1797438244141035210,
+   "end_ns": 1797438250705223710,
+   "prompt_tokens": 15856,
+   "reads": 514017,
+   "read_bytes": 2105413632,
+   "ttft_s": 6.563854058011202,
+   "prefill_tps": 2415.653952672471,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 8,
+     "start_ns": 1797438242890872462,
+     "end_ns": 1797438247075088515,
+     "ttft_s": 0.7806059639988234,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4c6c021f92d4f2ca22d7f3d3fb6dfad0ca7b6b472dbbd8b53682ce5f1df40a0a",
+     "text_sha256": "1f6a8d54589a18f314c1f2e9a51b330b76ac902f5f717302be3b26e230f30d5e"
+    },
+    {
+     "fixture": 9,
+     "start_ns": 1797438242940894558,
+     "end_ns": 1797438247074883567,
+     "ttft_s": 0.7957232189946808,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "b08e88a18772379d23103920dc2abaae04040c1586532d39b3e4d5a9478f1c62",
+     "text_sha256": "562d814584a6601496404b9b30ff6e5857ff2a58d9501c3767307a9155b28f63"
+    },
+    {
+     "fixture": 10,
+     "start_ns": 1797438242990881331,
+     "end_ns": 1797438247074983147,
+     "ttft_s": 0.7459823450044496,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "62470d8b0f677e30396734d80d186ae1ebc28da88dffac7fc4ebaa4853a41bce",
+     "text_sha256": "29c983b4fc11b18d746293d8391e3895005ae0ea39050878b59118957c57575a"
+    },
+    {
+     "fixture": 11,
+     "start_ns": 1797438243040887173,
+     "end_ns": 1797438247075145390,
+     "ttft_s": 0.6961466789944097,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "bcc5f620f87e17e7f3e3dcc012236e068c237418f097a3404e1eb4363f49ae86",
+     "text_sha256": "febdcee2ad36b1183b8619ec2e66d1786443f312f3810f8c7015560e7ab6bc44"
+    }
+   ],
+   "peer_wall_tps": 122.36295500081681,
+   "p95_ms": 31.772390007972717,
+   "max_ms": 96.36805499030743
+  },
+  {
+   "pair": 2,
+   "target": 16384,
+   "source": "repo",
+   "state": "warm",
+   "active": 4,
+   "sha256": "1ea1131332701374103c438f441fa3368240d6e015744817d73ac8ef014e7756",
+   "start_ns": 1797438252696389101,
+   "end_ns": 1797438258987918173,
+   "prompt_tokens": 15881,
+   "reads": 105533,
+   "read_bytes": 432263168,
+   "ttft_s": 6.2909692310058745,
+   "prefill_tps": 2524.412283202466,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 1081503744,
+     "size_bytes": 104859287552,
+     "resident_pct": 1.03
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 1081839616,
+     "size_bytes": 104862158848,
+     "resident_pct": 1.03
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 8,
+     "start_ns": 1797438251446210589,
+     "end_ns": 1797438255565456825,
+     "ttft_s": 0.7675273170025321,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4c6c021f92d4f2ca22d7f3d3fb6dfad0ca7b6b472dbbd8b53682ce5f1df40a0a",
+     "text_sha256": "1f6a8d54589a18f314c1f2e9a51b330b76ac902f5f717302be3b26e230f30d5e"
+    },
+    {
+     "fixture": 9,
+     "start_ns": 1797438251496219536,
+     "end_ns": 1797438255565576725,
+     "ttft_s": 0.7754946630011545,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "b08e88a18772379d23103920dc2abaae04040c1586532d39b3e4d5a9478f1c62",
+     "text_sha256": "562d814584a6601496404b9b30ff6e5857ff2a58d9501c3767307a9155b28f63"
+    },
+    {
+     "fixture": 10,
+     "start_ns": 1797438251546201171,
+     "end_ns": 1797438255565668232,
+     "ttft_s": 0.7256923569948412,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "62470d8b0f677e30396734d80d186ae1ebc28da88dffac7fc4ebaa4853a41bce",
+     "text_sha256": "29c983b4fc11b18d746293d8391e3895005ae0ea39050878b59118957c57575a"
+    },
+    {
+     "fixture": 11,
+     "start_ns": 1797438251596229076,
+     "end_ns": 1797438255565779459,
+     "ttft_s": 0.6752497489942471,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "bcc5f620f87e17e7f3e3dcc012236e068c237418f097a3404e1eb4363f49ae86",
+     "text_sha256": "febdcee2ad36b1183b8619ec2e66d1786443f312f3810f8c7015560e7ab6bc44"
+    }
+   ],
+   "peer_wall_tps": 124.28485022511592,
+   "p95_ms": 31.19338098622393,
+   "max_ms": 87.14292199874762
+  },
+  {
+   "pair": 2,
+   "target": 16384,
+   "source": "repo",
+   "state": "evicted",
+   "active": 4,
+   "sha256": "1ea1131332701374103c438f441fa3368240d6e015744817d73ac8ef014e7756",
+   "start_ns": 1797438261272842796,
+   "end_ns": 1797438267861220867,
+   "prompt_tokens": 15881,
+   "reads": 509508,
+   "read_bytes": 2086944768,
+   "ttft_s": 6.588034445012454,
+   "prefill_tps": 2410.5824176470255,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 8,
+     "start_ns": 1797438260022650604,
+     "end_ns": 1797438264236511233,
+     "ttft_s": 0.7747561049909564,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4c6c021f92d4f2ca22d7f3d3fb6dfad0ca7b6b472dbbd8b53682ce5f1df40a0a",
+     "text_sha256": "1f6a8d54589a18f314c1f2e9a51b330b76ac902f5f717302be3b26e230f30d5e"
+    },
+    {
+     "fixture": 9,
+     "start_ns": 1797438260072646190,
+     "end_ns": 1797438264236203751,
+     "ttft_s": 0.7922070930071641,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "b08e88a18772379d23103920dc2abaae04040c1586532d39b3e4d5a9478f1c62",
+     "text_sha256": "562d814584a6601496404b9b30ff6e5857ff2a58d9501c3767307a9155b28f63"
+    },
+    {
+     "fixture": 10,
+     "start_ns": 1797438260122638221,
+     "end_ns": 1797438264236458454,
+     "ttft_s": 0.7424652379995678,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "62470d8b0f677e30396734d80d186ae1ebc28da88dffac7fc4ebaa4853a41bce",
+     "text_sha256": "29c983b4fc11b18d746293d8391e3895005ae0ea39050878b59118957c57575a"
+    },
+    {
+     "fixture": 11,
+     "start_ns": 1797438260172638925,
+     "end_ns": 1797438264236343371,
+     "ttft_s": 0.6925847239908762,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "bcc5f620f87e17e7f3e3dcc012236e068c237418f097a3404e1eb4363f49ae86",
+     "text_sha256": "febdcee2ad36b1183b8619ec2e66d1786443f312f3810f8c7015560e7ab6bc44"
+    }
+   ],
+   "peer_wall_tps": 121.50378123006497,
+   "p95_ms": 31.743226005346514,
+   "max_ms": 98.72725600143895
+  },
+  {
+   "pair": 2,
+   "target": 16384,
+   "source": "repo",
+   "state": "fresh",
+   "active": 0,
+   "sha256": "1e8b39e62c26ada1b77f0958ca23411897a1d1f5455fbbbd03c31448f46244ce",
+   "start_ns": 1797438268822416474,
+   "end_ns": 1797438272485187635,
+   "prompt_tokens": 15856,
+   "reads": 504140,
+   "read_bytes": 2064957440,
+   "ttft_s": 3.662403338996228,
+   "prefill_tps": 4329.397538269427,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": []
+  },
+  {
+   "pair": 2,
+   "target": 16384,
+   "source": "repo",
+   "state": "warm",
+   "active": 0,
+   "sha256": "1ea1131332701374103c438f441fa3368240d6e015744817d73ac8ef014e7756",
+   "start_ns": 1797438273189114640,
+   "end_ns": 1797438276632301621,
+   "prompt_tokens": 15881,
+   "reads": 106063,
+   "read_bytes": 434434048,
+   "ttft_s": 3.4429030250030337,
+   "prefill_tps": 4612.677117150579,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 1032327168,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.98
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 1032626176,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.98
+    }
+   ],
+   "text": "D",
+   "peers": []
+  },
+  {
+   "pair": 2,
+   "target": 16384,
+   "source": "repo",
+   "state": "evicted",
+   "active": 0,
+   "sha256": "1ea1131332701374103c438f441fa3368240d6e015744817d73ac8ef014e7756",
+   "start_ns": 1797438277623791389,
+   "end_ns": 1797438281283362378,
+   "prompt_tokens": 15881,
+   "reads": 498899,
+   "read_bytes": 2043494400,
+   "ttft_s": 3.659317067998927,
+   "prefill_tps": 4339.880831557572,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": []
+  },
+  {
+   "pair": 2,
+   "target": 16384,
+   "source": "repo",
+   "state": "fresh",
+   "active": 3,
+   "sha256": "1e8b39e62c26ada1b77f0958ca23411897a1d1f5455fbbbd03c31448f46244ce",
+   "start_ns": 1797438283500857943,
+   "end_ns": 1797438287215089599,
+   "prompt_tokens": 15856,
+   "reads": 500165,
+   "read_bytes": 2048675840,
+   "ttft_s": 3.713864685007138,
+   "prefill_tps": 4269.407031443722,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 8,
+     "start_ns": 1797438282250676767,
+     "end_ns": 1797438289421451597,
+     "ttft_s": 0.655716637003934,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4c6c021f92d4f2ca22d7f3d3fb6dfad0ca7b6b472dbbd8b53682ce5f1df40a0a",
+     "text_sha256": "1f6a8d54589a18f314c1f2e9a51b330b76ac902f5f717302be3b26e230f30d5e"
+    },
+    {
+     "fixture": 9,
+     "start_ns": 1797438282300677852,
+     "end_ns": 1797438289421266780,
+     "ttft_s": 0.6575806050095707,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "b08e88a18772379d23103920dc2abaae04040c1586532d39b3e4d5a9478f1c62",
+     "text_sha256": "562d814584a6601496404b9b30ff6e5857ff2a58d9501c3767307a9155b28f63"
+    },
+    {
+     "fixture": 10,
+     "start_ns": 1797438282350676313,
+     "end_ns": 1797438289421376835,
+     "ttft_s": 0.6077656090055825,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "62470d8b0f677e30396734d80d186ae1ebc28da88dffac7fc4ebaa4853a41bce",
+     "text_sha256": "29c983b4fc11b18d746293d8391e3895005ae0ea39050878b59118957c57575a"
+    }
+   ],
+   "peer_wall_tps": 53.55069836992776,
+   "p95_ms": 26.08936099568382,
+   "max_ms": 1876.8228919943795
+  },
+  {
+   "pair": 2,
+   "target": 16384,
+   "source": "repo",
+   "state": "warm",
+   "active": 3,
+   "sha256": "1ea1131332701374103c438f441fa3368240d6e015744817d73ac8ef014e7756",
+   "start_ns": 1797438291407881652,
+   "end_ns": 1797438294888028146,
+   "prompt_tokens": 15881,
+   "reads": 105634,
+   "read_bytes": 432676864,
+   "ttft_s": 3.479817881001509,
+   "prefill_tps": 4563.744581779483,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 1066098688,
+     "size_bytes": 104859287552,
+     "resident_pct": 1.02
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 1066463232,
+     "size_bytes": 104862158848,
+     "resident_pct": 1.02
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 8,
+     "start_ns": 1797438290157665273,
+     "end_ns": 1797438297054439451,
+     "ttft_s": 0.627313523000339,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4c6c021f92d4f2ca22d7f3d3fb6dfad0ca7b6b472dbbd8b53682ce5f1df40a0a",
+     "text_sha256": "1f6a8d54589a18f314c1f2e9a51b330b76ac902f5f717302be3b26e230f30d5e"
+    },
+    {
+     "fixture": 9,
+     "start_ns": 1797438290207664825,
+     "end_ns": 1797438297054266161,
+     "ttft_s": 0.6191499630076578,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "b08e88a18772379d23103920dc2abaae04040c1586532d39b3e4d5a9478f1c62",
+     "text_sha256": "562d814584a6601496404b9b30ff6e5857ff2a58d9501c3767307a9155b28f63"
+    },
+    {
+     "fixture": 10,
+     "start_ns": 1797438290257661894,
+     "end_ns": 1797438297054371659,
+     "ttft_s": 0.5693566000118153,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "62470d8b0f677e30396734d80d186ae1ebc28da88dffac7fc4ebaa4853a41bce",
+     "text_sha256": "29c983b4fc11b18d746293d8391e3895005ae0ea39050878b59118957c57575a"
+    }
+   ],
+   "peer_wall_tps": 55.67820405442888,
+   "p95_ms": 25.97266600059811,
+   "max_ms": 1873.1623380008386
+  },
+  {
+   "pair": 2,
+   "target": 16384,
+   "source": "repo",
+   "state": "evicted",
+   "active": 3,
+   "sha256": "1ea1131332701374103c438f441fa3368240d6e015744817d73ac8ef014e7756",
+   "start_ns": 1797438299355790605,
+   "end_ns": 1797438303031178139,
+   "prompt_tokens": 15881,
+   "reads": 495282,
+   "read_bytes": 2028675072,
+   "ttft_s": 3.6750691269990057,
+   "prefill_tps": 4321.279260661999,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 8,
+     "start_ns": 1797438298105679945,
+     "end_ns": 1797438305218918372,
+     "ttft_s": 0.6594924940000055,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4c6c021f92d4f2ca22d7f3d3fb6dfad0ca7b6b472dbbd8b53682ce5f1df40a0a",
+     "text_sha256": "1f6a8d54589a18f314c1f2e9a51b330b76ac902f5f717302be3b26e230f30d5e"
+    },
+    {
+     "fixture": 9,
+     "start_ns": 1797438298155655221,
+     "end_ns": 1797438305218709198,
+     "ttft_s": 0.6614302819943987,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "b08e88a18772379d23103920dc2abaae04040c1586532d39b3e4d5a9478f1c62",
+     "text_sha256": "562d814584a6601496404b9b30ff6e5857ff2a58d9501c3767307a9155b28f63"
+    },
+    {
+     "fixture": 10,
+     "start_ns": 1797438298205659009,
+     "end_ns": 1797438305218840775,
+     "ttft_s": 0.6116560270020273,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "62470d8b0f677e30396734d80d186ae1ebc28da88dffac7fc4ebaa4853a41bce",
+     "text_sha256": "29c983b4fc11b18d746293d8391e3895005ae0ea39050878b59118957c57575a"
+    }
+   ],
+   "peer_wall_tps": 53.98385052614517,
+   "p95_ms": 26.63889600080438,
+   "max_ms": 1880.5288529983955
+  },
+  {
+   "pair": 2,
+   "target": 16384,
+   "source": "repo",
+   "state": "fresh",
+   "active": 1,
+   "sha256": "1e8b39e62c26ada1b77f0958ca23411897a1d1f5455fbbbd03c31448f46244ce",
+   "start_ns": 1797438307447609508,
+   "end_ns": 1797438311139896292,
+   "prompt_tokens": 15856,
+   "reads": 503544,
+   "read_bytes": 2062516224,
+   "ttft_s": 3.691964140001801,
+   "prefill_tps": 4294.7329385469775,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 8,
+     "start_ns": 1797438306197467050,
+     "end_ns": 1797438312066692227,
+     "ttft_s": 0.28223166399402544,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4c6c021f92d4f2ca22d7f3d3fb6dfad0ca7b6b472dbbd8b53682ce5f1df40a0a",
+     "text_sha256": "1f6a8d54589a18f314c1f2e9a51b330b76ac902f5f717302be3b26e230f30d5e"
+    }
+   ],
+   "peer_wall_tps": 21.80867084493528,
+   "p95_ms": 16.57449199410621,
+   "max_ms": 1859.5253940002294
+  },
+  {
+   "pair": 2,
+   "target": 16384,
+   "source": "repo",
+   "state": "warm",
+   "active": 1,
+   "sha256": "1ea1131332701374103c438f441fa3368240d6e015744817d73ac8ef014e7756",
+   "start_ns": 1797438314050249100,
+   "end_ns": 1797438317512308612,
+   "prompt_tokens": 15881,
+   "reads": 105883,
+   "read_bytes": 433704960,
+   "ttft_s": 3.4617649800056824,
+   "prefill_tps": 4587.544241658465,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 1044303872,
+     "size_bytes": 104859287552,
+     "resident_pct": 1.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 1044631552,
+     "size_bytes": 104862158848,
+     "resident_pct": 1.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 8,
+     "start_ns": 1797438312800097769,
+     "end_ns": 1797438318395204828,
+     "ttft_s": 0.26003816799493507,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4c6c021f92d4f2ca22d7f3d3fb6dfad0ca7b6b472dbbd8b53682ce5f1df40a0a",
+     "text_sha256": "1f6a8d54589a18f314c1f2e9a51b330b76ac902f5f717302be3b26e230f30d5e"
+    }
+   ],
+   "peer_wall_tps": 22.8771315097726,
+   "p95_ms": 16.286430007312447,
+   "max_ms": 1852.7738020056859
+  },
+  {
+   "pair": 2,
+   "target": 16384,
+   "source": "repo",
+   "state": "evicted",
+   "active": 1,
+   "sha256": "1ea1131332701374103c438f441fa3368240d6e015744817d73ac8ef014e7756",
+   "start_ns": 1797438320684044297,
+   "end_ns": 1797438324368438667,
+   "prompt_tokens": 15881,
+   "reads": 498126,
+   "read_bytes": 2040324096,
+   "ttft_s": 3.6840863580000587,
+   "prefill_tps": 4310.702425721951,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 8,
+     "start_ns": 1797438319433891032,
+     "end_ns": 1797438325294439078,
+     "ttft_s": 0.28279050199489575,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4c6c021f92d4f2ca22d7f3d3fb6dfad0ca7b6b472dbbd8b53682ce5f1df40a0a",
+     "text_sha256": "1f6a8d54589a18f314c1f2e9a51b330b76ac902f5f717302be3b26e230f30d5e"
+    }
+   ],
+   "peer_wall_tps": 21.840960776247513,
+   "p95_ms": 16.47345100354869,
+   "max_ms": 1862.681500002509
+  },
+  {
+   "pair": 2,
+   "target": 32768,
+   "source": "repo",
+   "state": "fresh",
+   "active": 0,
+   "sha256": "974c73bc0e6b4d7c6f13636f4b4afca2ea820ebc241979ca0ddc4ef5ff7c7a90",
+   "start_ns": 1797438326256210650,
+   "end_ns": 1797438333296364852,
+   "prompt_tokens": 31388,
+   "reads": 816454,
+   "read_bytes": 3344195584,
+   "ttft_s": 7.039621032003197,
+   "prefill_tps": 4458.762745509359,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": []
+  },
+  {
+   "pair": 2,
+   "target": 32768,
+   "source": "repo",
+   "state": "warm",
+   "active": 0,
+   "sha256": "a4c52dbbe1cc15a02565da3c4ab0979df3b3f62c602aee13d1e256b0a0ef9c96",
+   "start_ns": 1797438334060968211,
+   "end_ns": 1797438340926055048,
+   "prompt_tokens": 31442,
+   "reads": 165337,
+   "read_bytes": 677220352,
+   "ttft_s": 6.864744762991904,
+   "prefill_tps": 4580.213989820131,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 1672126464,
+     "size_bytes": 104859287552,
+     "resident_pct": 1.59
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 1672069120,
+     "size_bytes": 104862158848,
+     "resident_pct": 1.59
+    }
+   ],
+   "text": "D",
+   "peers": []
+  },
+  {
+   "pair": 2,
+   "target": 32768,
+   "source": "repo",
+   "state": "evicted",
+   "active": 0,
+   "sha256": "a4c52dbbe1cc15a02565da3c4ab0979df3b3f62c602aee13d1e256b0a0ef9c96",
+   "start_ns": 1797438342071402404,
+   "end_ns": 1797438349134054818,
+   "prompt_tokens": 31442,
+   "reads": 807384,
+   "read_bytes": 3307044864,
+   "ttft_s": 7.062338083007489,
+   "prefill_tps": 4452.066671185254,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": []
+  },
+  {
+   "pair": 2,
+   "target": 32768,
+   "source": "repo",
+   "state": "fresh",
+   "active": 3,
+   "sha256": "974c73bc0e6b4d7c6f13636f4b4afca2ea820ebc241979ca0ddc4ef5ff7c7a90",
+   "start_ns": 1797438351486494589,
+   "end_ns": 1797438358585843032,
+   "prompt_tokens": 31388,
+   "reads": 811968,
+   "read_bytes": 3325820928,
+   "ttft_s": 7.098789524010499,
+   "prefill_tps": 4421.598906945361,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 8,
+     "start_ns": 1797438350236322086,
+     "end_ns": 1797438360735868127,
+     "ttft_s": 0.6582503389945487,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4c6c021f92d4f2ca22d7f3d3fb6dfad0ca7b6b472dbbd8b53682ce5f1df40a0a",
+     "text_sha256": "1f6a8d54589a18f314c1f2e9a51b330b76ac902f5f717302be3b26e230f30d5e"
+    },
+    {
+     "fixture": 9,
+     "start_ns": 1797438350286340847,
+     "end_ns": 1797438360735958933,
+     "ttft_s": 0.6599998549936572,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "b08e88a18772379d23103920dc2abaae04040c1586532d39b3e4d5a9478f1c62",
+     "text_sha256": "562d814584a6601496404b9b30ff6e5857ff2a58d9501c3767307a9155b28f63"
+    },
+    {
+     "fixture": 10,
+     "start_ns": 1797438350336334371,
+     "end_ns": 1797438360735739164,
+     "ttft_s": 0.609848134990898,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "62470d8b0f677e30396734d80d186ae1ebc28da88dffac7fc4ebaa4853a41bce",
+     "text_sha256": "29c983b4fc11b18d746293d8391e3895005ae0ea39050878b59118957c57575a"
+    }
+   ],
+   "peer_wall_tps": 36.57269347460508,
+   "p95_ms": 25.118113990174606,
+   "max_ms": 5283.305240998743
+  },
+  {
+   "pair": 2,
+   "target": 32768,
+   "source": "repo",
+   "state": "warm",
+   "active": 3,
+   "sha256": "a4c52dbbe1cc15a02565da3c4ab0979df3b3f62c602aee13d1e256b0a0ef9c96",
+   "start_ns": 1797438362785066716,
+   "end_ns": 1797438369729957591,
+   "prompt_tokens": 31442,
+   "reads": 165270,
+   "read_bytes": 677072896,
+   "ttft_s": 6.94438197099953,
+   "prefill_tps": 4527.688731885012,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 1703821312,
+     "size_bytes": 104859287552,
+     "resident_pct": 1.62
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 1703702528,
+     "size_bytes": 104862158848,
+     "resident_pct": 1.62
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 8,
+     "start_ns": 1797438361534848144,
+     "end_ns": 1797438371850511760,
+     "ttft_s": 0.6492020010045962,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4c6c021f92d4f2ca22d7f3d3fb6dfad0ca7b6b472dbbd8b53682ce5f1df40a0a",
+     "text_sha256": "1f6a8d54589a18f314c1f2e9a51b330b76ac902f5f717302be3b26e230f30d5e"
+    },
+    {
+     "fixture": 9,
+     "start_ns": 1797438361584865513,
+     "end_ns": 1797438371850419792,
+     "ttft_s": 0.6416552959999535,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "b08e88a18772379d23103920dc2abaae04040c1586532d39b3e4d5a9478f1c62",
+     "text_sha256": "562d814584a6601496404b9b30ff6e5857ff2a58d9501c3767307a9155b28f63"
+    },
+    {
+     "fixture": 10,
+     "start_ns": 1797438361634865276,
+     "end_ns": 1797438371850676597,
+     "ttft_s": 0.5919077709986595,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "62470d8b0f677e30396734d80d186ae1ebc28da88dffac7fc4ebaa4853a41bce",
+     "text_sha256": "29c983b4fc11b18d746293d8391e3895005ae0ea39050878b59118957c57575a"
+    }
+   ],
+   "peer_wall_tps": 37.22434913972682,
+   "p95_ms": 25.17834398895502,
+   "max_ms": 5277.325536997523
+  },
+  {
+   "pair": 2,
+   "target": 32768,
+   "source": "repo",
+   "state": "evicted",
+   "active": 3,
+   "sha256": "a4c52dbbe1cc15a02565da3c4ab0979df3b3f62c602aee13d1e256b0a0ef9c96",
+   "start_ns": 1797438374277808886,
+   "end_ns": 1797438381385430915,
+   "prompt_tokens": 31442,
+   "reads": 803086,
+   "read_bytes": 3289440256,
+   "ttft_s": 7.107040607006638,
+   "prefill_tps": 4424.0636487995,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 8,
+     "start_ns": 1797438373027613189,
+     "end_ns": 1797438383561510679,
+     "ttft_s": 0.6582920919900062,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4c6c021f92d4f2ca22d7f3d3fb6dfad0ca7b6b472dbbd8b53682ce5f1df40a0a",
+     "text_sha256": "1f6a8d54589a18f314c1f2e9a51b330b76ac902f5f717302be3b26e230f30d5e"
+    },
+    {
+     "fixture": 9,
+     "start_ns": 1797438373077629666,
+     "end_ns": 1797438383561332842,
+     "ttft_s": 0.6597915129968897,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "b08e88a18772379d23103920dc2abaae04040c1586532d39b3e4d5a9478f1c62",
+     "text_sha256": "562d814584a6601496404b9b30ff6e5857ff2a58d9501c3767307a9155b28f63"
+    },
+    {
+     "fixture": 10,
+     "start_ns": 1797438373127612744,
+     "end_ns": 1797438383561440814,
+     "ttft_s": 0.6100499280000804,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "62470d8b0f677e30396734d80d186ae1ebc28da88dffac7fc4ebaa4853a41bce",
+     "text_sha256": "29c983b4fc11b18d746293d8391e3895005ae0ea39050878b59118957c57575a"
+    }
+   ],
+   "peer_wall_tps": 36.45374377000891,
+   "p95_ms": 26.076131005538628,
+   "max_ms": 5293.071356005385
+  },
+  {
+   "pair": 2,
+   "target": 32768,
+   "source": "repo",
+   "state": "fresh",
+   "active": 1,
+   "sha256": "974c73bc0e6b4d7c6f13636f4b4afca2ea820ebc241979ca0ddc4ef5ff7c7a90",
+   "start_ns": 1797438385930187376,
+   "end_ns": 1797438393032121669,
+   "prompt_tokens": 31388,
+   "reads": 814578,
+   "read_bytes": 3336519680,
+   "ttft_s": 7.101397667996935,
+   "prefill_tps": 4419.974977806517,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 8,
+     "start_ns": 1797438384680015123,
+     "end_ns": 1797438393892191421,
+     "ttft_s": 0.2835414790024515,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4c6c021f92d4f2ca22d7f3d3fb6dfad0ca7b6b472dbbd8b53682ce5f1df40a0a",
+     "text_sha256": "1f6a8d54589a18f314c1f2e9a51b330b76ac902f5f717302be3b26e230f30d5e"
+    }
+   ],
+   "peer_wall_tps": 13.894653756006527,
+   "p95_ms": 16.68252500530798,
+   "max_ms": 5268.611580992001
+  },
+  {
+   "pair": 2,
+   "target": 32768,
+   "source": "repo",
+   "state": "warm",
+   "active": 1,
+   "sha256": "a4c52dbbe1cc15a02565da3c4ab0979df3b3f62c602aee13d1e256b0a0ef9c96",
+   "start_ns": 1797438395930843513,
+   "end_ns": 1797438402838612541,
+   "prompt_tokens": 31442,
+   "reads": 165321,
+   "read_bytes": 677154816,
+   "ttft_s": 6.90725043900602,
+   "prefill_tps": 4552.028376218052,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 1681297408,
+     "size_bytes": 104859287552,
+     "resident_pct": 1.6
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 1681244160,
+     "size_bytes": 104862158848,
+     "resident_pct": 1.6
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 8,
+     "start_ns": 1797438394680565402,
+     "end_ns": 1797438403653731907,
+     "ttft_s": 0.2603620040026726,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4c6c021f92d4f2ca22d7f3d3fb6dfad0ca7b6b472dbbd8b53682ce5f1df40a0a",
+     "text_sha256": "1f6a8d54589a18f314c1f2e9a51b330b76ac902f5f717302be3b26e230f30d5e"
+    }
+   ],
+   "peer_wall_tps": 14.26475257409703,
+   "p95_ms": 16.135092999320477,
+   "max_ms": 5263.24126200052
+  },
+  {
+   "pair": 2,
+   "target": 32768,
+   "source": "repo",
+   "state": "evicted",
+   "active": 1,
+   "sha256": "a4c52dbbe1cc15a02565da3c4ab0979df3b3f62c602aee13d1e256b0a0ef9c96",
+   "start_ns": 1797438406097653020,
+   "end_ns": 1797438413172500085,
+   "prompt_tokens": 31442,
+   "reads": 805538,
+   "read_bytes": 3299483648,
+   "ttft_s": 7.074414105009055,
+   "prefill_tps": 4444.466995187266,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 8,
+     "start_ns": 1797438404847488920,
+     "end_ns": 1797438414022037081,
+     "ttft_s": 0.28210081699944567,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4c6c021f92d4f2ca22d7f3d3fb6dfad0ca7b6b472dbbd8b53682ce5f1df40a0a",
+     "text_sha256": "1f6a8d54589a18f314c1f2e9a51b330b76ac902f5f717302be3b26e230f30d5e"
+    }
+   ],
+   "peer_wall_tps": 13.951640751542838,
+   "p95_ms": 16.378058004193008,
+   "max_ms": 5273.41819400317
+  },
+  {
+   "pair": 2,
+   "target": 32768,
+   "source": "repo",
+   "state": "fresh",
+   "active": 4,
+   "sha256": "974c73bc0e6b4d7c6f13636f4b4afca2ea820ebc241979ca0ddc4ef5ff7c7a90",
+   "start_ns": 1797438416396368373,
+   "end_ns": 1797438426302836726,
+   "prompt_tokens": 31388,
+   "reads": 825107,
+   "read_bytes": 3379638272,
+   "ttft_s": 9.905823485009023,
+   "prefill_tps": 3168.641158153184,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 8,
+     "start_ns": 1797438415146226306,
+     "end_ns": 1797438419303572966,
+     "ttft_s": 0.7758666120062117,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4c6c021f92d4f2ca22d7f3d3fb6dfad0ca7b6b472dbbd8b53682ce5f1df40a0a",
+     "text_sha256": "1f6a8d54589a18f314c1f2e9a51b330b76ac902f5f717302be3b26e230f30d5e"
+    },
+    {
+     "fixture": 9,
+     "start_ns": 1797438415196223985,
+     "end_ns": 1797438419303700418,
+     "ttft_s": 0.7932542350026779,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "b08e88a18772379d23103920dc2abaae04040c1586532d39b3e4d5a9478f1c62",
+     "text_sha256": "562d814584a6601496404b9b30ff6e5857ff2a58d9501c3767307a9155b28f63"
+    },
+    {
+     "fixture": 10,
+     "start_ns": 1797438415246227183,
+     "end_ns": 1797438419303776522,
+     "ttft_s": 0.7430759939888958,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "62470d8b0f677e30396734d80d186ae1ebc28da88dffac7fc4ebaa4853a41bce",
+     "text_sha256": "29c983b4fc11b18d746293d8391e3895005ae0ea39050878b59118957c57575a"
+    },
+    {
+     "fixture": 11,
+     "start_ns": 1797438415296222188,
+     "end_ns": 1797438419303839997,
+     "ttft_s": 0.6934280390123604,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "bcc5f620f87e17e7f3e3dcc012236e068c237418f097a3404e1eb4363f49ae86",
+     "text_sha256": "febdcee2ad36b1183b8619ec2e66d1786443f312f3810f8c7015560e7ab6bc44"
+    }
+   ],
+   "peer_wall_tps": 123.14756445706539,
+   "p95_ms": 31.45189800125081,
+   "max_ms": 100.78074800549075
+  },
+  {
+   "pair": 2,
+   "target": 32768,
+   "source": "repo",
+   "state": "warm",
+   "active": 4,
+   "sha256": "a4c52dbbe1cc15a02565da3c4ab0979df3b3f62c602aee13d1e256b0a0ef9c96",
+   "start_ns": 1797438428349176285,
+   "end_ns": 1797438438073572961,
+   "prompt_tokens": 31442,
+   "reads": 165201,
+   "read_bytes": 676663296,
+   "ttft_s": 9.723844698004541,
+   "prefill_tps": 3233.494669701204,
+   "residual_bytes": [],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 1718894592,
+     "size_bytes": 104859287552,
+     "resident_pct": 1.64
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 1718681600,
+     "size_bytes": 104862158848,
+     "resident_pct": 1.64
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 8,
+     "start_ns": 1797438427098944042,
+     "end_ns": 1797438431243577155,
+     "ttft_s": 0.7682522949908162,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4c6c021f92d4f2ca22d7f3d3fb6dfad0ca7b6b472dbbd8b53682ce5f1df40a0a",
+     "text_sha256": "1f6a8d54589a18f314c1f2e9a51b330b76ac902f5f717302be3b26e230f30d5e"
+    },
+    {
+     "fixture": 9,
+     "start_ns": 1797438427148968472,
+     "end_ns": 1797438431243693509,
+     "ttft_s": 0.776512851996813,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "b08e88a18772379d23103920dc2abaae04040c1586532d39b3e4d5a9478f1c62",
+     "text_sha256": "562d814584a6601496404b9b30ff6e5857ff2a58d9501c3767307a9155b28f63"
+    },
+    {
+     "fixture": 10,
+     "start_ns": 1797438427198956156,
+     "end_ns": 1797438431243423424,
+     "ttft_s": 0.7263326879910892,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "62470d8b0f677e30396734d80d186ae1ebc28da88dffac7fc4ebaa4853a41bce",
+     "text_sha256": "29c983b4fc11b18d746293d8391e3895005ae0ea39050878b59118957c57575a"
+    },
+    {
+     "fixture": 11,
+     "start_ns": 1797438427248953385,
+     "end_ns": 1797438431243514711,
+     "ttft_s": 0.6766747580113588,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "bcc5f620f87e17e7f3e3dcc012236e068c237418f097a3404e1eb4363f49ae86",
+     "text_sha256": "febdcee2ad36b1183b8619ec2e66d1786443f312f3810f8c7015560e7ab6bc44"
+    }
+   ],
+   "peer_wall_tps": 123.52978245765705,
+   "p95_ms": 31.26870399864856,
+   "max_ms": 112.74077599227894
+  },
+  {
+   "pair": 2,
+   "target": 32768,
+   "source": "repo",
+   "state": "evicted",
+   "active": 4,
+   "sha256": "a4c52dbbe1cc15a02565da3c4ab0979df3b3f62c602aee13d1e256b0a0ef9c96",
+   "start_ns": 1797438440516182215,
+   "end_ns": 1797438450452982376,
+   "prompt_tokens": 31442,
+   "reads": 816422,
+   "read_bytes": 3344064512,
+   "ttft_s": 9.936264607007615,
+   "prefill_tps": 3164.368225240834,
+   "residual_bytes": [
+    [
+     0,
+     0
+    ]
+   ],
+   "before": [
+    {
+     "shard": "model-00047-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104859287552,
+     "resident_pct": 0.0
+    },
+    {
+     "shard": "model-00048-of-00048.safetensors.packed",
+     "resident_bytes": 0,
+     "size_bytes": 104862158848,
+     "resident_pct": 0.0
+    }
+   ],
+   "text": "D",
+   "peers": [
+    {
+     "fixture": 8,
+     "start_ns": 1797438439265982852,
+     "end_ns": 1797438443454936244,
+     "ttft_s": 0.7778574289986864,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "4c6c021f92d4f2ca22d7f3d3fb6dfad0ca7b6b472dbbd8b53682ce5f1df40a0a",
+     "text_sha256": "1f6a8d54589a18f314c1f2e9a51b330b76ac902f5f717302be3b26e230f30d5e"
+    },
+    {
+     "fixture": 9,
+     "start_ns": 1797438439315996776,
+     "end_ns": 1797438443454853399,
+     "ttft_s": 0.7938671340089059,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "b08e88a18772379d23103920dc2abaae04040c1586532d39b3e4d5a9478f1c62",
+     "text_sha256": "562d814584a6601496404b9b30ff6e5857ff2a58d9501c3767307a9155b28f63"
+    },
+    {
+     "fixture": 10,
+     "start_ns": 1797438439366004120,
+     "end_ns": 1797438443454999388,
+     "ttft_s": 0.7436841870076023,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "62470d8b0f677e30396734d80d186ae1ebc28da88dffac7fc4ebaa4853a41bce",
+     "text_sha256": "29c983b4fc11b18d746293d8391e3895005ae0ea39050878b59118957c57575a"
+    },
+    {
+     "fixture": 11,
+     "start_ns": 1797438439415998725,
+     "end_ns": 1797438443454681481,
+     "ttft_s": 0.6940006389922928,
+     "prompt_tokens": 72,
+     "completion_tokens": 128,
+     "ids_sha256": "bcc5f620f87e17e7f3e3dcc012236e068c237418f097a3404e1eb4363f49ae86",
+     "text_sha256": "febdcee2ad36b1183b8619ec2e66d1786443f312f3810f8c7015560e7ab6bc44"
+    }
+   ],
+   "peer_wall_tps": 122.22439219323245,
+   "p95_ms": 31.694742996478453,
+   "max_ms": 97.12432100786828
+  }
+ ],
+ "evidence": {
+  "tool": "e55/prefill55g.py",
+  "recorded_utc": "2026-12-16T16:27:30Z",
+  "manifest_hash": "b0d54958cbbb93df15ae5b8927a89072c81a1b65b26a9b8fdae2ce1c1fa1ecbf",
+  "manifest_file": "manifest.json",
+  "container_check": "match",
+  "container_id": "0428843d76ccaad01edf9d8b618b1f7a916ca49d436eeda1b0b8f6a877b6fa5d"
+ }
+}

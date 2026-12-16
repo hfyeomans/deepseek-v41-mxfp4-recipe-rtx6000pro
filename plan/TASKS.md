@@ -201,7 +201,7 @@ Work top to bottom. [Protocols](EXPERIMENTS.md#dual-profile-experiments) define 
 | T7.1 | E57: serve el8 vs balanced static placement. | T6.4. |
 | T7.2 | E58: T3.8d / #6, 3b reversible arena swap then 3c cadence. | Only if benefit exceeds copy cost. |
 | T7.3 | E59: reprofile T3.57, skip empty handoffs, then kt per-rank prototype if justified. | Independent of a live-swap win. |
-| T7.4 | E60: profile remaining CPU/GPU hot paths, TK.3b and kernel candidates. | Best static or dynamic control. |
+| T7.4 | E60: isolate [partial-load stream pauses](../evidence/e55/adaptive/README.md#a-free-slot-exposed-a-multi-second-pause), then profile remaining CPU/GPU hot paths, TK.3b and kernel candidates. | Best static or dynamic control. |
 | T7.5 | E61: retest DSpark separately and record the strongest qualified SGLang + KT control. | Finish T7.1–4. A negative speculation result keeps drafts off. |
 | T7.6 | E68: test a separate Hyperflare TP2 offload build against that control. Freeze the winning two-card recipe, ladder and rollback instructions. | After T7.5. Retain the control if blocked, inconclusive or slower. |
 | T8.0a | E69: verify native Hyperflare TP3 fit and all-expert residency without speculation. | Frozen T7.6 result. Monitor power and temperature from the first run at 300 W/card. |
