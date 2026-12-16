@@ -27,7 +27,7 @@ def decode(prompt, batch):
     results = []
     for row in rows:
         meta = row['meta_info']
-        out = [(lp, token) for lp, token, _ in meta['output_token_logprobs']]
+        out = [[lp, token] for lp, token, _ in meta['output_token_logprobs']]
         assert len(out) == 128 and all(math.isfinite(lp) for lp, _ in out)
         results.append(dict(tokens=meta['prompt_tokens'], output=out))
     return results
