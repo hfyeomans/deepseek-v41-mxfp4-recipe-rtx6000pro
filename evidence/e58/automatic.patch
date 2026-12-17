@@ -1,0 +1,119 @@
+diff --git a/python/sglang/srt/layers/moe/e58.py b/python/sglang/srt/layers/moe/e58.py
+index 62c4c9c..3ef46c0 100644
+--- a/python/sglang/srt/layers/moe/e58.py
++++ b/python/sglang/srt/layers/moe/e58.py
+@@ -116,20 +116,32 @@ def verify():
+
+
+ @torch.no_grad()
+-def before_replay():
++def before_replay(bs):
+     global previous, pending, planning_ms, moving_ms, last_rows
++    global singles, full_rows, undo
+     if mode is None:
+         return
++    singles = singles + 1 if bs == 1 else 0
+     if rows - last_rows >= window:
+-        last_rows = rows
+         start = time.perf_counter()
+         now = verify()[:, :384].copy()
+-        proposals = plan(now-previous, slots, prior, perm, margin, limit=2 if mode == 'narrow4' else 4)
++        proposals = []
++        if full_rows * 10 >= 9 * (rows - last_rows):
++            proposals = plan(now-previous, slots, prior, perm, margin, limit=2)
+         agree(proposals)
+-        pending = [] if mode.startswith('track') else proposals
++        pending = proposals
++        full_rows, last_rows = 0, rows
+         previous = now
+         planning_ms += 1000 * (time.perf_counter()-start)
+-    if pending:
++    if singles >= 16:
++        pending.clear()
++        if history:
++            start = time.perf_counter()
++            i, p, d = history.pop()
++            move(i, d, p)
++            undo += 1
++            moving_ms += 1000 * (time.perf_counter()-start)
++    elif bs == 4 and pending and len(history) < 1024:
+         start = time.perf_counter()
+         pair = pending.pop(0)
+         move(*pair)
+@@ -138,16 +150,18 @@ def before_replay():
+
+
+ def after_replay(bs):
+-    global steps, rows
++    global steps, rows, full_rows
+     if mode is not None:
+         steps += 1
+         rows += bs
++        if bs == 4:
++            full_rows += bs
+
+
+ @torch.no_grad()
+ def on_flush():
+     global mode, previous, steps, rows, planning_ms, moving_ms, prior, perm, inverse, stage
+-    global window, margin, last_rows
++    global window, margin, last_rows, full_rows, singles, undo
+     stream = layers[0][0].streamer
+     assert stream.tp_size == 2 and set(layers) == set(range(40))
+     commands = sorted(p.name[4:] for p in Path('/tmp').glob('e58-*'))
+@@ -155,7 +169,7 @@ def on_flush():
+     if mode:
+         counts = verify()
+         stats = dict(mode=mode, window=window, margin=margin, steps=steps, rows=rows, cpu=int(counts[:, 384].sum()),
+-                     static=int(counts[:, 219:384].sum()), moves=len(history),
++                     static=int(counts[:, 219:384].sum()), moves=len(history)+undo, undo=undo,
+                      planning_ms=planning_ms, moving_ms=moving_ms, rank=stream.tp_rank)
+         print('E58 stats '+json.dumps(stats), flush=True)
+     if not commands:
+@@ -163,9 +177,10 @@ def on_flush():
+     command, = commands
+     if stream.tp_rank == 0:
+         Path('/tmp/e58-'+command).unlink()
+-    if command in ('track4', 'rows4', 'narrow4'):
++    if command == 'auto':
+         assert mode is None and not history and not pending and (slots == np.arange(384)).all()
+         window, margin, last_rows = 1024, 16, 0
++        full_rows = singles = undo = 0
+         if stage is None:
+             with np.load('/tmp/el8.npz') as calibration:
+                 prior, perm = calibration['prior'], calibration['perm']
+@@ -181,16 +196,18 @@ def on_flush():
+         steps = rows = planning_ms = moving_ms = 0
+         verify()
+     elif command == 'freeze':
+-        assert mode and steps >= 3584 and rows == 3584 * int(mode[-1])
+-        assert bool(history) != mode.startswith('track')
++        assert mode == 'auto' and steps > 0 and steps <= rows <= 4 * steps
++        agree((history, undo))
+         pending.clear()
+         mode = None
+     else:
+-        assert command == 'restore' and mode is None and history
++        assert command == 'restore' and mode is None
+         agree(history)
++        start = time.perf_counter()
+         while history:
+             i, p, d = history.pop()
+             move(i, d, p)
++        print(f'E58 residual restore rank={stream.tp_rank} seconds={time.perf_counter()-start:.6f}', flush=True)
+         assert (slots == np.arange(384)).all()
+         counters.zero_()
+         steps = rows = 0
+diff --git a/python/sglang/srt/model_executor/runner/decode_cuda_graph_runner.py b/python/sglang/srt/model_executor/runner/decode_cuda_graph_runner.py
+index bed8565..46d3f7c 100644
+--- a/python/sglang/srt/model_executor/runner/decode_cuda_graph_runner.py
++++ b/python/sglang/srt/model_executor/runner/decode_cuda_graph_runner.py
+@@ -1552,7 +1552,7 @@ class DecodeCudaGraphRunner(BaseCudaGraphRunner):
+             self._replay_attn_backend(), forward_batch.forward_mode
+         )
+         from sglang.srt.layers.moe import e58
+-        e58.before_replay()
++        e58.before_replay(forward_batch.batch_size)
+         with timer_ctx, self.backend.replay_session():
+             self.load_batch(forward_batch, pp_proxy_tensors)
+             if envs.SGLANG_LOG_DECODE_GRAPH_KEY.get():

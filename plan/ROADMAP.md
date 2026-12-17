@@ -10,7 +10,9 @@ Status vocabulary (same as TASKS.md): `done`, `ready`, `quiet-host`, `gpu-window
 
 **2026-12-16: Phase 6 complete. Phase 7 on TP2.** Use [packed Engram](../evidence/e55/repeat/README.md) as the control for the remaining Flash-1214 TP2 performance experiments where supported. Set `ENGRAM_PACKED_DIR` in all arms unless testing storage itself. The [original checkpoint reader](../evidence/e54/README.md#qualified-tp2-default) stays the no-build launcher default. Retain 1017 for rollback.
 
-**Next: E59 CPU handoff on packed el8.** [E58 helped four streams but missed single-stream and quality targets](../evidence/e58/README.md#starting-from-el8). Measure export and exposed CPU wait on both ranks, including deferred work. Test skipping empty handoffs before splitting the workers. Tune and freeze TP2 before serving on three cards. Our SGLang path cannot split 64 heads evenly three ways. [Hyperflare uses a different layout](RESEARCH.md#hyperflare-on-two-and-three-cards), so test it as a separate engine. Hardware selection stays independent of `PROFILE=qualified` / `developer` and the context ladder. No automatic promotion based on card count.
+**Now: [E58d–h](../evidence/e58/protocol.md#does-the-loss-miss-change-finished-work) before E59.** Does faster four-stream placement finish more correct tasks? Compare the exact map that missed the loss limit, a two-pair alternative and packed el8. Separate frozen-map quality from the cost of learning and returning to one stream. Keep el8 until a candidate qualifies.
+
+Next, E59 measures export and exposed CPU wait on both ranks, including deferred work. Test skipping empty handoffs before splitting the workers. Tune and freeze TP2 before serving on three cards. Our SGLang path cannot split 64 heads evenly three ways. [Hyperflare uses a different layout](RESEARCH.md#hyperflare-on-two-and-three-cards), so test it as a separate engine. Hardware selection stays independent of `PROFILE=qualified` / `developer` and the context ladder. No automatic promotion based on card count.
 
 | Phase | Deliverable and exit decision |
 |---|---|
@@ -43,7 +45,7 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 | E55g | [Adaptive workload-aware prefetch](../README.md#adaptive-workload-aware-prefetch) | T6.3g | done | [Full-queue TTFT −1.34% / −1.30% vs 5% target.](../evidence/e55/adaptive/README.md) | Leave early reads off. Test the partial-load pauses in E60. |
 | E56 | Routing and static placement | T6.4 | done | [Unseen code CPU routes: el8 12.44%, balanced 6.30%, blend 7.72%. Math: 10.94%, 21.23%, 11.43%.](../evidence/e56/README.md) | Keep el8. Replay alone cannot establish speed. |
 | E57 | Static two-card coding map | T7.1 | done | [Balanced gained 24.0–24.7% at fixed C4. Both candidates missed the NLL gate and took longer on HumanEval.](../evidence/e57/README.md) | Keep el8. No coding preset. |
-| E58 | Runtime placement | T7.2 | done | [Fresh C4 +11.0% / +5.4% over el8. Neither C1 policy qualified. Counting decoded rows exposed a C4 quality miss.](../evidence/e58/README.md#starting-from-el8) | Keep el8. Revisit bounded C4 changes in E65, not as a default. |
+| E58 | Runtime placement | T7.2 | partial | [Fresh C4 +11.0% / +5.4% over el8. Neither C1 policy qualified. Counting decoded rows exposed a C4 quality miss.](../evidence/e58/README.md#starting-from-el8) | Test practical impact before E59. No launcher change. |
 | E59 | CPU handoff and rank ownership | T7.3 | gpu-window | — | Split only residual work |
 | E60 | Mixed-load scheduling and CPU/GPU kernels | T7.4 | gpu-window | — | Isolate 5.27 s stream pauses and measure end-to-end gains. |
 | E61 | DSpark K=2 | T7.5 | gpu-window | — | Opt-in C1 or off |

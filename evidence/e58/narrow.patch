@@ -1,0 +1,40 @@
+diff --git a/python/sglang/srt/layers/moe/e58.py b/python/sglang/srt/layers/moe/e58.py
+index e9e7bee..62c4c9c 100644
+--- a/python/sglang/srt/layers/moe/e58.py
++++ b/python/sglang/srt/layers/moe/e58.py
+@@ -124,7 +124,7 @@ def before_replay():
+         last_rows = rows
+         start = time.perf_counter()
+         now = verify()[:, :384].copy()
+-        proposals = plan(now-previous, slots, prior, perm, margin)
++        proposals = plan(now-previous, slots, prior, perm, margin, limit=2 if mode == 'narrow4' else 4)
+         agree(proposals)
+         pending = [] if mode.startswith('track') else proposals
+         previous = now
+@@ -163,7 +163,7 @@ def on_flush():
+     command, = commands
+     if stream.tp_rank == 0:
+         Path('/tmp/e58-'+command).unlink()
+-    if command in ('track4', 'rows4'):
++    if command in ('track4', 'rows4', 'narrow4'):
+         assert mode is None and not history and not pending and (slots == np.arange(384)).all()
+         window, margin, last_rows = 1024, 16, 0
+         if stage is None:
+diff --git a/python/sglang/srt/layers/moe/e58_policy.py b/python/sglang/srt/layers/moe/e58_policy.py
+index 69732cd..7297557 100644
+--- a/python/sglang/srt/layers/moe/e58_policy.py
++++ b/python/sglang/srt/layers/moe/e58_policy.py
+@@ -14,11 +14,11 @@ def proposals(mask, counts, prior, limit, margin):
+     return layer, promote[layer, pair], evict[layer, pair]
+
+
+-def plan(counts, slots, prior, perm, margin=16):
++def plan(counts, slots, prior, perm, margin=16, limit=4):
+     # Router IDs are fixed at el8 load order. Rank in checkpoint order,
+     # then translate back to router IDs (never to mutable slot numbers).
+     logical = perm.argsort(axis=1)
+     rows = np.arange(len(perm))[:, None]
+     gpu = slots[rows, logical] < 219
+-    layer, hot, cold = proposals(gpu, counts[rows, logical], prior, 4, margin)
++    layer, hot, cold = proposals(gpu, counts[rows, logical], prior, limit, margin)
+     return list(zip(layer.tolist(), logical[layer, hot].tolist(), logical[layer, cold].tolist()))

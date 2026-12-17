@@ -152,4 +152,10 @@ To reproduce, apply [rows.patch](rows.patch) after `active.patch` and `fresh.pat
 
 Across the six follow-up launches, both ranks agreed throughout. All eight adaptive arms restored all 65,653 corpus scores and 1,280 decode IDs and log probabilities exactly. Peak sampled temperature during timed traffic was 87.50 °C with no thermal slowdown samples or kernel alerts. The JSONL records per-card busy power, temperature and free memory for each timed arm, not full-context stress.
 
-**Decision:** no candidate passed the [fresh-session criteria](protocol.md#fresh-placement-under-load), so none advanced to completed-task, long-context or soak qualification. Keep packed el8 as the E59 control. Test the lower two-pair limit under sustained C4 and the cost of returning to el8 at C1 in [E65](../../plan/EXPERIMENTS.md#p6p10-protocols). No user setting changes.
+**Initial decision:** no candidate passed the [fresh-session criteria](protocol.md#fresh-placement-under-load). Keep el8 while [E58d–h](protocol.md#does-the-loss-miss-change-finished-work) tests the practical impact before E59.
+
+## What a loss miss means for coding
+
+The four-pair result corresponds to **0.214% higher perplexity** on eight repository texts. It does not predict a percentage of broken programs. Loss increased on seven of eight texts. The token-weighted increase was +0.001849 on six prose files and +0.004063 on two source files. Removing one text at a time gave +0.001545 to +0.002794. Three of eight omissions put the mean below +0.002. That sensitivity check does not change either promotion limit.
+
+The [task comparison](protocol.md#does-the-loss-miss-change-finished-work) preserves the original HumanEval score. A [secondary check](helpers.py) restores the prompt's helper functions on the four affected problems. For example, the test for `decode_shift` calls `encode_shift`, but the scorer replaces the prompt when the model returns a complete function. With the supplied helper back, E57 el8 passes task 50, tying blend at 161 instead of trailing it by one. No other E57 outcome changed. Compare which tasks changed, not just the totals.
