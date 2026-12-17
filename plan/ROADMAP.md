@@ -56,7 +56,7 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 | E62 | Fallback: third-card cost model and worker | T8.1 | decision | — | Fit and break-even if needed |
 | E63 | Fallback: three-card placement and ladder | T8.2 | decision | — | Independently qualify TP2 + worker |
 | E64 | Cross-profile optimization | T9.1 | gpu-window | — | Backport or specialize |
-| E65 | Effort and agent quality | T9.2 | gpu-window | — | Quality per minute |
+| E65 | Effort, agent quality and [one adaptive policy](EXPERIMENTS.md#one-policy-for-queued-reads-and-expert-swaps) | T9.2 / T9.2a | gpu-window | — | Test coordination only where early reads and swaps compete. No workload presets. |
 | E66 | Alternative engines and upstream | T9.3 | ready | — | Isolate replacement candidates |
 | E67 | Clean deployment and rollback | T10.1 | gpu-window | — | Ship only reproducible profiles |
 

@@ -216,6 +216,7 @@ Work top to bottom. [Protocols](EXPERIMENTS.md#dual-profile-experiments) define 
 | T8.2 | E63: integrate and qualify TP2 + worker as a distinct topology. | E62 break-even; no silent fallback or native TP3 claim. |
 | T9.1 | E64: tune both, reprofile after each win. | Independent baselines. |
 | T9.2 | E65: T3.54 / T3.55 client mapping and coding comparison. | Same tasks on each profile. |
+| T9.2a | E65: [coordinate queued reads and expert swaps](EXPERIMENTS.md#one-policy-for-queued-reads-and-expert-swaps) without workload presets. | After E58h, E60 and T9.2. Show overlap first. Compare verified tasks/hour against each simpler arm. |
 | T9.3 | E66: T3.7 / #1 and newer SGLang comparison; revisit T3.51 only on reproduction. | Separate builds; no changes to qualified images. |
 | T10.1 | E67: clean-room reproduction, downgrade drill, release docs, T3.16i and T3.45 review. | No history rewrite or artifact deletion without separate approval. |
 
