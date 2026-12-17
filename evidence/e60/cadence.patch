@@ -1,0 +1,27 @@
+diff --git a/python/sglang/srt/managers/scheduler.py b/python/sglang/srt/managers/scheduler.py
+index bdf167674..f1ab22fa3 100644
+--- a/python/sglang/srt/managers/scheduler.py
++++ b/python/sglang/srt/managers/scheduler.py
+@@ -1263,6 +1263,7 @@ class Scheduler(
+         self.chunked_prefill_size = get_schedule().chunked_prefill_size
+         self.prefill_decode_interval = get_schedule().prefill_decode_interval
+         self._prefill_decode_interval_remaining = 0
++        self._e60_decode = (0, 0)
+         uses_transformers_backend = (
+             get_resolved_model_impl(self.model_config) == ModelImpl.TRANSFORMERS
+         )
+@@ -4178,6 +4179,14 @@ class Scheduler(
+     ) -> Union[GenerationBatchResult, EmbeddingBatchResult]:
+         """Run a batch."""
+         self.forward_ct += 1
++        # E60 diagnostic: observe intervening decode without logging every token.
++        if batch.forward_mode.is_decode():
++            self._e60_decode = (self.forward_ct, len(batch.reqs))
++        elif batch.forward_mode.is_extend():
++            for req in batch.reqs:
++                if len(req.origin_input_ids) > 8192:
++                    logger.info("E60 %d %d %d %d %d", time.time_ns(), len(req.origin_input_ids),
++                                self.forward_ct, *self._e60_decode)
+         batch.forward_iter = self.forward_ct
+         batch.launch_ts = time.monotonic()
+         batch.after_idle_gap = self._sched_idled

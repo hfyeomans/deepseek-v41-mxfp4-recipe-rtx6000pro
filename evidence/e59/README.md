@@ -81,4 +81,77 @@ Between those controls, a separate [Pair timeline](pair-timing.json) used the sa
 | 1 | 2.20 ms | 1.81 ms | 3.99 ms | 15.85 ms | 15.80 ms |
 | 4 | 2.31 ms | 8.78 ms | 11.17 ms | 26.72 ms | 26.26 ms |
 
-**Keep stock.** The timeline did not show shorter steps. The two profiles used separate launches, and mixed requests can take different routes. Both widths still exceed the 1.5 ms trigger. Next compare one 16-worker pool with two eight-worker pools on separate chiplets using the same saved inputs, expert IDs and weights. Charge both submissions and the slower finish. Retest promising dispatch changes on identical routes before attributing the client gain to CPU savings.
+The timeline did not show shorter steps. The two profiles used separate launches, and mixed requests can take different routes. Both widths exceeded the 1.5 ms trigger for testing split ownership.
+
+## One pool beat two on every recorded step
+
+**Keep the 16-worker pool.** [E59b](ownership.py) replayed the same 56 steps per width through the real 1214 CPU experts. Each step covers all 40 layers. These are CPU path times, **not** extra time on top of GPU work. Each cell is the median of the 56 step medians after one warmup pass and five timed passes. The second pair reversed launch order.
+
+| Streams | First pair: 16 → 8 + 8 | Second pair: 8 + 8 → 16 | Split penalty, ratio of medians |
+|---|---:|---:|---:|
+| 1 | 5.71 → 7.84 ms | 7.82 → 5.69 ms | +37.34% / +37.55% |
+| 4 | 22.17 → 23.88 ms | 24.24 → 22.90 ms | +7.70% / +5.85% |
+
+The single pool reproduced all 57,344,000 recorded BF16 values. The split gave cores 0–7 compact experts 0–82 and cores 8–15 experts 83–164. Each process held only its own weights. We verified all worker affinities before and after replay. Rank 0 timed both submissions through the slower required finish at each layer, including the shared-memory handshake. Both processes could leave one deferred job pending except at the final layer. This excludes GPU transfers, GPU overlap and the final addition. It does not test two live TP ranks.
+
+Both split launches produced identical output hashes, but 272/2,240 C1 and 744/2,240 C4 layer outputs differed from stock. Relative L2 error was 0.049% / 0.272%. The largest C4 change was −688 to −692, one BF16 increment at that magnitude. Running the two halves serially on the original 16-worker pool with unchanged IDs and adding the BF16 partials reproduced **both split hashes**. That isolates the effect of rounding partial sums here. It doesn't measure model quality. The timing loss alone rules out a rank-local serve on this partition.
+
+## Faster row execution exposed a kernel opportunity
+
+[E59c](graph.py) first captured the transfers, CPU callbacks and waits for all 40 layers on GPU 0. It used the same rebuilt extension, inputs, pinned buffers and tasks across modes. Each graph replay used a different recorded step. Six measured passes followed one warmup, alternating forward and reverse order. The timing excludes routing, attention, GPU experts and collectives. All three modes reproduced the recorded outputs.
+
+| CUDA graph, ms per 40 layers | Two callbacks | Paired | Paired, skip empty jobs |
+|---|---:|---:|---:|
+| 1 stream | 6.383 | 6.335 | 6.244 |
+| 4 streams | 22.923 | 22.973 | 22.675 |
+
+Pairing alone took 0.050 ms **longer** at C4. This test cannot explain the earlier client gain. Neither shortcut earns a default change.
+
+We then removed CUDA and compared how KT handles the four rows of each job. Every arm got the active row list and cleared outputs for free. Each kept the D4 split and waited for all required work. The six passes used the same alternating order as the callback test.
+
+| C4 CPU policy | Median ms | Elements different from stock, out of 45,875,200 |
+|---|---:|---:|
+| Keep grouped calls for every nonempty job | 22.542 | 0 |
+| Use the single-row path only for jobs with one active row | 21.623 | 5,035 |
+| Submit each active row separately | 20.874 | 25,059 |
+
+Individual rows saved 7.4% but changed arithmetic. The source explains why grouping by expert alone isn't enough. For this batch size KT's `fp4_mat_vec_kgroup` loops over rows and decodes the weights inside that loop. The single-row path uses a different unpacker and permutes activations, changing which BF16 values the CPU pairs in its dot products. Rather than change the batch or the sums, test a faster unpacker in the grouped path.
+
+## Ordered unpacking cut four-stream replay time by 11%
+
+The [experiment patch](ordered.patch) widens each packed byte into one 32-bit lane. A shift and OR put the high nibble at the start of the second 16-bit word. A duplicated 16-entry lookup table lets one AVX-512 word permutation decode both halves in their original order, including signed zero. It leaves scales, activations, dot-product pairs, summation order and the existing C1 fast path alone. All 256 packed byte values in each of 16 positions matched the scalar BF16 bit patterns (8,192 checks).
+
+Both arms used the two original callbacks in fresh processes. We compared the paired-callback build in plain mode to that same build plus ordered unpacking. The [timings and output hashes](replay.jsonl) use six passes after one warmup. Take the median for each recorded step, then the median over steps. Percentages compare those medians.
+
+| Streams | First pair: original → ordered | Second pair: ordered → original | Ordered time change |
+|---|---:|---:|---:|
+| 1 | 6.479 → 6.489 ms | 6.462 → 6.386 ms | +0.16% / +1.20% |
+| 4 | 22.493 → 20.064 ms | 19.815 → 22.445 ms | −10.80% / −11.72% |
+
+All 56 four-stream step medians fell in both orders. Taking the percentage change **per step** first gives a median reduction of 8.49% / 8.86%. Every output matched the recording in every pass. These are timings for the isolated CPU path inside a CUDA graph. A live TP2 serve can hide some of the savings behind other work. Test that separately before changing the recipe.
+
+### Reproduce the fixed-route comparisons
+
+Use the rank-0 captures above with the same 1214 snapshot, map and overlay. The recipe image needs GPU 0 visible even for CPU timing because KT pins its CPU mask. Set `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1`. Mount the model cache entry at `/model`, shared Hub blobs at `/blobs` if linked, `config` at `/config`, `results/e59/routes` at `/routes` and `evidence/e59` at `/bench`, all read-only. Mount an empty writable directory at `/out` and reuse it across runs. On `PYTHONPATH`, expose the overlay's `kt_*.py` files under `sglang/srt/layers/moe/` as namespace packages without package initializers. Use 2 GiB of shared memory and a quiet host with cores 0–7 and 8–15 on separate chiplets.
+
+1. In separate recipe containers run `python /bench/ownership.py single single1`, then `split split1`, `split split2`, `single single2`. Run under `timeout 600` so a lost peer cannot leave the other process spinning. Each launch loads 165 experts per layer in total, about 136 GiB of packed weights.
+2. In the E59a callback image run `python /bench/graph.py` without arguments. This checks both split hashes independently and runs the callback and row comparisons. `plain`, `pair`, `skip` are CUDA timings. `group`, `sparse`, `rows` are CPU timings. Compare only within a group.
+3. Run [the lane check](check-unpack.sh) with `bash evidence/e59/check-unpack.sh <KT-source-root>` before and after applying `ordered.patch` to the E59a source. Rebuild only the AVX512 BF16 extension.
+4. Run `python /bench/graph.py baseline1`, then `ordered1`, `ordered2`, `baseline2` in fresh containers, using the new extension only for `ordered*`. The argument names the result, **not** the loaded kernel. Check the extension hashes in the records. Each `ms` array contains timed passes in recording order, not independent workload samples.
+
+## Live throughput missed the repeatability target
+
+**Keep the original kernel.** Ordered unpacking improved C4 wall throughput by **0.37% / 7.56%**. Only the second comparison cleared 5%. The candidate finished 3/8 then 8/8 matched batches faster. C1 wall fell 0.81% / 1.41% and C1 p95 gaps rose 2.59% / 2.92%. Two launch pairs cannot separate a small change from launch variation.
+
+| Launch | C1 wall | C4 wall | C1 / C4 decode | C1 / C4 p95 gap (ms) | C1 / C4 short TTFT (ms) |
+|---|---:|---:|---:|---:|---:|
+| Ordered 1 | 60.68 | 139.94 | 62.44 / 147.44 | 18.10 / 34.91 | 212 / 571 |
+| Original 1 | 61.17 | 139.42 | 63.33 / 145.41 | 17.64 / 34.75 | 230 / 628 |
+| Original 2 | 61.14 | 135.97 | 63.31 / 142.22 | 17.71 / 37.31 | 230 / 649 |
+| Ordered 2 | 60.28 | 146.26 | 62.22 / 156.23 | 18.23 / 34.67 | 221 / 548 |
+
+**A separate lead:** C4 median time to first token fell 9.19% / 15.52%. All 16 matched C4 batches had lower within-batch median TTFT. The table uses the median over individual requests. These prompts had **32–57 input tokens**. This exploratory result says nothing about 16K/32K prefill. [E60](../../plan/EXPERIMENTS.md#dual-profile-experiments) will check short requests separately.
+
+For [these launches](ordered.jsonl), use recipe `a79fd89`, overlay `396feb892`, packed el8 and `EXTRA_DOCKER_ENV=E59_MODE=plain` throughout. Use the same extensions as in the last replay (`base` original, `lut` ordered). Run the E59a checks, then [traffic.py](../e58/traffic.py) with the timeline off, eight batches per width, 448 tokens per stream. No extra warmup or discarded batches. The output hashes matched in 8/8 C1 requests in both pairs, but only 8/32 and 16/32 mixed C4 requests. The two ordered launches themselves matched only 8/32 at C4. They did not replay fixed routes.
+
+All four launches matched every fixed greedy ID and log probability and all 65,653 corpus scores. Same-prompt C2–4 checks passed. No kernel alerts or sampled thermal slowdowns. Minimum free VRAM was 3,168 / 3,177 MiB. The host swapped pages in but none out during timed traffic. We stopped before the wider qualification suite. No E59 change carries into the E60 scheduling control.

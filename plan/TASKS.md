@@ -206,9 +206,11 @@ Work top to bottom. [Protocols](EXPERIMENTS.md#dual-profile-experiments) define 
 | T7.2g | E58g: vary concurrency, cancel and recover. Stress and soak viable candidates. | Verify intermediate states and rollback. |
 | T7.2h | E58h: [no promotion](../evidence/e58/README.md#correct-programs-per-hour-rose-in-both-orders). Auto missed both routing and post-code loss targets. | T7.2d–h complete. Carry packed el8 into E59. |
 | T7.3a | E59: [rank timing, paired callbacks and empty jobs](../evidence/e59/README.md). | Screen complete. Keep stock. |
-| T7.3b | E59: compare 16 workers vs 8 + 8 on separate chiplets using captured C1/C4 inputs. Verify affinity, reduction order, output and elapsed time before a rank-local serve. | Residual >1.5 ms at both widths. Preserve the weight budget and D4 deferral. |
-| T7.3c | E59: check grouped CPU work against the current MXFP4 implementation. Recheck callback pairing on fixed routes if competitive. | Require served step savings and common gates before E60 inherits a change. |
-| T7.4 | E60: isolate [partial-load stream pauses](../evidence/e55/adaptive/README.md#a-free-slot-exposed-a-multi-second-pause), then profile remaining CPU/GPU hot paths, TK.3b and kernel candidates. | Best static or dynamic control. |
+| T7.3b | E59: [16 vs 8 + 8 workers](../evidence/e59/README.md#one-pool-beat-two-on-every-recorded-step). | Complete. Keep one pool. The slower split does not warrant a rank-local serve. |
+| T7.3c | E59: [fixed-route callback and batching replay](../evidence/e59/README.md#faster-row-execution-exposed-a-kernel-opportunity). | Complete. Keep grouped calls and test the exact unpacker. |
+| T7.3d | E59: [ordered unpacking with plain callbacks](../evidence/e59/README.md#live-throughput-missed-the-repeatability-target). | Complete. Only one order cleared 5% C4. Keep stock. |
+| T7.4a | E60: isolate [partial-load stream pauses](../evidence/e60/README.md) with packed el8. | Verify decode between chunks, client gaps and TTFT. |
+| T7.4b | E60: replicate the short TTFT signal independently. Profile remaining CPU/GPU hot paths, TK.3b and kernel candidates. | Keep short prompts separate from 16K/32K. Require served gains. |
 | T7.5 | E61: retest DSpark separately and record the strongest qualified SGLang + KT control. | Finish T7.1–4. A negative speculation result keeps drafts off. |
 | T7.6 | E68: test a separate Hyperflare TP2 offload build against that control. Freeze the winning two-card recipe, ladder and rollback instructions. | After T7.5. Retain the control if blocked, inconclusive or slower. |
 | T8.0a | E69: verify native Hyperflare TP3 fit and all-expert residency without speculation. | Frozen T7.6 result. Monitor power and temperature from the first run at 300 W/card. |

@@ -54,7 +54,11 @@ The other three runs used 1214 before patch 0062. The 64K × 4 override sets `CO
 
 [E58e–h automatic placement](../evidence/e58/README.md#automatic-placement-won-at-four-streams-and-carried-over-to-one) improved correct programs per generation hour **24.75% / 20.46%**, including learning and rollback. Both arms passed 161/164 with helpers. Four-stream wall throughput increased 19.39% / 12.21%, but the following single stream slowed 2.35% / 3.49%. CPU routes exceeded 8% and post-code loss rose 0.002432 nats/token. No launcher change.
 
-[E59 paired callbacks](../evidence/e59/README.md#skipping-empty-jobs-did-not-beat-pairing-consistently) delivered **140.32 / 138.52 tok/s** at four streams versus 133.50 / 127.41 stock on 448-token mixed requests. C4 p95 gaps fell about 10% in both orders. Skipping empty jobs added no repeatable benefit. The separate timeline showed no shorter steps. Keep stock pending fixed-route tests.
+[E59 paired callbacks](../evidence/e59/README.md#skipping-empty-jobs-did-not-beat-pairing-consistently) delivered **140.32 / 138.52 tok/s** at four streams versus 133.50 / 127.41 stock on 448-token mixed requests. C4 p95 gaps fell about 10% in both orders. Skipping empty jobs added no repeatable benefit. Neither the separate timeline nor the fixed-route C4 replay showed shorter steps with pairing alone.
+
+[E59 fixed-route replay](../evidence/e59/README.md#ordered-unpacking-cut-four-stream-replay-time-by-11) found one 16-worker pool faster than two eight-worker pools. Ordered MXFP4 unpacking reduced four-stream CPU-path time **10.80% / 11.72%** with the original callbacks. Single-stream time rose 0.16% / 1.20%. These isolated CUDA graph timings do not measure server throughput.
+
+[E59d live TP2](../evidence/e59/README.md#live-throughput-missed-the-repeatability-target) changed C1 wall by **−0.81% / −1.41%** and C4 wall by **+0.37% / +7.56%**. Keep the original kernel. C4 median TTFT fell 628 → 571 ms and 649 → 548 ms on 32–57-token prompts. This is a lead for short requests only.
 
 <!-- generated: python3 scripts/benchmarks_headline.py markdown -->
 
