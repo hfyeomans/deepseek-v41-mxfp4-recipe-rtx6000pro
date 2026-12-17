@@ -1,0 +1,69 @@
+diff --git a/python/sglang/srt/layers/moe/e58.py b/python/sglang/srt/layers/moe/e58.py
+index 7c6e5d9..8a64381 100644
+--- a/python/sglang/srt/layers/moe/e58.py
++++ b/python/sglang/srt/layers/moe/e58.py
+@@ -121,10 +121,10 @@ def before_replay():
+     if mode is None:
+         return
+-    if steps and steps % 1022 == 0:
++    if steps and steps % window == 0:
+         start = time.perf_counter()
+         now = verify()[:, :384].copy()
+-        proposals = plan(now-previous, slots, prior, perm)
++        proposals = plan(now-previous, slots, prior, perm, margin)
+         agree(proposals)
+-        pending = proposals if mode == 'adapt' else []
++        pending = [] if mode.startswith('track') else proposals
+         previous = now
+         planning_ms += 1000 * (time.perf_counter()-start)
+@@ -147,4 +147,5 @@ def after_replay(bs):
+ def on_flush():
+     global mode, previous, steps, rows, planning_ms, moving_ms, prior, perm, inverse, stage
++    global window, margin
+     stream = layers[0][0].streamer
+     assert stream.tp_size == 2 and set(layers) == set(range(40))
+@@ -153,5 +154,5 @@ def on_flush():
+     if mode:
+         counts = verify()
+-        stats = dict(mode=mode, steps=steps, rows=rows, cpu=int(counts[:, 384].sum()),
++        stats = dict(mode=mode, window=window, margin=margin, steps=steps, rows=rows, cpu=int(counts[:, 384].sum()),
+                      static=int(counts[:, 219:384].sum()), moves=len(history),
+                      planning_ms=planning_ms, moving_ms=moving_ms, rank=stream.tp_rank)
+@@ -162,6 +163,7 @@ def on_flush():
+     if stream.tp_rank == 0:
+         Path('/tmp/e58-'+command).unlink()
+-    if command in ('track', 'adapt'):
+-        assert mode is None and not history and (slots == np.arange(384)).all()
++    if command in ('track4', 'adapt4', 'track1', 'adapt1', 'fast1'):
++        assert mode is None and not history and not pending and (slots == np.arange(384)).all()
++        window, margin = (128, 6) if command == 'fast1' else (1022, 16)
+         if stage is None:
+             with np.load('/tmp/el8.npz') as calibration:
+@@ -178,7 +180,7 @@ def on_flush():
+         steps = rows = planning_ms = moving_ms = 0
+         verify()
+-    elif command in ('freeze', 'freeze2'):
+-        assert mode == ('track' if command == 'freeze' else 'adapt')
+-        assert steps > 6*1022 and bool(history) == (mode == 'adapt')
++    elif command == 'freeze':
++        assert mode and steps >= 3584 and rows == 3584 * int(mode[-1])
++        assert bool(history) != mode.startswith('track')
+         pending.clear()
+         mode = None
+diff --git a/python/sglang/srt/layers/moe/e58_policy.py b/python/sglang/srt/layers/moe/e58_policy.py
+index 9b6aa50..69732cd 100644
+--- a/python/sglang/srt/layers/moe/e58_policy.py
++++ b/python/sglang/srt/layers/moe/e58_policy.py
+@@ -15,5 +15,5 @@ def proposals(mask, counts, prior, limit, margin):
+
+
+-def plan(counts, slots, prior, perm):
++def plan(counts, slots, prior, perm, margin=16):
+     # Router IDs are fixed at el8 load order. Rank in checkpoint order,
+     # then translate back to router IDs (never to mutable slot numbers).
+@@ -21,4 +21,4 @@ def plan(counts, slots, prior, perm):
+     rows = np.arange(len(perm))[:, None]
+     gpu = slots[rows, logical] < 219
+-    layer, hot, cold = proposals(gpu, counts[rows, logical], prior, 4, 16)
++    layer, hot, cold = proposals(gpu, counts[rows, logical], prior, 4, margin)
+     return list(zip(layer.tolist(), logical[layer, hot].tolist(), logical[layer, cold].tolist()))

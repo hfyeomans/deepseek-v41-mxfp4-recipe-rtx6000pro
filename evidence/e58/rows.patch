@@ -1,0 +1,33 @@
+diff --git a/python/sglang/srt/layers/moe/e58.py b/python/sglang/srt/layers/moe/e58.py
+index 8a64381..e9e7bee 100644
+--- a/python/sglang/srt/layers/moe/e58.py
++++ b/python/sglang/srt/layers/moe/e58.py
+@@ -118,8 +118,9 @@ def verify():
+ @torch.no_grad()
+ def before_replay():
+-    global previous, pending, planning_ms, moving_ms
++    global previous, pending, planning_ms, moving_ms, last_rows
+     if mode is None:
+         return
+-    if steps and steps % window == 0:
++    if rows - last_rows >= window:
++        last_rows = rows
+         start = time.perf_counter()
+         now = verify()[:, :384].copy()
+@@ -147,5 +148,5 @@ def after_replay(bs):
+ def on_flush():
+     global mode, previous, steps, rows, planning_ms, moving_ms, prior, perm, inverse, stage
+-    global window, margin
++    global window, margin, last_rows
+     stream = layers[0][0].streamer
+     assert stream.tp_size == 2 and set(layers) == set(range(40))
+@@ -163,7 +164,7 @@ def on_flush():
+     if stream.tp_rank == 0:
+         Path('/tmp/e58-'+command).unlink()
+-    if command in ('track4', 'adapt4', 'track1', 'adapt1', 'fast1'):
++    if command in ('track4', 'rows4'):
+         assert mode is None and not history and not pending and (slots == np.arange(384)).all()
+-        window, margin = (128, 6) if command == 'fast1' else (1022, 16)
++        window, margin, last_rows = 1024, 16, 0
+         if stage is None:
+             with np.load('/tmp/el8.npz') as calibration:
