@@ -48,8 +48,11 @@ GPU_BUCKETS = LAYER_BUCKETS + ("engram_break", "other_gpu")
 
 
 def load(paths):
-    steps, ticks = [], []
+    by_key = defaultdict(list)
+    periods = defaultdict(list)
+    counts = defaultdict(int)
     for p in paths:
+        steps, ticks = [], []
         with open(p) as fh:
             for line in fh:
                 line = line.strip()
@@ -57,7 +60,22 @@ def load(paths):
                     continue
                 rec = json.loads(line)
                 (steps if rec.get("t") == "step" else ticks).append(rec)
-    return steps, ticks
+        if not steps:
+            continue
+        # Only samples carry a rank. Ticks belong to that file's clock, and
+        # a sampled replay synchronizes before the next tick starts.
+        rank, = {s["rank"] for s in steps}
+        sampled = {(s["key"], s["n"]) for s in steps}
+        for s in steps:
+            by_key[rank, s["key"]].append(s)
+        for t in ticks:
+            counts[rank, t["key"]] += 1
+        for a, b in zip(ticks, ticks[1:]):
+            if a["key"] != b["key"] or a["n"] + 1 != b["n"]:
+                continue
+            if (a["key"], a["n"]) not in sampled:
+                periods[rank, a["key"]].append((b["t0_ns"] - a["t0_ns"]) / 1e6)
+    return by_key, periods, counts
 
 
 def step_buckets(rec: dict) -> dict:
@@ -103,17 +121,7 @@ def main() -> int:
     ap.add_argument("--md", type=Path, help="write the summary as Markdown here")
     args = ap.parse_args()
 
-    steps, ticks = load(args.files)
-    by_key = defaultdict(list)
-    for rec in steps:
-        by_key[(rec["rank"], rec["key"])].append(rec)
-    periods = defaultdict(list)
-    last = {}
-    for t in sorted(ticks, key=lambda r: (r["key"], r["n"])):
-        k = t["key"]
-        if k in last and t["n"] == last[k]["n"] + 1:
-            periods[k].append((t["t0_ns"] - last[k]["t0_ns"]) / 1e6)
-        last[k] = t
+    by_key, periods, counts = load(args.files)
 
     summary = {"keys": {}, "tolerance": args.tolerance}
     md = ["# KT timeline report", ""]
@@ -125,7 +133,7 @@ def main() -> int:
         bs = [step_buckets(r) for r in recs]
         med = {k: median([b[k] for b in bs]) for k in bs[0]}
         event_err = max(median([abs(b["_span_err"]) for b in bs]), median([b["_layer_err"] for b in bs]))
-        period = median(periods.get(key, []))
+        period = median(periods[rank, key])
         if period != period:  # no unsampled ticks (e.g. SAMPLE=1): fall back to the synced host step
             period = med["_host_step_ms"]
             period_source = "host_step (no unsampled ticks)"
@@ -166,7 +174,7 @@ def main() -> int:
             "rank": rank,
             "key": key,
             "sampled_steps": len(recs),
-            "all_replays": len([t for t in ticks if t["key"] == key]),
+            "all_replays": counts[rank, key],
             "median_buckets_ms": {k: med[k] for k in GPU_BUCKETS + ("between_replays",)},
             "step_ms": period,
             "step_source": period_source,

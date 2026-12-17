@@ -261,12 +261,40 @@ def test_report_script_reproduces_buckets():
     check(len(e["layers"]) == 2 and e["breaks"][0]["name"] == "engram", "report keeps per-layer rows and break names")
 
 
+def test_report_keeps_rank_clocks_separate():
+    steps, ticks = read_records()
+    paths = []
+    for rank, period in enumerate((8, 9)):
+        path = os.path.join(TMP, f"clock-{rank}.jsonl")
+        paths.append(path)
+        with open(path, "w") as f:
+            for tick in ticks[:4]:
+                # Recording steps 0 and 2 adds a sync to the following interval.
+                n = tick["n"]
+                ms = rank * 100 + n * period + 30 * ((n > 0) + (n > 2))
+                print(json.dumps(dict(tick, t0_ns=ms * 1_000_000)), file=f)
+            for step in steps:
+                print(json.dumps(dict(step, rank=rank)), file=f)
+    report = os.environ.get("KT_TIMELINE_REPORT", "/t/kt-timeline-report.py")
+    output = os.path.join(TMP, "clocks.json")
+    r = subprocess.run([sys.executable, report, *paths, "--skip", "0", "--min-steps", "1", "--json", output],
+                       capture_output=True, text=True)
+    check(r.returncode == 2, "only rank 1 misses the identity tolerance")
+    with open(output) as f:
+        keys = json.load(f)["keys"]
+    for rank, expected in enumerate((8, 9)):
+        entry = keys[f"rank{rank}/decode:1"]
+        check(entry["all_replays"] == 4, f"rank {rank} has four local ticks")
+        check(entry["step_ms"] == expected, f"rank {rank} period {expected} ms, got {entry['step_ms']}")
+
+
 def main():
     tl = test_bucket_math_matches_scripted_clock()
     test_sampling_schedule(tl)
     test_dump_gating(tl)
     test_kt_sync_forward_order_still_matches_mirror()
     test_report_script_reproduces_buckets()
+    test_report_keeps_rank_clocks_separate()
     print(f"\n{len(FAILURES)} failed checks")
     return 1 if FAILURES else 0
 
