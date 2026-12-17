@@ -1,6 +1,6 @@
 # E58: move one pair at a time
 
-**Keep el8 in the launcher.** [Live placement](#automatic-placement-under-load) beat tracking alone by 23–32% with four streams after learning on single requests. With one stream it barely changed throughput and still sent 10.44% of routes to the CPU. Both runs reversed all 965 swaps exactly on the test corpus and decode probes.
+**Keep el8 in the launcher.** [Starting from el8](#starting-from-el8), four streams gained 5.4–11.0% over the unmodified server. One stream saw no repeatable gain. Counting decoded tokens instead of scheduler steps helped four streams learn earlier, but a frozen map exceeded both quality limits. No policy qualified across workloads.
 
 ## Fewer moves beat chasing every hot expert
 
@@ -113,4 +113,43 @@ We [replayed the same E56 routes](cold.py) at C1, using 448 steps per task. Star
 
 The initial 128/2 policy moved a pair at every eligible step. A follow-up sweep of even margins 4–14 found **128/6** the lowest-movement option below 8% across fresh sessions. It improved all four families in aggregate but missed 8% in one session (8.41%). It still moved 3.7× as many pairs as 1,022/16. [All 13 results](cold.jsonl) reuse the same traces. Reproduce with `PYTHONPATH=.:scripts python3 evidence/e58/cold.py results/e56/a` in the CPU-only recipe image.
 
-**Next:** start C4 directly from el8 with 1,022/16. Test 128/6 against 1,022/16 and tracking at fresh C1 before spending that many fences at higher concurrency. Keep the first window in the clock. Require a wall win, lower CPU share and no tail regression before testing completed coding tasks, fixed batches and the common gates. Keep el8 if no policy qualifies.
+## Starting from el8
+
+Both [launch pairs](fresh.jsonl) used the same 448-token requests as before. This time each width started with the original map, empty route counters and no queued moves. We reversed the entire order, including the two independent unmodified launches. The table includes first-token latency and all planning, transfers and fences during the eight timed batches. Rates are total output tokens divided by summed batch seconds.
+
+| Pair A / B | Wall tok/s | CPU routes | p95 gap, ms | Max gap, ms | Pairs moved per launch |
+|---|---:|---:|---:|---:|---:|
+| C4 el8 | 141.12 / 138.87 | uninstrumented | 33.81 / 34.75 | 87.85 / 87.11 | 0 |
+| C4 tracking | 132.83 / 129.17 | 12.82% / 12.77% | 36.07 / 39.04 | 88.47 / 101.82 | 0 |
+| C4 1,022/16 | **156.59 / 146.40** | 9.67% / 9.81% | 32.93 / 33.74 | 77.70 / 96.96 | 480 |
+| C1 el8 | 61.11 / 61.26 | uninstrumented | 17.73 / 17.65 | 35.81 / 35.64 | 0 |
+| C1 tracking | 61.08 / 61.10 | 12.48% / 12.48% | 17.88 / 17.98 | 36.41 / 37.01 | 0 |
+| C1 1,022/16 | 61.60 / 60.46 | 10.44% / 10.44% | 17.34 / 17.88 | 35.91 / 35.40 | 471 |
+| C1 128/6 | 60.59 / 60.07 | 8.20% / 8.20% | 17.80 / 18.22 | 38.07 / 39.96 | 1,800 |
+
+**Four streams benefited even without earlier requests.** The adaptive arm beat unmodified el8 in 14/16 batches, by 11.0% and 5.4% overall. It beat tracking by 17.9% and 13.3%. Tracking alone lost 5.9% and 7.0% against unmodified el8, the opposite direction from the earlier comparison. Use contemporaneous controls. The final maps passed the loss check (ΔNLL +0.001086 / +0.000744, cluster z −1.20 / −0.59). Neither run cleared the 8% CPU goal. The maximum gap also grew in B.
+
+**One stream rejected both policies.** At 1,022/16, throughput moved +0.8% / −1.3%. Both final maps scored +0.002305 nats/token (z −1.58), above the +0.002 limit. At 128/6, loss passed at +0.000129 (z −0.06), but the extra 1,329 exchanges per run bought no wall improvement. Both were slower than el8. This is why scoring only the final map after a long mixed session can miss an earlier loss.
+
+To reproduce the [fresh protocol](protocol.md#fresh-placement-under-load), apply [fresh.patch](fresh.patch) after `active.patch`. Recipe `fc2b3f2`, experimental overlay `94b2c8f`, production control `396feb892`. Use the marker names `track4`, `adapt4`, `track1`, `adapt1`, `fast1` in the specified order, then reverse. End each with `freeze`, score, and use `restore` and both identity checks after each adaptive arm.
+
+## Count the tokens that reached the router
+
+At full C4, a 1,022-step window collects 4,088 observations per layer before it can act. A 1,024-row window takes 256 full steps. It can change placement during the first batch while retaining the same gain threshold of 16 and four-pair layer limit.
+
+[Aligning four E56 traces](width.py) produced a median 9.01% CPU share on the original clock versus 6.82% with the new one. All 17 orderings fell below 8% on the new clock, at a median 1,445 exchanges. A two-pair layer limit also cleared 8% at a median 7.58% and 970 exchanges. [These are synthetic batches](width.jsonl), not independent live tests. Run `PYTHONPATH=.:scripts python3 evidence/e58/width.py results/e56/a` in the CPU-only image.
+
+We tested the four-pair limit on two new [live C4 launches](rows.jsonl), reversing the order. Both arms now plan every 1,024 decoded rows. The control discards the proposals. These percentages isolate moves against tracking, not against the production launcher.
+
+| Pair A / B | Wall tok/s | CPU routes | p95 gap, ms | Max gap, ms |
+|---|---:|---:|---:|---:|
+| Tracking | 126.78 / 138.24 | 12.50% / 13.14% | 37.68 / 34.96 | 102.60 / 88.36 |
+| Moving | **161.57 / 163.88** | **7.05% / 7.05%** | 30.10 / 30.35 | 77.23 / 76.27 |
+
+**Reject for quality.** Moving won all 16 batches (+27.4% / +18.5% overall) and reduced p95 gaps by 20.1% / 13.2%. Both launches made 1,464 exchanges and gave the same frozen-map result: ΔNLL +0.002138 vs +0.002 allowed, cluster z −2.38 vs an absolute limit of 2. Repeating the same score verifies reproducibility, not generalization. It does not tell us how many coding tasks would fail.
+
+To reproduce, apply [rows.patch](rows.patch) after `active.patch` and `fresh.patch` on `396feb892`. Use `track4` then `rows4`, reversing on the second launch. Recipe `dc9020d`, experimental overlay `838791c`. The patch accepts only these test commands plus `freeze` and `restore`.
+
+Across the six follow-up launches, both ranks agreed throughout. All eight adaptive arms restored all 65,653 corpus scores and 1,280 decode IDs and log probabilities exactly. Peak sampled temperature during timed traffic was 87.50 °C with no thermal slowdown samples or kernel alerts. The JSONL records per-card busy power, temperature and free memory for each timed arm, not full-context stress.
+
+**Decision:** no candidate passed the [fresh-session criteria](protocol.md#fresh-placement-under-load), so none advanced to completed-task, long-context or soak qualification. Keep packed el8 as the E59 control. Test the lower two-pair limit under sustained C4 and the cost of returning to el8 at C1 in [E65](../../plan/EXPERIMENTS.md#p6p10-protocols). No user setting changes.

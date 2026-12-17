@@ -214,6 +214,8 @@ Why here: "honest statistics" is in the goal. Every claim in `docs/BENCHMARKS.md
 
 **Flushing the prefix cache does not reset a learned expert map.** In both [E58 runs](../evidence/e58/README.md#automatic-placement-under-load), the first four-agent batch inherited 471 swaps from the single-agent requests. No weights moved during that batch. Of its 430,080 expert selections, 38,858 went to the CPU. The original map would have sent 60,343 of those same selections there. To measure four agents starting fresh, reset the map, pending moves and route history too.
 
+**Score the map at workload transitions.** After C1 alone, [E58's 471 swaps](../evidence/e58/README.md#starting-from-el8) raised loss by 0.002305 nats/token in both runs. The same policy passed when we scored only after C1 followed by C4. A final check can miss a bad intermediate placement. More frequent moves also cut C1 CPU share from 10.44% to 8.20% without improving wall time. Measure the wait that actually disappears before paying to move more weights.
+
 | Topic | ★ | Read | Look at here |
 |---|---|---|---|
 | Decode tok/s from `usage` counts, excluding TTFT; prefill tok/s; warm-up; repeated trials; medians not means | ★ | `scripts/bench-decode.py` docstring and `test-openai-client.py` | — |
