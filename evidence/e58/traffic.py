@@ -39,10 +39,10 @@ def request(family, index):
                 rate=r.decode_tps(), gaps=r.stream_gaps_ms)
 
 
-def main(path):
+def main(path, widths=(1, 4)):
     report = {'runs': [], 'summary': {}}
     stamp_or_exit(report, path, 'e58/traffic.py')
-    for c in (1, 4):
+    for c in widths:
         runs = []
         for i in range(8):
             flush(URL)
@@ -62,4 +62,9 @@ def main(path):
 
 
 if __name__ == '__main__':
-    main(Path(sys.argv[1]))
+    if len(sys.argv) == 2:
+        main(Path(sys.argv[1]))
+    elif len(sys.argv) == 3 and sys.argv[2] in ('1', '4'):
+        main(Path(sys.argv[1]), (int(sys.argv[2]),))
+    else:
+        sys.exit('usage: traffic.py OUTPUT.json [1|4]')

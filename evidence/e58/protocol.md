@@ -47,3 +47,9 @@ Pair A runs 1 → 2 → 3. Pair B reverses the arms, 3 → 2 → 1. Both keep C1
 ### Does a fresh map have time to learn?
 
 After the active screen, use [cold.py](cold.py) on the hashed E56 routes to separate history from width at C1. Take the first 448 decode steps of each alternating task. Compare four independent eight-task sessions starting from el8 to carrying one map and its pending moves over the same 32 tasks. Keep four proposals per layer, one move per step. Compare 1,022/511/256/128 steps with margin 16 and again with the margin scaled to window length. Report CPU share, per-family reversals and movement cost in pairs, including the first window. This reuses old traces to diagnose timing, not to qualify a new policy.
+
+## Fresh placement under load
+
+Run the same fixtures one width at a time (`traffic.py OUTPUT.json 4` or `1`). Start every arm on el8 with empty counters and pending moves. Pair A: unmodified C4 then C1, then on a separate launch tracking C4, 1,022/16 C4, tracking C1, 1,022/16 C1 and 128/6 C1. Pair B: reverse the entire order with fresh launches. Keep the four-pair layer limit, one move per replay and all other settings fixed. Include the first 448-token batch. Report wall rates, route share, p95 and max gaps by width and launch, including comparisons against tracking. Do not pool C1 and C4.
+
+Freeze each adaptive arm for a separate corpus check, restore and verify el8 scores and decode probes before another arm. Stop on failed identity, disagreement, hardware or service errors. Report a loss even if another arm wins. A 5% wall gain over el8 in both pairs, improvement over tracking, <8% CPU routes, no tail regression and the existing loss limits are necessary before advancing a candidate to completed tasks and common qualification. A faster C4 cannot compensate for a C1 loss.
