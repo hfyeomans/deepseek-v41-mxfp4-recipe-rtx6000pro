@@ -1,0 +1,106 @@
+--- a/kt-kernel/cpu_backend/cpuinfer.h
++++ b/kt-kernel/cpu_backend/cpuinfer.h
+@@ -12,6 +12,7 @@
+
+ #include <atomic>
+ #include <condition_variable>
++#include <deque>
+ #include <functional>
+ #include <mutex>
+ #include <queue>
+@@ -32,6 +33,7 @@
+
+ #include "./vendors/vendor.h"
+ #include "llama.cpp/ggml-impl.h"
++#include "decode_pair.h"
+ #include "task_queue.h"
+ #include "worker_pool.h"
+
+@@ -103,6 +105,29 @@
+     size_t allow_n_pending;
+   };
+
++  using Task = std::pair<intptr_t, intptr_t>;
++  struct CapturedPair {
++    DecodePair pair;
++    Task tasks[2];
++    SyncArgs sync;
++    intptr_t stream;
++  };
++  std::deque<CapturedPair> pairs;
++  CapturedPair* capturing = nullptr;
++
++  void submit_decode_pair(intptr_t stream, Task immediate, Task deferred, intptr_t ids, intptr_t later_ids,
++                          intptr_t output, intptr_t next, int slots, size_t bytes, bool incremental, bool skip) {
++    if (capturing) throw std::logic_error("unmatched KT pair submit");
++    pairs.push_back({{(int64_t*)ids, (int64_t*)later_ids, (void*)output, (void*)next, slots, bytes, incremental, skip},
++                     {immediate, deferred}, {this, 0}, stream});
++    capturing = &pairs.back();
++    auto status = cudaLaunchHostFunc((cudaStream_t)stream, [](void* data) {
++      auto* p = static_cast<CapturedPair*>(data);
++      p->sync.allow_n_pending = p->pair.run([&](int i) { p->sync.cpuinfer->submit(p->tasks[i]); });
++    }, capturing);
++    if (status != cudaSuccess) throw std::runtime_error("KT pair submit capture failed");
++  }
++
+   static void sync_(void* sync_args) {
+     SyncArgs* args = (SyncArgs*)sync_args;
+     args->cpuinfer->task_queue_->sync(args->allow_n_pending);
+@@ -117,8 +142,16 @@
+ #if defined(KTRANSFORMERS_USE_CUDA) || defined(KTRANSFORMERS_USE_CUDA_HOST_CALLBACKS) || \
+     defined(KTRANSFORMERS_USE_MUSA) || defined(KTRANSFORMERS_USE_ROCM) || defined(KTRANSFORMERS_USE_MACA) || \
+     defined(KTRANSFORMERS_USE_ASCEND_NPU)
+-    SyncArgs* args = new SyncArgs{this, allow_n_pending};
+-    cudaLaunchHostFunc((cudaStream_t)user_cuda_stream, (cudaHostFn_t)&sync_, (void*)args);
++    if (capturing) {
++      if (capturing->stream != user_cuda_stream || allow_n_pending != 1)
++        throw std::logic_error("KT pair requires matching deferred wait");
++      auto status = cudaLaunchHostFunc((cudaStream_t)user_cuda_stream, &sync_, &capturing->sync);
++      capturing = nullptr;
++      if (status != cudaSuccess) throw std::runtime_error("KT pair wait capture failed");
++    } else {
++      SyncArgs* args = new SyncArgs{this, allow_n_pending};
++      cudaLaunchHostFunc((cudaStream_t)user_cuda_stream, (cudaHostFn_t)&sync_, (void*)args);
++    }
+ #endif
+   }
+ #endif
+--- a/kt-kernel/ext_bindings.cpp
++++ b/kt-kernel/ext_bindings.cpp
+@@ -681,6 +681,7 @@
+       .def("sync_with_cuda_stream", &CPUInfer::sync_with_cuda_stream, py::arg("user_cuda_stream"),
+            py::arg("allow_n_pending") = 0)
+       .def("submit_with_cuda_stream", &CPUInfer::submit_with_cuda_stream)
++      .def("submit_decode_pair", &CPUInfer::submit_decode_pair)
+ #endif
+       ;
+
+--- /dev/null
++++ b/kt-kernel/cpu_backend/decode_pair.h
+@@ -0,0 +1,26 @@
++#pragma once
++#include <algorithm>
++#include <cstdint>
++#include <cstring>
++
++struct DecodePair {
++  const int64_t *current, *deferred;
++  void *output, *next;
++  int slots;
++  size_t bytes;
++  bool incremental, skip;
++
++  template<class Submit> bool run(Submit submit) const {
++    auto needed = [&](const int64_t* ids) {
++      return !skip || std::any_of(ids, ids + slots, [](int64_t id) { return id != -1; });
++    };
++    if (needed(current)) submit(0);
++    else if (!incremental) std::memset(output, 0, bytes);
++    // An inherited result belongs to output. Only the other slot can be
++    // cleared while the previous layer's deferred worker is still writing.
++    bool pending = needed(deferred);
++    if (pending) submit(1);
++    else std::memset(next, 0, bytes);
++    return pending;
++  }
++};

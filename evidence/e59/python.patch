@@ -1,0 +1,51 @@
+--- a/kt_kernel/experts_base.py
++++ b/kt_kernel/experts_base.py
+@@ -891,6 +891,14 @@
+             # finished first, else the CPU MoE reads a half-copied input.
+             _wait_device(hidden_states.device)
+
++        mode = os.environ.get("E59_MODE")
++        ids = immediate_experts_ids_cpu[current_slot]
++        pair = (
++            mode in ("skip", "pair") and not sync_submit and hidden_states.is_cuda
++            and self.max_deferred_experts_per_token == 4 and deferred_ids is not None
++            and ids.shape[1] == 6 and 1 <= ids.shape[0] <= 4
++            and torch.cuda.is_current_stream_capturing()
++        )
+         incremental = BaseMoEWrapper._layer_has_pending_deferred.get(self.layer_idx - 1, False)
+         immediate_task = self.moe.forward_task(
+             bsz_slot_tensor.data_ptr(),
+@@ -913,7 +921,7 @@
+             ):
+                 kt_kernel_ext.subscribe_ascend_stream(int(cuda_stream))
+             self.cpu_infer.submit(immediate_task)
+-        else:
++        elif not pair:
+             self.cpu_infer.submit_with_cuda_stream(cuda_stream, immediate_task)
+
+         BaseMoEWrapper._layer_has_pending_deferred[self.layer_idx] = False
+@@ -931,6 +939,19 @@
+             )
+             if sync_submit:
+                 self.cpu_infer.submit(deferred_task)
++            elif pair:
++                later = deferred_experts_ids_cpu[current_slot]
++                current, following = output_cpu[current_slot], output_cpu[next_slot]
++                assert current.data_ptr() != following.data_ptr() and KExpertsCPUBuffer.buffer_depth == 2
++                assert ids.shape == later.shape and ids.dtype == later.dtype == torch.long
++                assert current.shape == following.shape and current.dtype == following.dtype == torch.bfloat16
++                assert all(t.is_pinned() and t.is_contiguous() for t in (ids, later, current, following))
++                self.cpu_infer.submit_decode_pair(
++                    cuda_stream, immediate_task, deferred_task, ids.data_ptr(), later.data_ptr(),
++                    current.data_ptr(), following.data_ptr(), ids.numel(), current.numel() * current.element_size(),
++                    incremental, mode == "skip",
++                )
++                logger.warning("E59 capture mode=%s width=%d layer=%d", mode, ids.shape[0], self.layer_idx)
+             else:
+                 self.cpu_infer.submit_with_cuda_stream(cuda_stream, deferred_task)
+             BaseMoEWrapper._layer_has_pending_deferred[self.layer_idx] = True
+@@ -1070,4 +1091,3 @@
+         KExpertsCPUBuffer.capture_buffers.clear()
+         KExpertsCPUBuffer.temp_bs = 0
+         KExpertsCPUBuffer.temp_buffer = tuple()
+-

@@ -10,7 +10,7 @@ Status vocabulary (same as TASKS.md): `done`, `ready`, `quiet-host`, `gpu-window
 
 **2026-12-16: Phase 6 complete. Phase 7 on TP2.** Use [packed Engram](../evidence/e55/repeat/README.md) as the control for the remaining Flash-1214 TP2 performance experiments where supported. Set `ENGRAM_PACKED_DIR` in all arms unless testing storage itself. The [original checkpoint reader](../evidence/e54/README.md#qualified-tp2-default) stays the no-build launcher default. Retain 1017 for rollback.
 
-**Now: [E59 on packed el8](../evidence/e59/README.md).** Test skipping truly empty CPU handoffs at one stream. At four streams only 1.25% qualified, so target CPU work that still has to run. Measure the residual before splitting workers. Keep [automatic placement](../evidence/e58/README.md#automatic-placement-won-at-four-streams-and-carried-over-to-one) experimental.
+**Now: [E59 on packed el8](../evidence/e59/README.md).** Compare one 16-worker pool with two eight-worker pools on separate CPU chiplets. Pairing callback submissions improved client throughput in the first screen but left 3.99 / 11.17 ms of export plus wait. Keep stock el8 as the control and [automatic placement](../evidence/e58/README.md#automatic-placement-won-at-four-streams-and-carried-over-to-one) experimental.
 
 Tune and freeze TP2 before serving on three cards. Our SGLang path cannot split 64 heads evenly three ways. [Hyperflare uses a different layout](RESEARCH.md#hyperflare-on-two-and-three-cards), so test it as a separate engine. Hardware selection stays independent of `PROFILE=qualified` / `developer` and the context ladder. No automatic promotion based on card count.
 
@@ -46,7 +46,7 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 | E56 | Routing and static placement | T6.4 | done | [Unseen code CPU routes: el8 12.44%, balanced 6.30%, blend 7.72%. Math: 10.94%, 21.23%, 11.43%.](../evidence/e56/README.md) | Keep el8. Replay alone cannot establish speed. |
 | E57 | Static two-card coding map | T7.1 | done | [Balanced gained 24.0–24.7% at fixed C4. Both candidates missed the NLL gate and took longer on HumanEval.](../evidence/e57/README.md) | Keep el8. No coding preset. |
 | E58 | Runtime placement | T7.2 | done | [Auto: +24.75% / +20.46% correct programs/h, C1 after −2.35% / −3.49%. CPU routes 8.26% / 8.37%, post-code ΔNLL +0.002432.](../evidence/e58/README.md#automatic-placement-won-at-four-streams-and-carried-over-to-one) | Keep el8. Test recovery before E65 coordination. |
-| E59 | CPU handoff and rank ownership | T7.3 | partial | [Rank 0 export + exposed wait: 3.87 ms C1, 10.43 ms C4. Empty after deferral: 29.24% / 1.25%.](../evidence/e59/README.md) | Test skip parity and net savings, then measure residual work. |
+| E59 | CPU handoff and rank ownership | T7.3 | partial | [Pair vs stock: C4 wall +5.10% / +8.72%. Skipping empty jobs on top: +0.18% / −5.15%. No measured step saving.](../evidence/e59/README.md#skipping-empty-jobs-did-not-beat-pairing-consistently) | No promotion. Test CPU ownership at fixed worker count. |
 | E60 | Mixed-load scheduling and CPU/GPU kernels | T7.4 | gpu-window | — | Isolate 5.27 s stream pauses and measure end-to-end gains. |
 | E61 | DSpark K=2 | T7.5 | gpu-window | — | Opt-in C1 or off |
 | E68 | Hyperflare TP2 offload vs tuned SGLang + KT | T7.6 | gpu-window | — | Freeze TP2 independently |

@@ -205,7 +205,9 @@ Work top to bottom. [Protocols](EXPERIMENTS.md#dual-profile-experiments) define 
 | T7.2f | E58f: compare [correct tasks/hour](../evidence/e58/protocol.md#does-the-loss-miss-change-finished-work), changed failures, reasoning, tools and review completion. | Separate frozen and live results. A loss miss alone cannot stop diagnostics. |
 | T7.2g | E58g: vary concurrency, cancel and recover. Stress and soak viable candidates. | Verify intermediate states and rollback. |
 | T7.2h | E58h: [no promotion](../evidence/e58/README.md#correct-programs-per-hour-rose-in-both-orders). Auto missed both routing and post-code loss targets. | T7.2d–h complete. Carry packed el8 into E59. |
-| T7.3 | E59: reprofile T3.57, skip empty handoffs, then kt per-rank prototype if justified. | Independent of a live-swap win. |
+| T7.3a | E59: [rank timing, paired callbacks and empty jobs](../evidence/e59/README.md). | Screen complete. Keep stock. |
+| T7.3b | E59: compare 16 workers vs 8 + 8 on separate chiplets using captured C1/C4 inputs. Verify affinity, reduction order, output and elapsed time before a rank-local serve. | Residual >1.5 ms at both widths. Preserve the weight budget and D4 deferral. |
+| T7.3c | E59: check grouped CPU work against the current MXFP4 implementation. Recheck callback pairing on fixed routes if competitive. | Require served step savings and common gates before E60 inherits a change. |
 | T7.4 | E60: isolate [partial-load stream pauses](../evidence/e55/adaptive/README.md#a-free-slot-exposed-a-multi-second-pause), then profile remaining CPU/GPU hot paths, TK.3b and kernel candidates. | Best static or dynamic control. |
 | T7.5 | E61: retest DSpark separately and record the strongest qualified SGLang + KT control. | Finish T7.1–4. A negative speculation result keeps drafts off. |
 | T7.6 | E68: test a separate Hyperflare TP2 offload build against that control. Freeze the winning two-card recipe, ladder and rollback instructions. | After T7.5. Retain the control if blocked, inconclusive or slower. |
