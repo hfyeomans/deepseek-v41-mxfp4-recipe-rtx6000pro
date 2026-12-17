@@ -33,7 +33,9 @@ Both the original reader and packed Engram still [fetch the next chunk](evidence
 
 ### Adaptive expert placement
 
-The default `el8` map keeps 219 experts per layer on the GPUs and 165 on the CPU. [E58](evidence/e58/README.md#what-a-loss-miss-means-for-coding) tests exchanging frequently selected CPU experts for less-used GPU residents during generation. The router still picks six experts per token per layer. Changing where they run can change rounding and the answer.
+The default `el8` map keeps 219 experts per layer on the GPUs and 165 on the CPU. [E58](evidence/e58/README.md#automatic-placement-won-at-four-streams-and-carried-over-to-one) exchanged frequently selected CPU experts for less-used GPU residents during sustained four-stream generation. The router still picked six experts per token per layer. Changing where they ran changed some answers.
+
+**Experimental only.** Four streams produced 20–25% more correct HumanEval programs per hour, including rollback. Returning to one stream took three requests to restore the map. The CPU routing and post-code quality checks missed their targets.
 
 Prefetch decides **when to read** a prompt's rows. Placement decides **where to compute** each expert. [E65](plan/EXPERIMENTS.md#one-policy-for-queued-reads-and-expert-swaps) will test whether coordinating those decisions helps when a fifth prompt arrives. Neither experiment requires a workload preset or changes the launcher today.
 

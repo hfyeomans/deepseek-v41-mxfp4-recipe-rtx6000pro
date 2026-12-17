@@ -204,7 +204,7 @@ Work top to bottom. [Protocols](EXPERIMENTS.md#dual-profile-experiments) define 
 | T7.2e | E58e: activate only under sustained load. Test C1 → C4 → C1 and charge the full return to el8. | Include time waiting for the next stream. |
 | T7.2f | E58f: compare [correct tasks/hour](../evidence/e58/protocol.md#does-the-loss-miss-change-finished-work), changed failures, reasoning, tools and review completion. | Separate frozen and live results. A loss miss alone cannot stop diagnostics. |
 | T7.2g | E58g: vary concurrency, cancel and recover. Stress and soak viable candidates. | Verify intermediate states and rollback. |
-| T7.2h | E58h: record the qualification decision or the first disqualifying result. | Hand off the best qualified control to E59. |
+| T7.2h | E58h: [no promotion](../evidence/e58/README.md#correct-programs-per-hour-rose-in-both-orders). Auto missed both routing and post-code loss targets. | T7.2d–h complete. Carry packed el8 into E59. |
 | T7.3 | E59: reprofile T3.57, skip empty handoffs, then kt per-rank prototype if justified. | Independent of a live-swap win. |
 | T7.4 | E60: isolate [partial-load stream pauses](../evidence/e55/adaptive/README.md#a-free-slot-exposed-a-multi-second-pause), then profile remaining CPU/GPU hot paths, TK.3b and kernel candidates. | Best static or dynamic control. |
 | T7.5 | E61: retest DSpark separately and record the strongest qualified SGLang + KT control. | Finish T7.1–4. A negative speculation result keeps drafts off. |

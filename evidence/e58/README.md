@@ -1,6 +1,6 @@
 # E58: move one pair at a time
 
-**Keep el8 in the launcher.** [Starting from el8](#starting-from-el8), four streams gained 5.4–11.0% over the unmodified server. One stream saw no repeatable gain. Counting decoded tokens instead of scheduler steps helped four streams learn earlier, but a frozen map exceeded both quality limits. No policy qualified across workloads.
+**Keep el8 in the launcher.** [Automatic placement](#automatic-placement-won-at-four-streams-and-carried-over-to-one) completed 20–25% more correct HumanEval programs per generation hour at four streams, including rollback. It also changed which problems passed, missed the post-code loss and CPU routing targets, and slowed the return to one stream. No policy qualified across workloads.
 
 ## Fewer moves beat chasing every hot expert
 
@@ -185,3 +185,36 @@ Both el8 runs generated identical programs but differed by 14.66 s. With just tw
 All seven sessions passed tool checks and gave the six correct short final answers. [Independent implementation checks](open_tasks.py) passed all seven subarray answers and six LRU answers. The second el8 run exhausted 16,384 tokens with no LRU answer. This happened on the static control, so don't attribute every missing review to placement.
 
 Both ranks agreed and all five adaptations restored the original 65,653 scores and 1,280 decode IDs and log probabilities exactly. Timed samples peaked at 87.99 / 82.11 °C with no thermal slowdown. Busy median power ranged from 192.6–247.3 / 193.3–248.9 W. Fixed-length batches left at least 1,070 / 1,075 MiB free. This was not a context stress test.
+
+## Automatic placement won at four streams and carried over to one
+
+**E58e–h, 2026-12-17.** The [automatic trial](protocol.md#does-the-loss-miss-change-finished-work) moved experts only under sustained four-stream load. It won 14 of 16 matched four-stream batches, then lost 15 of 16 single-stream batches during and after recovery. The underlying map returned to el8 exactly. The first three answers during recovery still differed from the control in both runs.
+
+Recipe `9e38982`, packed Flash-1214 TP2. A ran automatic (`1dcb7219d`) then el8 (`396feb892`), B reversed the launches. Each phase used eight batches of 448 tokens per request. Wall rate includes time to first token. C4 counts all four streams together. Slashes separate A and B.
+
+| Traffic | el8 wall tok/s | Auto wall tok/s | Change | el8 p95 gap, ms | Auto p95 gap, ms |
+|---|---:|---:|---:|---:|---:|
+| C1 before | 59.70 / 61.38 | 61.09 / 61.34 | +2.34% / −0.06% | 19.32 / 17.63 | 17.67 / 17.68 |
+| C4 | 136.79 / 135.90 | 163.31 / 152.48 | +19.39% / +12.21% | 37.09 / 36.16 | 32.43 / 37.10 |
+| C1 after | 62.42 / 61.52 | 60.95 / 59.37 | −2.35% / −3.49% | 17.26 / 17.65 | 17.60 / 18.47 |
+
+**Learning cost matters.** CPU routes fell from 15.22% in the first batch to 7.27% / 7.39% across the remaining seven. Including that first batch gave **8.26% / 8.37%**, above the 8% target. Count each GPU's identical route stream once: subtract the CPU counter at row 3,584 from the one at 17,920 and divide by 14,336 rows × 40 layers × 6 routes.
+
+**Restoration takes several requests.** Before C4 there were no moves and all eight responses matched el8. During C4 the policy exchanged 965 / 967 pairs. Recovery waited 15 single-stream steps and undid one move per step: 433 by the first response, 881 by the second and all by the third. Only the last five response digests matched. All 65,653 scores matched *before* explicit restoration. That test says nothing about answers already generated on a changing map.
+
+### Correct programs per hour rose in both orders
+
+Each [live suite](automatic.jsonl) started from el8. For HumanEval, charge all generation time, including failed attempts and in-stream moves, plus the slower rank's residual restore. Exclude offline scoring and diagnostic probes. These are rates on the same 164 tasks, not independent hours of new work.
+
+| Policy | Raw passes | With helpers | Generation, s | Residual restore, s | Correct/h with helpers |
+|---|---:|---:|---:|---:|---:|
+| el8 | 160 / 160 | 161 / 161 | 279.17 / 288.42 | 0 / 0 | 2,076 / 2,010 |
+| Auto | 161 / 161 | 161 / 161 | 222.65 / 238.29 | 1.141 / 1.147 | 2,590 / 2,421 |
+
+**+24.75% / +20.46% correct programs per hour.** Auto generated slightly more tokens (30,495 vs 30,354). Both runs within each arm produced identical programs. Restoring the missing test helper fixed #50 on the controls. Auto recovered #32 but failed #140 by replacing one or two spaces before checking for three. Both missed #132 and #145. The equal totals give no evidence of a broad decline or of quality equivalence.
+
+Both automatic code runs hit the 1,024-move cap and reversed 16 moves during generation. With 1,008 outstanding, both frozen maps measured **+0.002432 nats/token** against a limit of +0.002, with cluster z −1.94 inside ±2. This measures the state after generation, not the loss of each intermediate answer. The reasoning runs undid all 464 / 404 moves automatically. All four launches passed tools and six short final answers. All subarray implementations passed: `live12` returned two Python blocks, so the extractor flagged ambiguity. Running [the same check](open_tasks.py) on each block separately passed both. Only `live11` returned a working LRU implementation. The other three exhausted 16,384 tokens without an answer.
+
+After disconnecting one stream at 512 tokens, the running count fell to three within 0.2 / 0.3 s on auto and 0.3 / 0.3 s on el8. All peers finished 2,048 tokens. Auto still held 81 / 82 moves after disconnect. Both ranks agreed and every explicit restore reproduced all scores and 1,280 decode IDs and log probabilities. C4 busy median power rose from 211–217 to 233–243 W per card (rounded). Across timed suites the cards peaked at 89.37 / 84.68 °C with no thermal slowdown samples. C4 fixed batches left at least 3,166 / 3,173 MiB free.
+
+**E58h: no promotion.** The C1 drops were under 5% but repeated. The full C4 routing and post-code loss checks failed independently. Skip full-context stress, retrieval and soak for this candidate. Use packed el8 for E59. For [E65](../../plan/EXPERIMENTS.md#one-policy-for-queued-reads-and-expert-swaps), first test whether placement can recover without changing answers for the next single user. A faster fifth prompt cannot fix inherited placement.
