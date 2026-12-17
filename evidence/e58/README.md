@@ -159,3 +159,29 @@ Across the six follow-up launches, both ranks agreed throughout. All eight adapt
 The four-pair result corresponds to **0.214% higher perplexity** on eight repository texts. It does not predict a percentage of broken programs. Loss increased on seven of eight texts. The token-weighted increase was +0.001849 on six prose files and +0.004063 on two source files. Removing one text at a time gave +0.001545 to +0.002794. Three of eight omissions put the mean below +0.002. That sensitivity check does not change either promotion limit.
 
 The [task comparison](protocol.md#does-the-loss-miss-change-finished-work) preserves the original HumanEval score. A [secondary check](helpers.py) restores the prompt's helper functions on the four affected problems. For example, the test for `decode_shift` calls `encode_shift`, but the scorer replaces the prompt when the model returns a complete function. With the supplied helper back, E57 el8 passes task 50, tying blend at 161 instead of trailing it by one. No other E57 outcome changed. Compare which tasks changed, not just the totals.
+
+### Four pairs improved completed work but changed which problems passed
+
+**E58d and frozen E58f, 2026-12-17.** On packed Flash-1214 TP2, both limits beat el8 in all 16 matched four-stream fixed-length batches. Only four pairs improved correct programs per generation hour in both orders. It also missed both loss limits in the second order. Neither frozen map qualifies a live policy.
+
+[Measurements](frozen.jsonl) from recipe `9e38982`, control `396feb892`, trial `ecb0f44`. Pair A ran el8, two, four. Pair B reversed that order. Each trial started on el8, learned during eight batches of four requests forcing 448 tokens each, then froze for the tests. The wall rate includes learning. The task rate covers generating all 164 solutions, including failures, without moving experts or charging rollback. Slashes separate A and B.
+
+| Pairs per layer | Wall tok/s | CPU routes | Moves | p95 gap, ms | ΔNLL, nats/token | Cluster z |
+|---|---:|---:|---:|---:|---:|---:|
+| el8 | 138.62 / 126.87 | uninstrumented | 0 | 34.69 / 37.39 | 0 | 0 |
+| Two | 159.80 / 166.78 | 7.95% / 7.82% | 956 / 973 | 29.97 / 29.87 | +0.001322 / +0.002344 | −1.23 / −2.14 |
+| Four | 160.04 / 157.65 | 7.08% / 7.32% | 1,423 / 1,485 | 30.28 / 31.66 | +0.001291 / +0.002252 | −0.98 / −3.31 |
+
+| Pairs | Raw passes | With helpers | Generation, s | Raw passes/h | With helpers/h | Change vs el8 with helpers |
+|---|---:|---:|---:|---:|---:|---:|
+| el8 | 160 / 160 | 161 / 161 | 287.15 / 301.81 | 2,006 / 1,909 | 2,018 / 1,920 | reference |
+| Two | 161 / 161 | 161 / 161 | 301.35 / 277.96 | 1,923 / 2,085 | 1,923 / 2,085 | −4.7% / +8.6% |
+| Four | 160 / 161 | 160 / 161 | 271.58 / 275.78 | 2,121 / 2,102 | 2,121 / 2,102 | +5.1% / +9.4% |
+
+Both el8 runs generated identical programs but differed by 14.66 s. With just two orders the first four-pair gain barely clears 5%. The only helper correction was #50 on both controls. After correction el8 missed #32, #132 and #145. Every standard adaptive run recovered #32 and lost #140. Four pairs also lost #160 in A. These are repeat observations of the same tasks, not independent estimates of coding ability.
+
+**The original near miss was a different state.** The two standard four-pair sessions differed from it on 65,149 and 65,147 scores. Giving one request an 8 ms lead per batch (`led4`) reproduced all 65,653 scores after 1,464 exchanges, including ΔNLL +0.002138 and z −2.38. Exclude this extra run from the speed comparison. It passed 160 with or without helpers, missing #32, #132, #140 and #145. The additional failure vs corrected el8 was real: `fix_spaces` consumed runs of one or two spaces before detecting three. This one example cannot establish a general loss-to-error conversion.
+
+All seven sessions passed tool checks and gave the six correct short final answers. [Independent implementation checks](open_tasks.py) passed all seven subarray answers and six LRU answers. The second el8 run exhausted 16,384 tokens with no LRU answer. This happened on the static control, so don't attribute every missing review to placement.
+
+Both ranks agreed and all five adaptations restored the original 65,653 scores and 1,280 decode IDs and log probabilities exactly. Timed samples peaked at 87.99 / 82.11 °C with no thermal slowdown. Busy median power ranged from 192.6–247.3 / 193.3–248.9 W. Fixed-length batches left at least 1,070 / 1,075 MiB free. This was not a context stress test.

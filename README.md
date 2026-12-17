@@ -31,6 +31,12 @@ The bytes are read from the shard headers of `deepseek-ai/DeepSeek-V4.1-Flash@db
 
 Both the original reader and packed Engram still [fetch the next chunk](evidence/e54/README.md) while the model processes the current one. You don’t need to enable that separately.
 
+### Adaptive expert placement
+
+The default `el8` map keeps 219 experts per layer on the GPUs and 165 on the CPU. [E58](evidence/e58/README.md#what-a-loss-miss-means-for-coding) tests exchanging frequently selected CPU experts for less-used GPU residents during generation. The router still picks six experts per token per layer. Changing where they run can change rounding and the answer.
+
+Prefetch decides **when to read** a prompt's rows. Placement decides **where to compute** each expert. [E65](plan/EXPERIMENTS.md#one-policy-for-queued-reads-and-expert-swaps) will test whether coordinating those decisions helps when a fifth prompt arrives. Neither experiment requires a workload preset or changes the launcher today.
+
 ### The 2-GPU plan: three tiers
 
 `scripts/feasibility-calc.py evidence/budget-upstream-bf16fp8.json --gpus 2,3,4 --layout hybrid-cpu`:
