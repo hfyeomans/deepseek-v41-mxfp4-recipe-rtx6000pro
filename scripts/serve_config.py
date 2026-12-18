@@ -223,9 +223,9 @@ REGISTRY: tuple[Knob, ...] = (
          sink=DIAGNOSTIC_ENV, evidence="evidence/e24-nan/"),
     # ---- speculative decoding -----------------------------------------------------------
     Knob("DSPARK", "flag", "0",
-         "DSPARK=1 adds the three MTP draft stages (--speculative-algorithm DSPARK). Off: E23 measured it a net "
-         "loss under the CPU-bound MoE; drafts cost ~3.85 GB per rank.", sink=SERVER_ARG,
-         evidence="evidence/e23-spec-decode/"),
+         "DSPARK=1 adds the three MTP draft stages (--speculative-algorithm DSPARK), about 3.85 GB per rank. "
+         "At 64K with 208 GPU experts, K=2 sped up solo coding but increased streaming gaps and slowed four clients.",
+         sink=SERVER_ARG, evidence="evidence/e23-spec-decode/, evidence/e61/"),
     Knob("DSPARK_K", "int", "5", "DSPARK block size; tested 1..5 (E23 R0-R3).", sink=SERVER_ARG,
          evidence="evidence/e23-spec-decode/"),
     Knob("NGRAM", "flag", "0",

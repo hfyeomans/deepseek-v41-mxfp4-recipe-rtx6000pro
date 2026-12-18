@@ -10,7 +10,7 @@ Status vocabulary (same as TASKS.md): `done`, `ready`, `quiet-host`, `gpu-window
 
 **2026-12-18: Phase 6 complete. Phase 7 on TP2.** Use [packed Engram](../evidence/e55/repeat/README.md) as the control for the remaining Flash-1214 TP2 performance experiments where supported. Set `ENGRAM_PACKED_DIR` in all arms unless testing storage itself. The [original checkpoint reader](../evidence/e54/README.md#qualified-tp2-default) stays the no-build launcher default. Retain 1017 for rollback.
 
-**T7.5: retest DSpark K=2 on TP2.** Keep the 1,024 cutoff, shipped kernels, static `el8`, plain callbacks and one 16-worker pool. [Restoring before prefill](../evidence/e58/README.md#e58l4-the-pages-came-back-but-the-fifth-caller-waited) recovered the queued answers but delayed three of four fifth requests by more than 5%. Neither E58l.5 nor E58k has a viable live candidate. Test speculation on a matched 64K × 4 fit before considering the 262K × 4 ladder.
+**T7.6: compare Hyperflare TP2 offload against SGLang + KT.** [The planner accepted the local 1214 checkpoint](RESEARCH.md#hyperflare-on-two-and-three-cards). Export and verify a two-card core, then test without drafts at 64K × 4. Retain packed `el8` 219/165, D4, 8,192-token chunks, the 1,024 cutoff, shipped kernels, plain callbacks and one 16-worker pool as the SGLang control. [K=2](../evidence/e61/README.md) won solo but lost at four streams. Test drafts separately on the selected engine.
 
 Tune and freeze TP2 before serving on three cards. Our SGLang path cannot split 64 heads evenly three ways. [Hyperflare uses a different layout](RESEARCH.md#hyperflare-on-two-and-three-cards), so test it as a separate engine. Hardware selection stays independent of `PROFILE=qualified` / `developer` and the context ladder. No automatic promotion based on card count.
 
@@ -71,8 +71,8 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 | E58l.4 | Cache-aware placement | T7.4j.4 | done | [Live35](../evidence/e58/README.md#e58l4-the-pages-came-back-but-the-fifth-caller-waited): 8/8 answers matched, but fresh fifth TTFT rose 11.3% / 25.1%. | Keep the clean-page rule for research. Reject blocking recovery. |
 | E58l.5 | Recovery-aware controller | T7.4j.5 | blocked | [Per-wave reset](../evidence/e58/README.md#e58l5-a-clean-boundary-costs-the-learned-placement): 9.80% CPU routes, 8.80% with faster decisions. Even perfect ranking at the original cadence missed 17/17. | No live build. Reopen for reuse across clean prefills or a different migration budget. |
 | E58k | Qualify one automatic policy | T7.4g | blocked | No live recovery pass at 262K × 4. | Reopen after E58l.5 or keep `el8` and proceed to E61. |
-| E61 | DSpark K=2 | T7.5 | gpu-window | — | Opt-in C1 or off |
-| E68 | Hyperflare TP2 offload vs tuned SGLang + KT | T7.6 | gpu-window | — | Select TP2 engine |
+| E61 | DSpark K=2 | T7.5 | done | [Mixed C1 +28.90% / +27.59%](../evidence/e61/README.md), p95 gaps more than doubled. C4 −26.64% in one pair. | Keep drafts off. Preserve the solo result for engine testing. |
+| E68 | Hyperflare TP2 offload vs tuned SGLang + KT | T7.6 | partial | [Offline plans](RESEARCH.md#hyperflare-on-two-and-three-cards) accepted target-only and dual graphs on the cached 1214. No live run yet. | Export, measure and select TP2 engine. |
 | E72a–f | Startup, priming and readiness | T7.7 | gpu-window | — | Freeze TP2 after runtime recheck |
 | E69 | Native Hyperflare TP3 without drafts | T8.0a | gpu-window | — | Verify residency, fit and where each rank waits |
 | E70 | Adaptive MTP-5 and Engram cache sweep | T8.0b | gpu-window | — | Keep only independent wins |
