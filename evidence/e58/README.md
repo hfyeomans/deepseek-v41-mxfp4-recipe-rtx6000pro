@@ -218,3 +218,206 @@ Both automatic code runs hit the 1,024-move cap and reversed 16 moves during gen
 After disconnecting one stream at 512 tokens, the running count fell to three within 0.2 / 0.3 s on auto and 0.3 / 0.3 s on el8. All peers finished 2,048 tokens. Auto still held 81 / 82 moves after disconnect. Both ranks agreed and every explicit restore reproduced all scores and 1,280 decode IDs and log probabilities. C4 busy median power rose from 211–217 to 233–243 W per card (rounded). Across timed suites the cards peaked at 89.37 / 84.68 °C with no thermal slowdown samples. C4 fixed batches left at least 3,166 / 3,173 MiB free.
 
 **E58h: no promotion.** The C1 drops were under 5% but repeated. The full C4 routing and post-code loss checks failed independently. Skip full-context stress, retrieval and soak for this candidate. Use packed el8 for E59. For [E65](../../plan/EXPERIMENTS.md#one-policy-for-queued-reads-and-expert-swaps), first test whether placement can recover without changing answers for the next single user. A faster fifth prompt cannot fix inherited placement.
+
+## Earlier learning reduces traffic but cannot make rollback free
+
+**E58i–j selection, not a live speedup.** Start counting when the batch fills. After 256 four-stream rows (64 steps), consider up to eight swaps per layer, take the best 80 overall, and move at most one pair per step. Repeat every 1,024 rows. With a cap of 768 swaps this beat the old policy on CPU routes, CPU-touched layers, swaps and required cross-tier returns in **all 17 orders**. No workload labels or prompt text enter the policy.
+
+| First C4 rows · candidates/layer · cap | First batch CPU | Full C4 CPU | Layers touching CPU per step | Swaps | Pairs crossing back |
+|---|---:|---:|---:|---:|---:|
+| 1,536 · 2 · 1,024 (old) | 11.79% | 7.80% | 32.63 | 975 | 693 |
+| 256 · 8 · 512 | 9.85% | 7.63% | 32.69 | 512 | 440 |
+| **256 · 8 · 768** | **9.85%** | **7.30%** | **32.03** | **768** | **616** |
+| 256 · 8 · 1,024 | 9.85% | 7.18% | 31.76 | 1,024 | 751 |
+
+Medians from [306 replays](recovery.jsonl): 18 policies × 17 orderings of the same 32 E56 requests, aligned into eight four-stream batches. Each batch contributes 430,080 routes. The [replay](recovery.py) verifies the earlier width control and inverts every swap. The 512 cap lost on CPU-touched layers in most orders. Moving from 768 to 1,024 bought only 0.12 percentage points for 135 extra cross-tier returns. Replaying the old policy gave 7.80% here but **8.26–8.37% live** on different traffic. Do not subtract that difference from a target or declare a pass.
+
+**A tiny reversible map cannot meet both targets on these traces.** At the old solo TTFT, blocking for 5% allows about 10.3 ms. Even with 114 GB/s one way, that covers 62 experts. With at most 62 displaced at any time, one move per step and 1,024 moves per burst, a perfect predictor still leaves **at least 8.34–8.38%** of routes on CPU across these orders. Removing the total cap weakens the bound to 7.91–7.95%, which proves neither success nor failure. See the [optimistic bounds](budget.jsonl) and [assumptions](protocol.md#protect-the-first-request-after-a-burst).
+
+The 768 candidate needs at least 616 × 18,800,640 bytes in each direction at the median, about **102 ms** at that same optimistic rate. Test recovery overlapping useful work. Count the first user's actual wait and verify el8 from the first output, including when the next request arrives without warning.
+
+### What the first solo prompt needs
+
+**Restoring only the experts the prompt uses still costs too much if it blocks prefill.** We replayed 24 other E56 requests against each of the 34 final maps above. For the early policy, even a perfect forecast of the shortest prompts requires **110–177 exchanges** with one copy of each expert and fixed capacity per layer. At 114 GB/s the median 135 would take at least 22 ms, over twice the 10.3 ms blocking allowance. That estimate assumes free local copies and full overlap between transfer directions.
+
+| Solo input | Requests | Minimum pairs at prefill | Whole cycles at prefill | Through decode 32 | Through decode 511 |
+|---|---:|---:|---:|---:|---:|
+| 31–50 tokens | 15 | 154 → 135 | 261 → 212 | 342 → 281 | 600 → 516 |
+| 166 tokens | 1 | 321 → 278 | 477 → 393 | 514 → 440 | 630 → 544 |
+| 971–1,854 tokens | 8 | 601.5 → 528 | 672 → 590 | 673.5 → 592 | 681.5 → 600 |
+
+Medians, old → early, over 17 orders crossed with each group's requests. [These projections](demand.jsonl) use fixed el8 routes, not new generations. The minimum counts opposite transfers in the same layer as one exchange where possible. The last three columns return an entire chain of swapped slots as soon as any member is needed. This preserves every assignment without predicting how to fill the remaining slots.
+
+The [layer overlap test](#the-first-solo-request-still-waits) checks this on live maps. A 31–50 token prompt needs only 212 of 616 pairs at prefill under whole-cycle recovery, but those routes become known one layer at a time. Streamed prefill reads the entire CPU arena even if the router uses only part of it.
+
+### Undo the permutation instead of replaying every move
+
+The [return planner](returns.py) reduced projected PCIe traffic by **19.79% (5.72 GB)** for the early policy and **28.98% (10.72 GB)** for the old policy. These are median paired reductions over the same [34 maps](returns.jsonl), counting both directions. The planner restored every expert ID to its exact starting slot and reached the minimum cross-tier exchange count in all 1,360 layer maps.
+
+The early policy still needs a median **766 total exchanges** compared with 768 in reverse order. It replaces some PCIe traffic with CPU and GPU copies. The replay checks IDs. [Live recovery](#fewer-transfers-made-recovery-faster) checks weights and elapsed time.
+
+### Spend the recovery budget where the model can hide it
+
+**Which layer moves matters even with the same total number of swaps.** A solo prompt needs layer 0 almost immediately. It can use layer 39 much later. The [deadline policy](deadline.py) rejects a swap if undoing it would make any subsequent layer late. Both arms use each expert at most once, so every pair can return directly. This differs from the 768-move controller, which can move an expert more than once.
+
+The [204 replays](deadline.jsonl) use **assumed** copy and prefill costs. Each row compares two policies across 17 orders of the same 32 requests. The last column counts orders with both <8% CPU routes and ≤10 ms modeled stall. Times are medians. Neither arm ran on GPUs.
+
+| Undo per pair · time per layer | Pairs | CPU routes, total cap → layer deadlines | Stall, ms | Both targets |
+|---|---:|---:|---:|---:|
+| 0.25 ms · 2.5 ms | 430 | 7.74% → 7.74% | 12.5 → 10 | 1 → 17 |
+| 0.25 ms · 5 ms | 768 | 7.21% → 7.21% | 8.5 → 8.5 | 17 → 17 |
+| 0.50 ms · 2.5 ms | 215 | 8.52% → 8.54% | 14.5 → 10 | 0 → 0 |
+| 0.50 ms · 5 ms | 410 | 7.76% → 7.77% | 18 → 10 | 0 → 17 |
+| 1.00 ms · 2.5 ms | 107 | 9.42% → 9.43% | 15 → 10 | 0 → 0 |
+| 1.00 ms · 5 ms | 205 | 8.59% → 8.60% | 21 → 10 | 0 → 0 |
+
+At 0.5 ms per pair and 5 ms per layer, moving a few choices to later layers made the difference in every order. At 1 ms per pair, **neither policy** moved enough experts. The live timing below supersedes these assumptions.
+
+## Earlier placement cut CPU traffic in both live comparisons
+
+[E58j, live14–17](restore.jsonl) compared two adaptive controllers on Flash-1214, packed TP2, 262K × 4. Launch order: early, previous, previous, early. Each ran eight solo requests before learning and eight batches of four 448-token replies. **Neither arm is static el8.** We changed the first window, shortlist and move cap together, so this does not isolate any one rule.
+
+| Metric | Previous → early, pair 1 | Previous → early, pair 2 |
+|---|---:|---:|
+| Solo wall tok/s before learning | 60.88 → 60.85 | 60.98 → 60.59 |
+| First C4 batch CPU routes | 15.22% → 12.42% | 15.22% → 12.42% |
+| All C4 CPU routes | 8.28% → 7.69% | 8.18% → 7.62% |
+| Moves / cross-tier pairs left | 977 / 696 → 768 / 597 | 956 / 672 → 768 / 623 |
+| C4 wall tok/s before restore | 149.08 → 167.95 | 163.67 → 155.62 |
+| C4 wall tok/s charging serial restore once | 147.38 → 166.25 | 161.68 → 154.16 |
+| C4 median TTFT / p95 gap, ms | 683 / 37.03 → 627 / 29.02 | 619 / 32.44 → 645 / 32.36 |
+| Frozen ΔNLL, nats/token | +0.002026 → −0.000328 | +0.000496 → −0.000649 |
+
+The early controller won all eight batches in the first comparison and lost all eight in the second. Both early frozen maps passed the corpus check; the first previous map missed both loss and cluster z limits. This does not measure code correctness or the next solo request. Restored scores and greedy probes matched. No promotion.
+
+### Fewer transfers made recovery faster
+
+[E58i, live13](restore.jsonl) replayed the same 970 moves. Ordering copies on one stream instead of fencing every swap cut drained restoration from 1.090 / 1.093 s to 0.937 / 0.937 s. Both ranks checked 1,583 touched slots each. This run hashed slots on first write, so exclude its generation time.
+
+On the two early maps, [live18–19](restore.jsonl) compared ordered reversal and compact repair twice each in opposite orders. Compact repair won all four comparisons. Median times fell **739 → 579 ms** and **740 → 606 ms**. The two repairs crossed PCIe 597 / 623 times instead of 768, plus 82 / 73 GPU-local and 77 / 64 CPU-local swaps. Both ranks restored exact bytes, routing tables, 65,653 corpus scores and the greedy decode probes.
+
+### The first solo request still waits
+
+[Live20–21](calibrated.jsonl) used both frozen maps in opposite orders. Each of 32 requests began with an empty cache and no recovery head start. The measured request includes invalidation on the changed maps. Both ranks finished each layer before either used it. Outputs matched for each prompt. Medians below are over four observations per cell.
+
+| Client TTFT | Static el8 | Ordered drain | Compact drain | Ordered repair during prefill |
+|---|---:|---:|---:|---:|
+| 36 tokens | 204 ms | 952 ms | 803 ms | 789 ms |
+| 1,097 tokens, streamed | 1,260 ms | 1,998 ms | 1,852 ms | 1,957 ms |
+
+Overlap still added **581 ms** on the short input (median paired difference). It lost to compact drain on the streamed input. These forced tests compare complete strategies; the overlap arm reverses history rather than compacting it. They do not test an automatic transition or cached prefixes.
+
+**Measured deadlines ruled out the current one-use controller.** [Calibration](calibrate.py) allowed 185 pairs by the final layer, none through layer 2, using only the first launch's short controls. Across 17 route orders the simple cap and deadline policy left median CPU shares of 8.73% and 8.85%. Deadlines reduced the worst modeled delay on the reverse launch's short inputs from a median 30.1 to 13.9 ms, still over 10 ms. Neither policy met both targets in any order. These are projections based on observed copy progress, not live runs of a 185-pair map.
+
+**A smarter ranking alone cannot meet these deadlines.** After the first 64 steps, give the controller [perfect knowledge](oracle.py), instant moves and no cost for evicting experts. With 185 one-use promotions and no intermediate deadlines, [all 17 replays](oracle.jsonl) could reach 7.937–7.962% CPU routes. With the same promotions constrained by layer deadlines, even that ideal controller left **8.028–8.052%** on CPU. The limit comes from which layers can return in time. This is a bound on this schedule, not on all adaptive placement.
+
+### Parallel transfers helped, but partial groups spent the savings
+
+We exchanged four independent pairs of real layer 3 experts on TP2. [Measured group times](grouped.jsonl) are medians of 60 exchanges per cell, taking the slower rank each time. Separate CUDA streams cut the time for four swaps by **10.7% / 11.4%** versus one stream. The isolated probe verified the restored bytes, route tables, CPU outputs and graph replay. The container could not bind NUMA memory in either order. No thermal slowdown samples. Exclude an initial probe that shadowed the input tensor before timing.
+
+| Transfer method | Four swaps, ms forward / reverse | Pairs allowed | CPU routes | Extra wait | Both targets |
+|---|---:|---:|---:|---:|---:|
+| One stream, separate swaps | 3.953 / 3.979 | 196 | 8.674% | 11.64 ms | 0/17 |
+| One batch | 3.913 / 3.878 | 198 | 8.668% | 10.12 ms | 0/17 |
+| One stream per pair | 3.532 / 3.526 | 220 | 8.534% | 14.72 ms | 0/17 |
+
+Only the four-swap column measures GPU time. [Replay](group-cost.jsonl) fits the forward four-pair rate to live20, then charges each layer in groups of four, two and one at the reverse rates. The last columns summarize the same 17 orders as before. Wait is the median of the worse of two live21 short deadlines per order. Parallel transfers admitted more swaps, but a lone pair cost 1.054 ms, not a quarter of 3.526 ms. The last few pairs in each layer overran the budget.
+
+### Pricing the next swap fixes the timing estimate, not the memory budget
+
+[Selective residency replay](spares.jsonl) keeps the gain ranking. Before each swap, [charge its marginal cost](spares.py) to every affected deadline. For example, a third pair costs a single transfer, but a fourth replaces a two-plus-one group with one four-pair group. If the swap would miss a deadline, keep a backup of the original instead, or reject the swap if the backup pool is full. The simulation grants **free recovery for every backup**. It does not allocate them. Medians and pass counts use the same 17 orders and two reverse clocks, not fresh traffic.
+
+| Backups across 40 layers | Allowed extra wait when choosing | Moves | CPU routes | Modeled wait | Both targets |
+|---|---:|---:|---:|---:|---:|
+| 0 | 10 ms | 213 | 8.584% | 8.91 ms | 0/17 |
+| 9 | 10 ms | 222 | 8.519% | 8.91 ms | 0/17 |
+| 165 | 10 ms | 378 | 7.856% | 8.91 ms | 16/17 |
+| 165 | 5 ms | 373 | 7.874% | 4.04 ms | 15/17 |
+| 174 | 10 ms | 387 | 7.823% | 8.91 ms | 17/17 |
+| 174 | 5 ms | 382 | 7.842% | 4.04 ms | 16/17 |
+
+The 174-backup result leaves only **0.045 ms** in the worst order at the 10 ms setting. Those copies would cost **1,560 MiB per GPU**. The [qualified stress run](../e55/repeat/README.md) dipped to 98 / 83 MiB free. Even nine copies would consume 80.7 MiB per card. There is one shared 165-slot staging area, but streamed prefill overwrites it. Borrowing those slots requires a safe handoff before the next prefill, including a queued arrival.
+
+Using copies **instead of all swaps** is a different proposal. Even with perfect knowledge after the first 64 steps, [179–182 one-use promotions](oracle.jsonl) are needed to get below 8% if the originals never move. Neither nine spare copies nor borrowing the staging set alone suffices. This bound does not cover a rotating cache.
+
+### Restoring the host copies dominates the blocking path
+
+The [isolated copy test](backup.jsonl) used synthetic bytes in the four resident tensor sizes, eight CPU threads per rank, two GPUs and no server. Each cell shows **median (p95) ms**, forward / reverse, taking the slower rank in each of 30 repetitions after three warmups. Both processes verified every byte. Neither launch recorded thermal slowdown. The power sampler saw no busy samples on one card in the first launch, so we checked the clock flags on **all** samples.
+
+| Backups | Four large GPU copies | Shuffled GPU slots | Shuffled GPU slots + contiguous host restore |
+|---|---:|---:|---:|
+| 9 | 0.13 (0.15) / 0.13 (0.13) | 0.16 (0.17) / 0.15 (0.16) | 2.89 (5.57) / 3.08 (5.00) |
+| 165 | 2.18 (2.21) / 2.16 (2.19) | 2.26 (2.28) / 2.27 (2.46) | 55.58 (57.27) / 55.59 (58.25) |
+| 174 | 2.28 (2.32) / 2.29 (2.31) | 2.40 (2.64) / 2.39 (2.40) | 58.68 (61.39) / 58.76 (61.34) |
+
+Do not block the first request on copying back the host arena. Even allowing CPU and GPU restores to overlap each other, 165 backups took over five times the 10 ms allowance. The GPU-only column excludes restoring host weights. These are **not** measured TTFT penalties.
+
+**The current buffers cannot double as backups.** [KT patch 0003](../../config/kt-kernel-patches/0003-weight-arena.patch) binds each CPU expert's gate, up and down weights to fixed slices of the host arena. An exchange writes the displaced GPU expert into the promoted expert's slice. Keeping the original there would make KT compute the wrong expert. In the overlay, `kt_prefill.py::_stage` reads all 165 host slices by stride and overwrites the shared GPU staging set. It can start before the router reaches that layer. Redirecting only the CPU kernel would leave streamed prefill reading stale weights.
+
+This is a code-path check, not a hardware limit. Reopen for a design that gives **both** readers the same version of each expert, drains pending CPU work before changing it and releases any borrowed storage before the first prefill copy. Budget the displaced weights and the handoff at 262K × 4. No spare staging or free host restore enters the result.
+
+### Idle time hides transfers but cannot recover a lost prefix
+
+[Live26–27](idle.jsonl), recipe `a79fd89`, isolated overlay `c8556ac`, packed Flash-1214 TP2. Each launch ran 20 two-wave trials on one of the frozen live14/17 maps, reversing arm order on the second launch. Four streams generated 48 tokens each, then the returning client requested 64. No harness flush between waves. **No learning or relearning** during these trials. Numbers are client TTFT in ms, forward / reverse, one observation per arm per launch (median across the four returning streams for C4).
+
+| Return after C4 | Static el8 | Static + reset only | Restore at arrival | Restore at idle if possible |
+|---|---:|---:|---:|---:|
+| 36 tokens, immediate | 214 / 233 | — | 783 / 834 | 814 / 828 |
+| 36 tokens, 250 ms | 219 / 193 | — | 798 / 808 | 534 / 585 |
+| 36 tokens, 2 s | 200 / 202 | — | 784 / 814 | 202 / 203 |
+| Four streams, immediate | 343 / 331 | — | 903 / 933 | 902 / 942 |
+| 8,192 + 59 tokens, immediate | 2,220 / 2,208 | 2,207 / 2,224 | 2,812 / 2,809 | 2,771 / 2,810 |
+| Repeated 927 tokens, 2 s | 507 / 508 | 2,246 / 2,208 | 2,817 / 2,837 | 2,241 / 2,251 |
+
+Both immediate short returns and C4 restarts reached admission before the scheduler's first idle callback. At 250 ms, recovery still finished 339 / 368 ms after the client sent the prompt. At 2 s it finished over 1.38 s **before** the send. The fresh short request then matched static latency, but static reused 768 prefix tokens on the repeated prompt. Every reset discarded them. Resetting unchanged el8 took under 1 ms inside the scheduler yet added **1.74 / 1.70 s** to that client's TTFT. A global flush is too expensive. Do not reuse KV computed under a changed placement without proving compatibility.
+
+**Both launches failed first-response identity.** Seven of 40 nonstatic return texts differed from their own launch's static control. All six repeated-prompt differences reproduced with a cache reset alone: the three reset paths produced the same text in both launches. The seventh was punctuation on the 8,251-token prompt in live27's on-arrival arm. Both punctuation variants also occurred on static el8 across launches. These fixed-length color-counting probes test identity, not task success: all arms initially reported 500 instead of 2,060 on the long prompt. All short and C4 restart texts matched. The repeated-prompt p95 token gap also rose from 19.18 to 26.79 ms in the second idle trial.
+
+Both ranks verified 1,310 / 1,347 touched slots and the original route tables after each return. All 65,653 final scores and greedy probes matched. Peak sampled temperature was 78.15 °C, peak power 242.31 W and no thermal slowdown or kernel alerts. Exclude two incomplete launches: live22 incorrectly required an idle tick before every admission; live24 stopped at a tail mismatch, prompting the reset-only control. A waiting request or a cancellation leaving a survivor is **not** a drained boundary and remains untested here.
+
+### Keeping clean pages helps repeats but misses queued work
+
+**Keep static `el8`.** With the [insert guard](prefix.patch), 12 of 16 returns matched the fixed control, versus 0 of 16 with a purge. The four misses all followed a queued fifth request. Even when the repeated answer matched, an immediate return waited **89 / 78 ms extra**. That exceeds the 5% limit in both orders.
+
+[Live30–31](prefix.jsonl), recipe `a79fd89`, isolated overlay `47462d0`, packed Flash-1214 TP2. Each [trial](protocol.md#protect-the-first-request-after-a-burst) starts on el8. All three arms rank the same first 64 four-stream steps. Fixed leaves the weights alone. Both moving arms stop inserting cache pages after the first move and restore at full drain. Purge also discards the clean pages. Each cell shows **client TTFT in ms**, forward / reverse, one observation per launch. Hits count reused input tokens on the return.
+
+| Returning prompt | Gap | Fixed | Purge | Keep | Hits fixed / keep |
+|---|---:|---:|---:|---:|---:|
+| Original, 927 tokens | 0 | 522 / 479 | 2,408 / 2,281 | 611 / 557 | 768 / 768 |
+| Original | 250 ms | 510 / 470 | 2,366 / 2,190 | 509 / 512 | 768 / 768 |
+| Original | 2 s | 514 / 493 | 2,383 / 2,239 | 495 / 494 | 768 / 768 |
+| Code, 870 tokens | 250 ms | 736 / 713 | 2,234 / 2,040 | 780 / 727 | 768 / 768 |
+| Code | 2 s | 778 / 760 | 2,221 / 2,082 | 778 / 761 | 768 / 768 |
+| Original after three cancellations | 250 ms | 473 / 512 | 2,380 / 2,375 | 509 / 514 | 768 / 768 |
+| Fifth, 1,183 tokens, shared start | 250 ms | 507 / 493 | 1,268 / 1,274 | 1,114 / 1,112 | 1,024 / 768 |
+| Fifth, 927 tokens, fresh start | 250 ms | 465 / 464 | 2,168 / 2,168 | 2,351 / 2,166 | 768 / 0 |
+
+The fifth prompt arrived with four streams active, 97 full steps and 33 swaps already made. Both ranks waited until the fifth finished. They restored 80 pairs about **164 ms before** the client repeated the prompt. The extra delay wasn't a late weight copy. The shared prompt could reuse the first three pages but couldn't publish its fourth. The unrelated prompt had no reusable pages. With three clients cancelled, the survivor ran 94 solo steps before the controller restored 34 pairs. No bulk reversal ran through a reader.
+
+The return hashes repeated across launches for all 24 combinations. During the initial waves only 15 of 34 streamed texts per moving arm matched fixed in each launch, including partial responses. These forced-length requests measure identity, **not** correctness or throughput. We charged one learning window per trial. No successive relearning or mixed-task qualification followed a failed return test.
+
+Both launches returned status 2 for the expected **identity failure**. Both checked all touched weights and tables, exactly matched 65,653 corpus scores and 1,280 greedy outputs before and after, and logged no kernel alerts, timed swap-outs or thermal slowdowns. Maximum sampled temperature was 77.79 °C and peak power was 223.2 W. The next CPU experiment compiled during the second server's startup, before measurements.
+
+Exclude live28–29. Rejoining words removed a newline, leaving 12 shared tokens. Restoring it gave 372, but even fixed got zero hits: the shared page fell outside the retained sliding window. The final input shares 812 tokens before templating. Server logs confirmed 768 actual hits on the fifth prompt's first admission in every shared trial.
+
+### Placement saves real CPU wait but cannot repay an immediate return
+
+**Both frozen maps cut exposed CPU wait in every matched batch.** The useful prediction is work **due** at a layer. With D4, count immediate CPU selections here and separately count the previous layer's deferred selections. An otherwise empty layer can still owe that previous result. Fit a linear cost with an intercept, clamp each layer to zero and sum at each step. No predictor ran in the server.
+
+On [56 earlier C4 samples](wait-cost.jsonl), training on one contiguous half and testing the other, mean absolute error per step fell from 1.86 / 2.22 ms using only current-layer selections to **1.06 / 1.01 ms**. Counting distinct experts due instead gave 2.92 / 2.29 ms. Fit on all 56 for the following out-of-sample test.
+
+[Live32](wait-live.jsonl), same pins as live30, timeline on. The [client](wait_live.py) ran four batches of four requests per block with 256 outputs each. The order was `el8` → live14 map, then live17 map → `el8` on different prompts. The [analysis](wait_compare.py) matched 256 consecutive graph ticks per batch on both ranks, eight samples per batch, 32 per block. CPU percentages use 30,720 sampled selections per block. Times are means per sampled step on rank 0 unless labeled otherwise.
+
+| Measure | live14 map | live17 map |
+|---|---:|---:|
+| CPU selections, el8 → frozen | 13.59% → 6.31% | 13.76% → 7.47% |
+| Predicted saving on unchanged routes, current layer only | 4.13 ms | 3.81 ms |
+| Predicted saving on unchanged routes, work due | 6.54 ms | 6.28 ms |
+| Measured exposed wait, el8 → frozen | 10.21 → 3.08 ms | 10.31 → 3.95 ms |
+| Measured graph span, el8 → frozen | 28.74 → 21.56 ms | 29.23 → 22.43 ms |
+| Compact return, slower rank | 580.32 ms | 605.66 ms |
+| Full C4 steps to offset that return alone, estimated | 82 | 96 |
+
+Divide the slower return by the measured wait saved (7.13 / 6.36 ms) and round up. That optimistic estimate excludes learning, moving in, cache misses and changing traffic. A long burst could pay for rollback in aggregate while the next user still waits over half a second. **Do not enter E58k.** Reopen when a design can protect both the first reader and the pages a queued request needs within the 262K × 4 memory budget. Use work due to value a swap, then charge its full lifecycle.
+
+All 32 output hashes differed from `el8`. Same prompts did not produce the same subsequent routes. Projection holds the original selections fixed; measured waits include that divergence. One instrumented launch with two different maps is neither a replicated throughput gain nor a task-quality result. Both maps reproduced their own 65,653 frozen scores exactly. Initial and final `el8` scores and greedy probes matched. No timed swap-outs, OOM kills, kernel alerts or thermal slowdown. Host swap-outs rose by 6,685 pages during startup. Peak sampled power was 244.8 W and maximum temperature 82.35 °C.

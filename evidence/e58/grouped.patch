@@ -1,0 +1,107 @@
+diff --git a/evidence/e58/roundtrip.py b/evidence/e58/roundtrip.py
+index 543e3a4..0df3ef7 100644
+--- a/evidence/e58/roundtrip.py
++++ b/evidence/e58/roundtrip.py
+@@ -88,8 +88,5 @@ def copy_rows(dst, src):
+
+
+-def exchange(moves, incoming, resident, inverse, table, indices):
+-    # Both processes finish using the current placement before either writes.
+-    torch.cuda.synchronize()
+-    dist.barrier()
++def enqueue(moves, incoming, resident, inverse):
+     # Disjoint rows of up/gate and columns of down. Stage incoming bytes
+     # before reusing their CPU slots on this stream.
+@@ -107,4 +104,28 @@ def exchange(moves, incoming, resident, inverse, table, indices):
+             src = block_scale_interleave(src).view_as(dst)
+         dst.copy_(src)
++
++
++def partition(moves, incoming, resident, inverse):
++    # Each pair has its own staging slot. Never overlap two writes to one slot.
++    groups = []
++    for i in range(len(resident[0])):
++        local = [(host, stage, (j, 0, rows)) for host, stage, (j, k, rows) in moves if k == i]
++        assert len(local) == 6
++        groups.append((local, [t[i:i+1] for t in incoming], [t[i:i+1] for t in resident], inverse))
++    return groups
++
++
++def dispatch(groups, streams):
++    for args, stream in zip(groups, streams, strict=True):
++        with torch.cuda.stream(stream):
++            enqueue(*args)
++    for stream in streams:
++        torch.cuda.current_stream().wait_stream(stream)
++
++
++def exchange(groups, streams, table, indices):
++    torch.cuda.synchronize()
++    dist.barrier()
++    dispatch(groups, streams)
+     # All captured batches read this same allocation on replay.
+     table[indices] = table[indices.flip(0)]
+@@ -184,5 +205,9 @@ def main(rank):
+
+     check_graphs(False)
+-    results = dict(snapshot=SNAPSHOT, rank=rank, layer=3, cold=cold, hot=hot, topk=6, deferred=4, ms={})
++    order = ['batched', 'single_stream', 'parallel']
++    if os.environ['ORDER'] == 'reverse':
++        order.reverse()
++    results = dict(snapshot=SNAPSHOT, rank=rank, layer=3, cold=cold, hot=hot, order=order, ms={})
++    streams = [torch.cuda.Stream() for _ in hot]
+     inverse = {j: inverse_scale_order(resident[j][:1]) for j in (1, 3)}
+     for count in (1, 2, 4):
+@@ -201,24 +226,33 @@ def main(rank):
+                 moves.append((host, stage[j][i, rows], (j, i, rows)))
+         idx = torch.arange(count, device='cuda')
+-        transfers = moves, stage, dst, inverse, table, torch.stack((idx, idx+219))
+-        exchange(*transfers)
+-        check(count)
+-        if count == 1:
+-            check_graphs(True)
+-        exchange(*transfers)
+-        check(0)
+-        if count == 1:
+-            check_graphs(False)
+-            results['graph_checks'] = len(captures)*4*3
+-        times = []
+-        dist.barrier()
+-        for _ in range(60):
+-            start = time.perf_counter_ns()
++        indices = torch.stack((idx, idx+219))
++        bulk = moves, stage, dst, inverse
++        groups = partition(*bulk)
++        arms = dict(batched=([bulk], streams[:1]), single_stream=(groups, streams[:1]*count),
++                    parallel=(groups, streams[:count]))
++        results['ms'][count] = {}
++        for kind in order:
++            transfers = *arms[kind], table, indices
++            exchange(*transfers)
++            check(count)
++            mapped = torch.arange(384)
++            mapped[:count] += 219
++            mapped[219:219+count] -= 219
++            assert torch.equal(table.cpu(), mapped)
++            if count == 1:
++                check_graphs(True)
+             exchange(*transfers)
+-            times.append((time.perf_counter_ns()-start)/1e6)
+-        check(0)
+-        assert torch.equal(table.cpu(), torch.arange(384))
+-        results['ms'][count] = times
+-        print(rank, count, statistics.median(times), 'ms', flush=True)
++            check(0)
++            check_graphs(False)
++            times = []
++            dist.barrier()
++            for _ in range(60):
++                start = time.perf_counter_ns()
++                exchange(*transfers)
++                times.append((time.perf_counter_ns()-start)/1e6)
++            check(0)
++            assert torch.equal(table.cpu(), torch.arange(384))
++            results['ms'][count][kind] = times
++            print(rank, count, kind, statistics.median(times), 'ms', flush=True)
+     dist.barrier()
+     status, = rt.cudaHostUnregister(arena.data_ptr())

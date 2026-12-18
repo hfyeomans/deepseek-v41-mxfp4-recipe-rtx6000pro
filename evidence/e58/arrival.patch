@@ -1,0 +1,181 @@
+diff --git a/python/sglang/srt/layers/moe/e58.py b/python/sglang/srt/layers/moe/e58.py
+index 8a270ba..17cd92c 100644
+--- a/python/sglang/srt/layers/moe/e58.py
++++ b/python/sglang/srt/layers/moe/e58.py
+@@ -1,4 +1,5 @@
+ """Flash-1214 TP2 experiment only. One scheduler process per rank."""
++from concurrent.futures import ThreadPoolExecutor
+ import hashlib
+ import json
+ from pathlib import Path
+@@ -22,6 +23,8 @@ pending = []
+ history = []
+ original = {}
+ steps = rows = 0
++arrivals = None
++worker = None
+
+
+ def register(method, layer):
+@@ -51,6 +54,7 @@ def _lookup(ids, table, counts, result, N: tl.constexpr):
+
+ def lookup(method, ids):
+     from sglang.srt.model_executor.runner_utils import get_is_capture_mode
++    first_read(method.kt_config.layer_idx, "lookup")
+     if get_is_capture_mode() and ids.shape[0] <= 4:
+         src = ids.contiguous()
+         out = torch.empty_like(src)
+@@ -197,6 +201,76 @@ def restore_ordered(compact):
+     return counts
+
+
++@torch.inference_mode()
++def restore_layer(i, pairs):
++    # One worker per rank serializes use of the shared staging slot. Its
++    # future resolves only after the host slices and GPU table are ready.
++    start = time.perf_counter_ns()
++    with torch.cuda.device(copy_stream.device), torch.cuda.stream(copy_stream):
++        for p, d in pairs:
++            cpu, gpu = map(int, slots[i, [d, p]])
++            moves, dst = transfer(i, cpu, gpu)
++            enqueue(moves, stage, dst, inverse)
++            slots[i, [d, p]] = gpu, cpu
++        assert (slots[i] == np.arange(384)).all()
++        layers[i][0].e58_table.copy_(home_table)
++        copy_stream.synchronize()
++    return start, time.perf_counter_ns()
++
++
++@torch.no_grad()
++def on_arrival(scheduler):
++    global futures
++    if arrivals is None:
++        return
++    assert scheduler.is_fully_idle() and 'start' not in arrivals
++    start = time.perf_counter_ns()
++    arrivals['start'] = start
++    kind = arrivals['kind']
++    stream = layers[0][0].streamer
++    if kind == 'control':
++        assert not history
++    else:
++        # Reset before any prefix lookup and inside the client TTFT. The
++        # diagnostic only admits a single new request on a drained server.
++        if not scheduler.flush_cache(empty_cache=False):
++            raise RuntimeError('E58 cache invalidation failed')
++        assert not stream.forward_open and all(m._pending is None for m, _ in layers.values())
++        arrivals['reset_ns'] = time.perf_counter_ns() - start
++        if kind == 'drain':
++            restore_ordered(False)
++        elif kind == 'compactdrain':
++            restore_ordered(True)
++        else:
++            assert kind == 'overlap'
++            torch.cuda.synchronize()
++            if stream.tp_rank == 0:
++                layers[0][0].wrapper.cpu_infer.sync()
++                layers[39][0].provider.check_forward_end()
++            dist.barrier(group=stream.cpu_group)
++            parts = [[] for _ in range(40)]
++            for i, p, d in reversed(history):
++                parts[i].append((p, d))
++            arrivals['pairs'] = [len(part) for part in parts]
++            futures = [worker.submit(restore_layer, i, part) for i, part in enumerate(parts)]
++            history.clear()
++    arrivals['submitted_ns'] = time.perf_counter_ns() - start
++
++
++def first_read(i, source):
++    if arrivals is None or i < len(arrivals['read']):
++        return
++    before = time.perf_counter_ns()
++    assert i == len(arrivals['read'])
++    if arrivals['kind'] == 'overlap':
++        # CPU execution reads both TP slices. Neither rank may start a
++        # layer until both have returned it, even on the streamed path.
++        begin, end = futures[i].result(timeout=30)
++        dist.barrier(group=layers[i][0].streamer.cpu_group)
++        arrivals['copies'].append([begin-arrivals['start'], end-arrivals['start']])
++    arrivals['read'].append([source, before-arrivals['start'], time.perf_counter_ns()-before])
++
++
+ def agree(value):
+     votes = [None, None]
+     dist.all_gather_object(votes, value, group=layers[0][0].streamer.cpu_group)
+@@ -217,6 +291,7 @@ def verify():
+ def before_replay(bs):
+     global previous, pending, planning_ms, moving_ms, last_rows
+     global singles, full_rows, undo
++    assert arrivals is None or len(arrivals['read']) == 40
+     if mode is None:
+         return
+     singles = singles + 1 if bs == 1 else 0
+@@ -261,6 +336,7 @@ def on_flush():
+     global mode, previous, steps, rows, planning_ms, moving_ms, prior, perm, inverse, stage
+     global window, margin, last_rows, full_rows, singles, undo
+     global saved_history, saved_slots, frozen
++    global worker, copy_stream, home_table, arrivals
+     stream = layers[0][0].streamer
+     assert stream.tp_size == 2 and set(layers) == set(range(40))
+     commands = sorted(p.name[4:] for p in Path('/tmp').glob('e58-*'))
+@@ -276,7 +352,31 @@ def on_flush():
+     command, = commands
+     if stream.tp_rank == 0:
+         Path('/tmp/e58-'+command).unlink()
+-    if command == 'auto':
++    assert arrivals is None or command == 'audit'
++    if command in ('control', 'drain', 'compactdrain', 'overlap'):
++        assert mode is None and not pending
++        if command == 'control':
++            assert not history and (slots == np.arange(384)).all()
++        else:
++            assert history == saved_history and np.array_equal(slots, saved_slots)
++        if worker is None:
++            worker = ThreadPoolExecutor(max_workers=1)
++            copy_stream = torch.cuda.Stream()
++            home_table = torch.arange(385, device=layers[0][0].e58_table.device, dtype=torch.int32)
++            home_table[-1] = -1
++            torch.cuda.synchronize()
++        arrivals = dict(kind=command, rank=stream.tp_rank, read=[], copies=[])
++    elif command == 'audit':
++        assert len(arrivals['read']) == 40 and not history
++        assert (slots == np.arange(384)).all()
++        assert all(digest(*k) == v for k, v in original.items())
++        counters.zero_()
++        steps = rows = 0
++        verify()
++        arrivals['checked'] = len(original)
++        print('E58 arrival '+json.dumps(arrivals, separators=(',', ':')), flush=True)
++        arrivals = None
++    elif command == 'auto':
+         assert mode is None and not history and not pending and (slots == np.arange(384)).all()
+         original.clear()
+         window, margin, last_rows = 1024, 16, 0
+diff --git a/python/sglang/srt/layers/moe/kt_prefill.py b/python/sglang/srt/layers/moe/kt_prefill.py
+index 59aecec..093f91f 100644
+--- a/python/sglang/srt/layers/moe/kt_prefill.py
++++ b/python/sglang/srt/layers/moe/kt_prefill.py
+@@ -521,7 +521,9 @@ class LayerwisePrefillCoordinator:
+     def _stage(self, layer_idx: int) -> None:
+         """Issue layer ``layer_idx``'s copies on the copy stream (after the last GEMM) and mark it staged."""
+         from flashinfer import block_scale_interleave
++        from sglang.srt.layers.moe import e58
+
++        e58.first_read(layer_idx, "stage")
+         arena = self.arenas[layer_idx]
+         lay = arena.layout
+         H, I, It, E, r = self.hidden, self.inter, self.inter_tp, self.n_cpu, self.tp_rank
+diff --git a/python/sglang/srt/managers/scheduler.py b/python/sglang/srt/managers/scheduler.py
+index b785609..1b6b69f 100644
+--- a/python/sglang/srt/managers/scheduler.py
++++ b/python/sglang/srt/managers/scheduler.py
+@@ -2659,6 +2659,9 @@ class Scheduler(
+         *,
+         mm_input_error: Optional[str] = None,
+     ):
++        from sglang.srt.layers.moe import e58
++
++        e58.on_arrival(self)
+         # Route: normal request / session request / session-not-found
+         session_id = (
+             recv_req.session_params.id if recv_req.session_params is not None else None

@@ -6,6 +6,8 @@ A measured answer to "can two RTX PRO 6000 Blackwell 96 GB serve DeepSeek-V4.1-F
 
 **TP2 checkpoint:** `deepseek-ai/DeepSeek-V4.1-Flash-1214@8108c1f4…` with native MXFP4 experts. The default serves four 262K slots on GPUs 0 and 1. See the [checkpoint comparison](evidence/e52/README.md), [current benchmarks](docs/BENCHMARKS.md) and [1017 rollback](docs/CONFIG.md#using-a-cached-checkpoint).
 
+**Choosing GPUs:** [serve-hybrid.sh](scripts/serve-hybrid.sh) runs TP2 only. `TP_GPU_IDS` selects a pair. Adding a third ID or changing `PROFILE` cannot enable TP3. The [three-card plan](plan/EXPERIMENTS.md#switching-recipes) requires a separate engine qualification and a tested round trip through the same client endpoint before we offer a switch.
+
 **Why SGLang reports `quant=fp8`:** DeepSeek ships mixed precision. The routed experts use MXFP4 weights. Attention projections, shared experts and Engram tables use FP8. Token embeddings and router weights use BF16. The GPU expert kernel uses 4-bit weights and 8-bit activations (W4A8). The launcher uses the original weights without requantizing them.
 
 ## Verdict
@@ -37,7 +39,7 @@ The default `el8` map keeps 219 experts per layer on the GPUs and 165 on the CPU
 
 **Experimental only.** Four streams produced 20–25% more correct HumanEval programs per hour, including rollback. Returning to one stream took three requests to restore the map. The CPU routing and post-code quality checks missed their targets.
 
-Prefetch decides **when to read** a prompt's rows. Placement decides **where to compute** each expert. [E65](plan/EXPERIMENTS.md#one-policy-for-queued-reads-and-expert-swaps) will test whether coordinating those decisions helps when a fifth prompt arrives. Neither experiment requires a workload preset or changes the launcher today.
+Prefetch decides **when to read** a prompt's rows. Placement decides **where to compute** each expert. [E65](plan/EXPERIMENTS.md#one-policy-for-queued-reads-and-expert-swaps) will test whether coordinating those decisions helps when a fifth prompt arrives. See [how prefetch, placement and recovery deadlines interact](docs/ADAPTIVE.md) from one stream to four and back.
 
 ### The 2-GPU plan: three tiers
 

@@ -1,0 +1,136 @@
+diff --git a/python/sglang/srt/layers/moe/e58.py b/python/sglang/srt/layers/moe/e58.py
+index 10586d9..8a270ba 100644
+--- a/python/sglang/srt/layers/moe/e58.py
++++ b/python/sglang/srt/layers/moe/e58.py
+@@ -12,6 +12,7 @@ import triton.language as tl
+
+ from .e58_copy import enqueue, exchange, inverse_scale_order
+ from .e58_policy import plan
++from .e58_returns import exchanges
+
+ layers = {}
+ slots = np.tile(np.arange(384), (40, 1))
+@@ -123,7 +124,49 @@ def move(i, promote, evict):
+     slots[i, [promote, evict]] = gpu, cpu
+
+
+-def restore_ordered():
++def restore_permutation():
++    cross = device = host = 0
++    repairs = []
++    for i, row in enumerate(slots):
++        method, layer = layers[i]
++        local = []
++        for a, b in exchanges(row.tolist(), 219):
++            if a >= 219:
++                local.append((a, b))
++            elif b >= 219:
++                moves, dst = transfer(i, b, a)
++                enqueue(moves, stage, dst, inverse)
++                cross += 1
++            else:
++                for tmp, x, y in zip(stage, resident(layer, a), resident(layer, b), strict=True):
++                    tmp.copy_(x)
++                    x.copy_(y)
++                    y.copy_(tmp)
++                device += 1
++        if local:
++            event = torch.cuda.Event()
++            event.record()
++            repairs.append((event, method.streamer, i, local))
++    # Finish each rank's disjoint host slices only after its last DMA in
++    # that layer. Later layers can still be moving on the copy stream.
++    scratch = np.empty(1152 * 2560, dtype=np.uint8)
++    for event, stream, i, local in repairs:
++        event.synchronize()
++        for a, b in local:
++            left = rank_views(stream.arenas[i], stream.tp_rank, a)
++            right = rank_views(stream.arenas[i], stream.tp_rank, b)
++            for x, y in zip(left, right, strict=True):
++                u, v = x.numpy(), y.numpy()
++                tmp = scratch[:u.size].reshape(u.shape)
++                np.copyto(tmp, u)
++                np.copyto(u, v)
++                np.copyto(v, tmp)
++            host += 1
++    slots[:] = np.arange(384)
++    return cross, device, host
++
++
++def restore_ordered(compact):
+     method = layers[0][0]
+     stream = method.streamer
+     assert not stream.forward_open and all(m._pending is None for m, _ in layers.values())
+@@ -134,6 +177,10 @@ def restore_ordered():
+     dist.barrier(group=stream.cpu_group)
+     # No readers until both ranks return. Each rank writes disjoint host slices.
+     # One CUDA stream orders reuse of the staging slot even for repeated moves.
++    counts = (len(history), 0, 0)
++    if compact:
++        counts = restore_permutation()
++        history.clear()
+     while history:
+         i, p, d = history.pop()
+         cpu, gpu = map(int, slots[i, [d, p]])
+@@ -147,6 +194,7 @@ def restore_ordered():
+         m.e58_table.copy_(home)
+     torch.cuda.synchronize()
+     dist.barrier(group=stream.cpu_group)
++    return counts
+
+
+ def agree(value):
+@@ -247,15 +295,23 @@ def on_flush():
+         previous = np.zeros((40, 384), dtype=np.int32)
+         steps = rows = planning_ms = moving_ms = 0
+         verify()
+-    elif command == 'freeze':
+-        assert mode == 'auto' and steps > 0 and steps <= rows <= 4 * steps
++    elif command == 'seed':
++        assert mode == 'auto' and not history and not rows and not steps
++        with np.load('/tmp/layout.npz') as layout:
++            pairs = layout['pairs'].tolist()
++            agree(pairs)
++            for pair in pairs:
++                move(*pair)
++                history.append(pair)
++            assert np.array_equal(slots, layout['slots'])
++        verify()
+         agree((history, undo))
+         pending.clear()
+         mode = None
+         assert history and not undo
+         saved_history, saved_slots = history.copy(), slots.copy()
+         frozen = {key: digest(*key) for key in original}
+-        np.savez(f'/tmp/placement{stream.tp_rank}.npz', slots=slots, pairs=history, counts=counts)
++        print(f'E58 seeded rank={stream.tp_rank} map={hashlib.sha256(slots.tobytes()).hexdigest()}', flush=True)
+     elif command == 'replay':
+         assert mode is None and not history and (slots == np.arange(384)).all()
+         for pair in saved_history:
+@@ -267,13 +323,14 @@ def on_flush():
+         steps = rows = 0
+         verify()
+     else:
+-        assert command in ('restore', 'ordered') and mode is None
++        assert command in ('restore', 'ordered', 'compact') and mode is None
+         assert history == saved_history and np.array_equal(slots, saved_slots)
+         agree(history)
+         start = time.perf_counter()
+-        if command == 'ordered':
+-            restore_ordered()
++        if command != 'restore':
++            counts = restore_ordered(command == 'compact')
+         else:
++            counts = (len(history), 0, 0)
+             while history:
+                 i, p, d = history.pop()
+                 move(i, d, p)
+@@ -284,6 +341,7 @@ def on_flush():
+         steps = rows = 0
+         verify()
+         print(f'E58 restore mode={command} rank={stream.tp_rank} seconds={elapsed:.6f} '
+-              f'pairs={len(saved_history)} checked={len(original)}', flush=True)
++              f'pairs={len(saved_history)} checked={len(original)} '
++              f'cross={counts[0]} gpu={counts[1]} cpu={counts[2]}', flush=True)
+     dist.barrier(group=stream.cpu_group)
+     print(f'E58 {command} verified rank={stream.tp_rank}', flush=True)

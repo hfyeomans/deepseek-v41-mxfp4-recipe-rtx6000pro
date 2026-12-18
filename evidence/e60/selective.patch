@@ -1,0 +1,40 @@
+diff --git a/python/sglang/srt/managers/scheduler.py b/python/sglang/srt/managers/scheduler.py
+index f1ab22fa3..ad03c978f 100644
+--- a/python/sglang/srt/managers/scheduler.py
++++ b/python/sglang/srt/managers/scheduler.py
+@@ -1316,10 +1316,25 @@ class Scheduler(
+         self._prefill_decode_interval_remaining -= 1
+         return True
+
+-    def _arm_prefill_decode_interval(self, batch: Optional[ScheduleBatch]) -> None:
++    def _arm_prefill_decode_interval(
++        self, batch: Optional[ScheduleBatch], running_batch: ScheduleBatch
++    ) -> None:
+         if self.prefill_decode_interval == 0 or batch is None:
+             return
+
++        # E60 diagnostic: only yield for live peers after two chunks of work.
++        if not self.require_mlp_sync:
++            req = batch.chunked_req
++            if (not batch.forward_mode.is_extend() or req is None
++                    or running_batch.is_empty() or running_batch.is_prefill_only):
++                return
++            span = req.extend_range
++            since = getattr(req, "_e60_since", span.start)
++            if span.end - since < 2 * self.chunked_prefill_size:
++                req._e60_since = since
++                return
++            req._e60_since = span.end
++
+         # DP attention synchronizes this flag across ranks. This keeps every
+         # rank on the same prefill/decode cadence even when only one rank has
+         # local prefill work. Non-DP scheduling can use the local mode directly.
+@@ -3606,7 +3621,7 @@ class Scheduler(
+                 reqs=[], batch_is_full=running_batch.batch_is_full
+             )
+         ret = converted
+-        self._arm_prefill_decode_interval(ret)
++        self._arm_prefill_decode_interval(ret, running_batch)
+
+         # Handle ngram embedding
+         ret = self.ngram_embedding_manager.prepare_for_forward(

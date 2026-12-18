@@ -54,11 +54,35 @@ The other three runs used 1214 before patch 0062. The 64K × 4 override sets `CO
 
 [E58e–h automatic placement](../evidence/e58/README.md#automatic-placement-won-at-four-streams-and-carried-over-to-one) improved correct programs per generation hour **24.75% / 20.46%**, including learning and rollback. Both arms passed 161/164 with helpers. Four-stream wall throughput increased 19.39% / 12.21%, but the following single stream slowed 2.35% / 3.49%. CPU routes exceeded 8% and post-code loss rose 0.002432 nats/token. No launcher change.
 
+[E58j earlier placement](../evidence/e58/README.md#earlier-placement-cut-cpu-traffic-in-both-live-comparisons) cut C4 CPU routes from **8.28% to 7.69%** and **8.18% to 7.62%** versus the previous adaptive controller. Four-stream throughput changed +12.66% / −4.92%. Keep static `el8`.
+
+[T7.4f recovery](../evidence/e58/README.md#idle-time-hides-transfers-but-cannot-recover-a-lost-prefix) used frozen maps. Immediately after four streams, a short request waited **814 / 828 ms** for its first token vs 214 / 233 ms on `el8`. Two idle seconds closed that gap for fresh prompts. A repeated prompt still took **2,241 / 2,251 ms** vs 507 / 508 ms. Both launches failed first-response identity despite exact final scores.
+
+[T7.4f with one live learning window](../evidence/e58/README.md#keeping-clean-pages-helps-repeats-but-misses-queued-work) preserved cache pages created before the first swap. **12/16** returns matched the control, compared with **0/16** after clearing those pages. After a 250 ms gap, a repeated queued prompt took 1,114 / 1,112 ms vs 507 / 493 ms with a shared prefix and 2,351 / 2,166 ms vs 465 / 464 ms without one. Keep static `el8`.
+
+[T7.4f frozen-map timing](../evidence/e58/README.md#placement-saves-real-cpu-wait-but-cannot-repay-an-immediate-return) saved **7.13 / 6.36 ms of CPU wait per C4 step**. Reversing the maps took 580 / 606 ms. All 32 generated texts differed. This is one instrumented launch, not a throughput or quality comparison.
+
 [E59 paired callbacks](../evidence/e59/README.md#skipping-empty-jobs-did-not-beat-pairing-consistently) delivered **140.32 / 138.52 tok/s** at four streams versus 133.50 / 127.41 stock on 448-token mixed requests. C4 p95 gaps fell about 10% in both orders. Skipping empty jobs added no repeatable benefit. Neither the separate timeline nor the fixed-route C4 replay showed shorter steps with pairing alone.
 
 [E59 fixed-route replay](../evidence/e59/README.md#ordered-unpacking-cut-four-stream-replay-time-by-11) found one 16-worker pool faster than two eight-worker pools. Ordered MXFP4 unpacking reduced four-stream CPU-path time **10.80% / 11.72%** with the original callbacks. Single-stream time rose 0.16% / 1.20%. These isolated CUDA graph timings do not measure server throughput.
 
 [E59d live TP2](../evidence/e59/README.md#live-throughput-missed-the-repeatability-target) changed C1 wall by **−0.81% / −1.41%** and C4 wall by **+0.37% / +7.56%**. Keep the original kernel. C4 median TTFT fell 628 → 571 ms and 649 → 548 ms on 32–57-token prompts. This is a lead for short requests only.
+
+[E60a scheduling](../evidence/e60/README.md) cut the median longest pause for three streaming agents during a 32K arrival from **5.28 to 1.92 s** in both orders. But decoding after each prefill increased p95 gaps from 24 to 65–67 ms. A single midpoint decode cut the longest pause to **3.66 / 3.53 s** but increased total time in gaps over one second from 6.98 s to 7.22 / 7.09 s. Keep the interval at zero.
+
+[E60b ordered CPU unpacking](../evidence/e60/README.md#e60b-separate-kernel-time-from-admission-order) reduced short C4 median TTFT **660 → 553 ms / 623 → 519 ms**. All 32 matched batches finished 16-token replies faster. With 256 outputs, C4 wall changed +3.78% / −6.33% and p95 gaps −2.70% / +7.24%. Keep the original kernel for decode.
+
+[E60b prefill only](../evidence/e60/README.md#e60b-follow-up-keep-the-original-decode-path) lowered short C4 median TTFT **665 → 539 ms / 672 → 558 ms**. [Against the shipped image](../evidence/e60/README.md#e60b-qualification-against-the-shipped-image) it repeated the gain on fresh prompts: **646 → 522 ms / 638 → 540 ms**. All four launches produced the same 164 programs, but correct programs per hour changed −3.11% / +2.77%. Token gaps missed the p95 limit in both orders. Keep the shipped kernel.
+
+[E60c paired callbacks](../evidence/e60/README.md#e60c-change-only-the-callback) used the same image in both arms. Four-stream throughput including first tokens rose **123.83 → 133.77 / 130.92 → 135.47 tok/s**. Only the first pair cleared 5%. Solo throughput fell 0.86% / 2.50%. [Fixing the first request](../evidence/e60/README.md#e60c-follow-up-fix-the-first-request) reproduced every answer but changed four-stream throughput by +9.62% / −4.25%. Keep the two original callbacks.
+
+[E60d crossover](../evidence/e60/README.md#e60d-gpu-prefill-won-from-640-rows) compared the same inputs at GPU prefill cutoffs of 1,024 and 256. At **640 actual rows**, GPU prefill cut solo TTFT by **25.06% / 26.29%** and C4 follower TTFT by **11.75% / 16.74%**. At 1,023 rows it saved 1.28–1.31 s solo. At 256 rows it cost about 0.53 s solo.
+
+[E60d direct comparison](../evidence/e60/README.md#e60d-confirmation-keep-1024) lowered the cutoff to 640. At that boundary, solo TTFT fell **21.05% / 21.41%** and C4 follower TTFT fell **13.03% / 10.66%** on new synthetic prompts. An 8,192 + 1,023 token arrival cut the longest pause in an active reply from about 2.83 s to 1.56 s. Mean loss improved on the affected windows, but clustered z reached +2.073 against a ±2 limit. Both orders missed p95 limits. Keep 1,024.
+
+[E60d streamed code and prose](../evidence/e60/README.md#e60d-natural-prompts-896-starts-faster-but-misses-pacing) at 896–1,023 rows: moving the cutoff to 896 cut solo TTFT **21–22% on code and 32–33% on prose**. Three followers at C4 saved **16–17% and 23–25%**, respectively. The affected-window quality check passed. At exactly 896 rows, solo prose p95 gaps rose from 18–19 to 25 ms in both orders. Keep 1,024. The 16-token test did not measure completed tasks/hour.
+
+[TK.3b precision replay](../evidence/e60/README.md#tk3b-keep-mxfp8-activations) kept MXFP4 weights and switched only the GPU expert activations from MXFP8 to MXFP4. Median layer error against BF16 rose from **3.22% to 16.51% at C1** and **3.26% to 16.86% at C4**. Keep MXFP8. These are relative output errors, not accuracy or speed changes.
 
 <!-- generated: python3 scripts/benchmarks_headline.py markdown -->
 

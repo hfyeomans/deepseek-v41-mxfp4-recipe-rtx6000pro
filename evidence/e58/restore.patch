@@ -1,0 +1,197 @@
+diff --git a/python/sglang/srt/layers/moe/e58.py b/python/sglang/srt/layers/moe/e58.py
+index 3ef46c0..10586d9 100644
+--- a/python/sglang/srt/layers/moe/e58.py
++++ b/python/sglang/srt/layers/moe/e58.py
+@@ -10,7 +10,7 @@ import torch.distributed as dist
+ import triton
+ import triton.language as tl
+
+-from .e58_copy import exchange, inverse_scale_order
++from .e58_copy import enqueue, exchange, inverse_scale_order
+ from .e58_policy import plan
+
+ layers = {}
+@@ -19,6 +19,7 @@ mode = None
+ stage = None
+ pending = []
+ history = []
++original = {}
+ steps = rows = 0
+
+
+@@ -76,16 +77,21 @@ def resident(layer, gpu):
+                                                     layer.w2_weight, layer.w2_weight_scale_inv)]
+
+
+-def move(i, promote, evict):
++def digest(i, physical):
+     method, layer = layers[i]
+     stream = method.streamer
+-    cpu, gpu = map(int, slots[i, [promote, evict]])
++    tensors = (resident(layer, physical) if physical < 219 else
++               rank_views(stream.arenas[i], stream.tp_rank, physical))
++    h = hashlib.sha256()
++    for t in tensors:
++        h.update(t.cpu().contiguous().numpy())
++    return h.digest()
++
++
++def transfer(i, cpu, gpu):
+     assert 0 <= gpu < 219 <= cpu < 384
+-    assert not stream.forward_open and all(m._pending is None for m, _ in layers.values())
+-    torch.cuda.synchronize()
+-    if stream.tp_rank == 0:
+-        method.wrapper.cpu_infer.sync()
+-        layers[39][0].provider.check_forward_end()
++    method, layer = layers[i]
++    stream = method.streamer
+     dst = resident(layer, gpu)
+     arena = stream.arenas[i]
+     moves = []
+@@ -93,12 +99,56 @@ def move(i, promote, evict):
+         j = k % 2 if k < 4 else k - 2
+         part = slice(0, 1152) if k < 2 else slice(1152, 2304) if k < 4 else slice(None)
+         moves.append((host, stage[j][0, part], (j, 0, part)))
++    return moves, dst
++
++
++def move(i, promote, evict):
++    method, _ = layers[i]
++    stream = method.streamer
++    cpu, gpu = map(int, slots[i, [promote, evict]])
++    assert not stream.forward_open and all(m._pending is None for m, _ in layers.values())
++    torch.cuda.synchronize()
++    if stream.tp_rank == 0:
++        method.wrapper.cpu_infer.sync()
++        layers[39][0].provider.check_forward_end()
++    if mode == 'auto':
++        # Diagnostic only: capture both ranks' bytes before each slot's first write.
++        for physical in (cpu, gpu):
++            if (i, physical) not in original:
++                original[i, physical] = digest(i, physical)
++    moves, dst = transfer(i, cpu, gpu)
+     table = method.e58_table
+     idx = torch.tensor([[promote], [evict]], device=table.device)
+     exchange(moves, stage, dst, inverse, table, idx, stream.cpu_group)
+     slots[i, [promote, evict]] = gpu, cpu
+
+
++def restore_ordered():
++    method = layers[0][0]
++    stream = method.streamer
++    assert not stream.forward_open and all(m._pending is None for m, _ in layers.values())
++    torch.cuda.synchronize()
++    if stream.tp_rank == 0:
++        method.wrapper.cpu_infer.sync()
++        layers[39][0].provider.check_forward_end()
++    dist.barrier(group=stream.cpu_group)
++    # No readers until both ranks return. Each rank writes disjoint host slices.
++    # One CUDA stream orders reuse of the staging slot even for repeated moves.
++    while history:
++        i, p, d = history.pop()
++        cpu, gpu = map(int, slots[i, [d, p]])
++        moves, dst = transfer(i, cpu, gpu)
++        enqueue(moves, stage, dst, inverse)
++        slots[i, [d, p]] = gpu, cpu
++    assert (slots == np.arange(384)).all()
++    home = torch.arange(385, device=method.e58_table.device, dtype=torch.int32)
++    home[-1] = -1
++    for m, _ in layers.values():
++        m.e58_table.copy_(home)
++    torch.cuda.synchronize()
++    dist.barrier(group=stream.cpu_group)
++
++
+ def agree(value):
+     votes = [None, None]
+     dist.all_gather_object(votes, value, group=layers[0][0].streamer.cpu_group)
+@@ -162,6 +212,7 @@ def after_replay(bs):
+ def on_flush():
+     global mode, previous, steps, rows, planning_ms, moving_ms, prior, perm, inverse, stage
+     global window, margin, last_rows, full_rows, singles, undo
++    global saved_history, saved_slots, frozen
+     stream = layers[0][0].streamer
+     assert stream.tp_size == 2 and set(layers) == set(range(40))
+     commands = sorted(p.name[4:] for p in Path('/tmp').glob('e58-*'))
+@@ -179,6 +230,7 @@ def on_flush():
+         Path('/tmp/e58-'+command).unlink()
+     if command == 'auto':
+         assert mode is None and not history and not pending and (slots == np.arange(384)).all()
++        original.clear()
+         window, margin, last_rows = 1024, 16, 0
+         full_rows = singles = undo = 0
+         if stage is None:
+@@ -200,17 +252,38 @@ def on_flush():
+         agree((history, undo))
+         pending.clear()
+         mode = None
++        assert history and not undo
++        saved_history, saved_slots = history.copy(), slots.copy()
++        frozen = {key: digest(*key) for key in original}
++        np.savez(f'/tmp/placement{stream.tp_rank}.npz', slots=slots, pairs=history, counts=counts)
++    elif command == 'replay':
++        assert mode is None and not history and (slots == np.arange(384)).all()
++        for pair in saved_history:
++            move(*pair)
++            history.append(pair)
++        assert np.array_equal(slots, saved_slots)
++        assert all(digest(*k) == v for k, v in frozen.items())
++        counters.zero_()
++        steps = rows = 0
++        verify()
+     else:
+-        assert command == 'restore' and mode is None
++        assert command in ('restore', 'ordered') and mode is None
++        assert history == saved_history and np.array_equal(slots, saved_slots)
+         agree(history)
+         start = time.perf_counter()
+-        while history:
+-            i, p, d = history.pop()
+-            move(i, d, p)
+-        print(f'E58 residual restore rank={stream.tp_rank} seconds={time.perf_counter()-start:.6f}', flush=True)
++        if command == 'ordered':
++            restore_ordered()
++        else:
++            while history:
++                i, p, d = history.pop()
++                move(i, d, p)
++        elapsed = time.perf_counter() - start
+         assert (slots == np.arange(384)).all()
++        assert all(digest(*k) == v for k, v in original.items())
+         counters.zero_()
+         steps = rows = 0
+         verify()
++        print(f'E58 restore mode={command} rank={stream.tp_rank} seconds={elapsed:.6f} '
++              f'pairs={len(saved_history)} checked={len(original)}', flush=True)
+     dist.barrier(group=stream.cpu_group)
+     print(f'E58 {command} verified rank={stream.tp_rank}', flush=True)
+diff --git a/python/sglang/srt/layers/moe/e58_copy.py b/python/sglang/srt/layers/moe/e58_copy.py
+index b0675d9..f8385b0 100644
+--- a/python/sglang/srt/layers/moe/e58_copy.py
++++ b/python/sglang/srt/layers/moe/e58_copy.py
+@@ -22,10 +22,7 @@ def copy_rows(dst, src):
+         raise RuntimeError(status)
+
+
+-def exchange(moves, incoming, resident, inverse, table, indices, group):
+-    # Both processes finish using the current placement before either writes.
+-    torch.cuda.synchronize()
+-    dist.barrier(group=group)
++def enqueue(moves, incoming, resident, inverse):
+     # Disjoint rows of up/gate and columns of down. Stage incoming bytes
+     # before reusing their CPU slots on this stream.
+     for host, stage, _ in moves:
+@@ -41,6 +38,13 @@ def exchange(moves, incoming, resident, inverse, table, indices, group):
+         if j in inverse:
+             src = block_scale_interleave(src).view_as(dst)
+         dst.copy_(src)
++
++
++def exchange(moves, incoming, resident, inverse, table, indices, group):
++    # Both processes finish using the current placement before either writes.
++    torch.cuda.synchronize()
++    dist.barrier(group=group)
++    enqueue(moves, incoming, resident, inverse)
+     # All captured batches read this same allocation on replay.
+     table[indices] = table[indices.flip(0)]
+     torch.cuda.synchronize()

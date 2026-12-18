@@ -1,0 +1,100 @@
+diff --git a/python/sglang/srt/layers/moe/e58.py b/python/sglang/srt/layers/moe/e58.py
+index 17cd92c..dd8020e 100644
+--- a/python/sglang/srt/layers/moe/e58.py
++++ b/python/sglang/srt/layers/moe/e58.py
+@@ -26,4 +26,5 @@ steps = rows = 0
+ arrivals = None
+ worker = None
++burst = None
+
+
+@@ -219,7 +220,38 @@ def restore_layer(i, pairs):
+
+
++@torch.no_grad()
++def recover_burst(scheduler, trigger):
++    assert burst['full'] and scheduler.is_fully_idle() and 'done' not in burst
++    burst['trigger'] = trigger
++    burst['begin'] = time.perf_counter_ns()
++    if not scheduler.flush_cache(empty_cache=False):
++        raise RuntimeError('E58 burst cache invalidation failed')
++    burst['reset'] = time.perf_counter_ns()
++    if burst['kind'] != 'reset':
++        burst['counts'] = restore_ordered(True)
++    burst['done'] = time.perf_counter_ns()
++
++
++def on_idle(scheduler):
++    if burst is not None and burst['admitted'] == 4 and 'idle' not in burst:
++        burst['idle'] = time.perf_counter_ns()
++        if burst['kind'] == 'proactive':
++            recover_burst(scheduler, 'idle')
++
++
+ @torch.no_grad()
+ def on_arrival(scheduler):
+     global futures
++    if burst is not None:
++        # Isolated two-wave diagnostic. Never turn a surviving stream or
++        # a waiting queue into a bulk-restore boundary.
++        if burst['admitted'] == 4:
++            assert burst['full'] and scheduler.is_fully_idle()
++            burst['next'] = time.perf_counter_ns()
++            if history or burst['kind'] == 'reset':
++                recover_burst(scheduler, 'arrival')
++            burst['released'] = time.perf_counter_ns()
++        burst['admitted'] += 1
++        return
+     if arrivals is None:
+         return
+@@ -292,4 +324,6 @@ def before_replay(bs):
+     global previous, pending, planning_ms, moving_ms, last_rows
+     global singles, full_rows, undo
++    if burst is not None and burst['admitted'] == 4 and bs == 4:
++        burst['full'] += 1
+     assert arrivals is None or len(arrivals['read']) == 40
+     if mode is None:
+@@ -337,5 +371,5 @@ def on_flush():
+     global window, margin, last_rows, full_rows, singles, undo
+     global saved_history, saved_slots, frozen
+-    global worker, copy_stream, home_table, arrivals
++    global worker, copy_stream, home_table, arrivals, burst
+     stream = layers[0][0].streamer
+     assert stream.tp_size == 2 and set(layers) == set(range(40))
+@@ -354,5 +388,23 @@ def on_flush():
+         Path('/tmp/e58-'+command).unlink()
+     assert arrivals is None or command == 'audit'
+-    if command in ('control', 'drain', 'compactdrain', 'overlap'):
++    assert burst is None or command == 'inspect'
++    if command in ('static', 'reset', 'reactive', 'proactive'):
++        assert mode is None and not pending and arrivals is None
++        if command in ('static', 'reset'):
++            assert not history and (slots == np.arange(384)).all()
++        else:
++            assert history == saved_history and np.array_equal(slots, saved_slots)
++        burst = dict(kind=command, rank=stream.tp_rank, admitted=0, full=0)
++    elif command == 'inspect':
++        assert burst['admitted'] in (5, 8) and burst['full'] and not history
++        assert (slots == np.arange(384)).all()
++        assert all(digest(*k) == v for k, v in original.items())
++        counters.zero_()
++        steps = rows = 0
++        verify()
++        burst['checked'] = len(original)
++        print('E58 burst '+json.dumps(burst, separators=(',', ':')), flush=True)
++        burst = None
++    elif command in ('control', 'drain', 'compactdrain', 'overlap'):
+         assert mode is None and not pending
+         if command == 'control':
+diff --git a/python/sglang/srt/managers/scheduler.py b/python/sglang/srt/managers/scheduler.py
+index 1b6b69f..2afead9 100644
+--- a/python/sglang/srt/managers/scheduler.py
++++ b/python/sglang/srt/managers/scheduler.py
+@@ -4613,4 +4613,7 @@ class Scheduler(
+             return
+
++        from sglang.srt.layers.moe import e58
++
++        e58.on_idle(self)
+         if self.enable_unified_memory:
+             try:

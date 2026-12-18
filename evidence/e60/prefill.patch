@@ -1,0 +1,93 @@
+--- a/kt-kernel/operators/amx/fp4-moe.hpp
++++ b/kt-kernel/operators/amx/fp4-moe.hpp
+@@ -135,7 +135,8 @@
+     }
+   };
+
+-  struct DequantizedWeight {
++  template <bool Ordered>
++  struct Weight {
+ #if defined(__AVX512BF16__)
+     __m512bh d;
+ #else
+@@ -146,8 +147,18 @@
+                                                     -1.5f, -2.0f, -3.0f, -4.0f, -6.0f);
+ #endif
+
+-    __attribute__((always_inline)) DequantizedWeight(__m128i w) {
++    __attribute__((always_inline)) Weight(__m128i w) {
+ #if defined(__AVX512BF16__)
++#if defined(__AVX512BW__)
++      if constexpr (Ordered) {
++        // Duplicating the table makes bit 4 of each word index immaterial.
++        const __m512i bytes = _mm512_cvtepu8_epi32(w);
++        const __m512i indices = _mm512_or_si512(bytes, _mm512_slli_epi32(bytes, 12));
++        const __m512i lut = _mm512_broadcast_i64x4(_mm256_load_si256(reinterpret_cast<const __m256i*>(fp4_bf16)));
++        d = (__m512bh)_mm512_permutexvar_epi16(indices, lut);
++        return;
++      }
++#endif
+       d = (__m512bh)mxfp4_to_bf16_32(w);
+ #else
+       __m128i lo = _mm_and_si128(w, lo_mask);
+@@ -162,7 +173,8 @@
+     }
+   };
+
+-  __attribute__((always_inline)) static inline __m512 mxfp4_dot_bf16(const DequantizedWeight& w,
++  template <bool Ordered>
++  __attribute__((always_inline)) static inline __m512 mxfp4_dot_bf16(const Weight<Ordered>& w,
+                                                                      const ActivationBF16& act) {
+ #if defined(__AVX512BF16__)
+     return _mm512_dpbf16_ps(_mm512_setzero_ps(), act.a, w.d);
+@@ -314,8 +326,10 @@
+   }
+
+   // mat-vec: M 个独立 token，N 维 4 行一组累加，摊销 horizontal reduce。
++  template <bool Ordered = false>
+   static void fp4_mat_vec_kgroup(int m, int n, int k, int k_group_size, BufferA* ba, BufferB* bb, BufferC* bc, int ith,
+                                  int nth) {
++    using DequantizedWeight = Weight<Ordered>;
+     auto [n_start, n_end] = split_range_n(n, ith, nth);
+     if (n_start >= n_end) return;
+     const int kg_count = k / 32;
+@@ -530,6 +544,8 @@
+   // M / N 尾巴回退到 mat-vec 单 token 内层 (V4 chunked-prefill 16/32/64 整数倍, 极少触发)。
+   static void fp4_mat_mat_kgroup(int m, int n, int k, int k_group_size, BufferA* ba, BufferB* bb, BufferC* bc, int ith,
+                                  int nth) {
++    // This profile dispatches mat-mat only above 4 * 165 / 6 = 110 rows.
++    using DequantizedWeight = Weight<true>;
+     auto [n_start, n_end] = split_range_n(n, ith, nth);
+     if (n_start >= n_end) return;
+     const int kg_count = k / 32;
+@@ -653,7 +669,12 @@
+ inline void vec_mul_kgroup(int m, int n, int k, int k_group_size,
+                            std::shared_ptr<GemmKernel224MXFP4SmallKGroup::BufferA> ba,
+                            std::shared_ptr<GemmKernel224MXFP4SmallKGroup::BufferB> bb,
+-                           std::shared_ptr<GemmKernel224MXFP4SmallKGroup::BufferC> bc, int ith, int nth) {
++                           std::shared_ptr<GemmKernel224MXFP4SmallKGroup::BufferC> bc, int ith, int nth, int qlen = 1) {
++  // qlen counts every input row. A prefill can send only one row to this expert.
++  if (qlen > 4) {
++    GemmKernel224MXFP4SmallKGroup::fp4_mat_vec_kgroup<true>(m, n, k, k_group_size, ba.get(), bb.get(), bc.get(), ith, nth);
++    return;
++  }
+ #if defined(__AVX512BF16__)
+   if (m == 1 && k_group_size == 32 && k % 32 == 0 && ba->natural_order) {
+     GemmKernel224MXFP4SmallKGroup::fp4_mat_vec_kgroup_natural(n, k, ba.get(), bb.get(), bc.get(), ith, nth);
+@@ -735,7 +756,7 @@
+     if (qlen > 4 * config_.expert_num / config_.num_experts_per_tok) {
+       amx::mat_mul_kgroup(m, config_.intermediate_size, config_.hidden_size, group_size, ba, bb, bc, ith, nth);
+     } else {
+-      amx::vec_mul_kgroup(m, config_.intermediate_size, config_.hidden_size, group_size, ba, bb, bc, ith, nth);
++      amx::vec_mul_kgroup(m, config_.intermediate_size, config_.hidden_size, group_size, ba, bb, bc, ith, nth, qlen);
+     }
+   }
+
+@@ -748,6 +769,6 @@
+                           down_bb_[expert_idx], down_bc_[expert_idx], ith, nth);
+     } else {
+       amx::vec_mul_kgroup(m, config_.hidden_size, config_.intermediate_size, group_size, down_ba_[expert_idx],
+-                          down_bb_[expert_idx], down_bc_[expert_idx], ith, nth);
++                          down_bb_[expert_idx], down_bc_[expert_idx], ith, nth, qlen);
+     }
+   }

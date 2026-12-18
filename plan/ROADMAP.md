@@ -8,19 +8,21 @@ Status vocabulary (same as TASKS.md): `done`, `ready`, `quiet-host`, `gpu-window
 
 ## Active roadmap
 
-**2026-12-16: Phase 6 complete. Phase 7 on TP2.** Use [packed Engram](../evidence/e55/repeat/README.md) as the control for the remaining Flash-1214 TP2 performance experiments where supported. Set `ENGRAM_PACKED_DIR` in all arms unless testing storage itself. The [original checkpoint reader](../evidence/e54/README.md#qualified-tp2-default) stays the no-build launcher default. Retain 1017 for rollback.
+**2026-12-18: Phase 6 complete. Phase 7 on TP2.** Use [packed Engram](../evidence/e55/repeat/README.md) as the control for the remaining Flash-1214 TP2 performance experiments where supported. Set `ENGRAM_PACKED_DIR` in all arms unless testing storage itself. The [original checkpoint reader](../evidence/e54/README.md#qualified-tp2-default) stays the no-build launcher default. Retain 1017 for rollback.
 
-**Now: [E60 on packed el8](../evidence/e60/README.md).** Test whether decoding between 8,192-token chunks reduces pauses for agents already streaming. Keep the original kernel, callbacks and 16-worker pool. [Automatic placement](../evidence/e58/README.md#automatic-placement-won-at-four-streams-and-carried-over-to-one) stays experimental.
+**T7.4i.2: profile the TP2 kernels.** The [896 cutoff](../evidence/e60/README.md#e60d-natural-prompts-896-starts-faster-but-misses-pacing) improved first-token latency and passed quality but missed the pacing limit. Keep 1,024, the shipped kernel, static `el8`, plain callbacks and one 16-worker pool. [Precision replay](../evidence/e60/README.md#tk3b-keep-mxfp8-activations) ruled out a blanket switch to four-bit activations. Next measure CPU packing and GPU kernel time, then [isolate rank waits from placement recovery](EXPERIMENTS.md#placement-recovery-budget). E58k remains blocked.
 
 Tune and freeze TP2 before serving on three cards. Our SGLang path cannot split 64 heads evenly three ways. [Hyperflare uses a different layout](RESEARCH.md#hyperflare-on-two-and-three-cards), so test it as a separate engine. Hardware selection stays independent of `PROFILE=qualified` / `developer` and the context ladder. No automatic promotion based on card count.
+
+**One repository, two recipes.** Share the client, benchmarks and verification tools. Pin each engine, weight layout, defaults and rollback separately. Today [serve-hybrid.sh](../scripts/serve-hybrid.sh) runs TP2 only. Once both recipes qualify, users should be able to preview either recipe, stop the current server and select `tp2` or `tp3` at startup without editing files or changing clients. [E71 and E67](EXPERIMENTS.md#switching-recipes) must prove the round trip.
 
 | Phase | Deliverable and exit decision |
 |---|---|
 | 5. Control and migration | Isolate two cards and qualify 1214 on its own. Verify the default launch and publish the tested rungs. Keep 1017 for rollback. |
 | 6. Shared work | Verify overlay capabilities, measure Engram page coverage and storage options separately, collect fresh 1214 routing and quality fixtures. Freeze a reproducible control. |
-| 7. Best two-card recipe | Test static then live placement, CPU stalls, kernels and speculation. Compare the best qualified SGLang + KT configuration with Hyperflare TP2 offload (E68). Freeze the two-card winner. |
-| 8. Three-card recipe | After the TP2 freeze, measure native Hyperflare TP3 at 300 W/card, isolate speculation and Engram caching, then qualify the full workload (E69–E71). Reopen the custom worker only for a measured gap or blocker. |
-| 9. Advanced tuning | Retest transferable wins on both profiles, including long coding sessions. Keep an improvement specific to one profile local to it. |
+| 7. Best two-card recipe | Finish prefill and kernels. [Measure what blocks adaptive placement](EXPERIMENTS.md#placement-recovery-budget) and qualify only a viable recovery path. Then test DSpark, Hyperflare TP2 offload and [startup through first use](EXPERIMENTS.md#startup-through-first-use) before freezing TP2. |
+| 8. Three-card recipe | Before speculation, trace all three ranks at 300 W/card. Verify native expert residency, isolate adaptive verification and Engram caching, repeat applicable startup checks, then qualify the workload (E69–E71). Reopen the custom worker only for a measured gap or blocker. |
+| 9. Advanced tuning | Reprofile both recipes. Test [one adaptive policy](EXPERIMENTS.md#one-policy-for-queued-reads-and-expert-swaps) only where prefetch competes with reversible expert moves. Keep wins local unless they repeat on both. |
 | 10. Release | Reproduce both profiles from clean installs; publish separate defaults, rungs, limitations, downgrade instructions and results. Defer history cleanup to this point. |
 
 October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, TP2 el8 219/165, D4, chunk 8192, CPUINFER 16, speculation off, 262K × 4. [Headline](../docs/BENCHMARKS.md): C1/C4 **wall** 57.7/118.7 tok/s, fresh-prompt 16K/32K TTFT 3.7/7.1 s. Do not credit the checkpoint or third card for driver, topology or cache changes.
@@ -47,12 +49,35 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 | E57 | Static two-card coding map | T7.1 | done | [Balanced gained 24.0–24.7% at fixed C4. Both candidates missed the NLL gate and took longer on HumanEval.](../evidence/e57/README.md) | Keep el8. No coding preset. |
 | E58 | Runtime placement | T7.2 | done | [Auto: +24.75% / +20.46% correct programs/h, C1 after −2.35% / −3.49%. CPU routes 8.26% / 8.37%, post-code ΔNLL +0.002432.](../evidence/e58/README.md#automatic-placement-won-at-four-streams-and-carried-over-to-one) | Keep el8. Test recovery before E65 coordination. |
 | E59 | CPU handoff and rank ownership | T7.3 | done | [Two pools lost. Ordered unpacking saved 11% in replay but gained 0.37% / 7.56% in live C4 wall throughput.](../evidence/e59/README.md#live-throughput-missed-the-repeatability-target) | Keep stock. Follow up short TTFT separately. |
-| E60 | Mixed-load scheduling and CPU/GPU kernels | T7.4 | partial | [Trace decode between chunks on both ranks.](../evidence/e60/README.md) | Isolate 5.27 s stream pauses and measure end-to-end gains. |
+| E60 | Mixed-load scheduling and CPU/GPU kernels | T7.4 | partial | [32K with three peers: longest gap 5.28 → 1.92 s, p95 24 → 65–67 ms.](../evidence/e60/README.md) | Keep interval 0. |
+| E60a follow-up | One midpoint decode | T7.4a | done | [5.28 → 3.66 / 3.53 s, but two long gaps became three on every affected stream.](../evidence/e60/README.md#follow-up-yield-once-inside-a-four-chunk-prompt) | No scheduling change. |
+| E60b | Short first-token replication | T7.4b | done | [Short C4 TTFT −16.15% / −16.74%, 256-output C4 wall +3.78% / −6.33%.](../evidence/e60/README.md#e60b-separate-kernel-time-from-admission-order) | Keep the original for decode. Test CPU prefill alone. |
+| E60c | Paired callbacks in the same build | T7.4c | done | [C4 wall +8.03% / +3.47%, C1 −0.86% / −2.50%.](../evidence/e60/README.md#e60c-change-only-the-callback) | Keep plain callbacks. Only one C4 order cleared 5%. |
+| E58i | Restore a drained server | T7.4d | done | [970 moves: 1.090 / 1.093 → 0.937 / 0.937 s.](../evidence/e58/README.md#fewer-transfers-made-recovery-faster) | Use ordered copies as the control. |
+| E58j | Learn earlier during sustained C4 | T7.4e | done | [CPU 7.69% / 7.62%, C4 wall +12.66% / −4.92% vs previous auto.](../evidence/e58/README.md#earlier-placement-cut-cpu-traffic-in-both-live-comparisons) | Both frozen corpus checks passed. No repeatable speed win. |
+| E58i follow-up | Protect the first solo arrival | T7.4f | done | [Preserving old pages matched 12/16 returns vs 0/16 with reset. Immediate repeats still waited 89 / 78 ms extra.](../evidence/e58/README.md#keeping-clean-pages-helps-repeats-but-misses-queued-work) | Reject both. All four queued repeats missed identity. |
+| E58j follow-up | Budget swaps by layer deadline | T7.4f | done | [Measured clocks allowed 185 pairs. Neither policy met both targets in any of 17 replays.](../evidence/e58/README.md#the-first-solo-request-still-waits) | Reject this schedule. |
+| E58j selective residency | Price partial groups and local backups | T7.4f | done | [Frozen maps saved 7.13 / 6.36 ms per C4 step. Compact return cost 580 / 606 ms.](../evidence/e58/README.md#placement-saves-real-cpu-wait-but-cannot-repay-an-immediate-return) | No spare staging. Reject blocking host copies. Count deferred work when predicting savings. |
+| E60b follow-up | Isolate CPU prefill | T7.4h.1 | done | [Short C4 TTFT −18.84% / −17.04%.](../evidence/e60/README.md#e60b-follow-up-keep-the-original-decode-path) Last reply earlier in 31/32 batches. | Advance on latency. No sustained decode claim. |
+| E60c follow-up | Fix admission order for callbacks | T7.4h.2 | done | [C4 wall +9.62% / −4.25% with 40/40 identical outputs.](../evidence/e60/README.md#e60c-follow-up-fix-the-first-request) | Keep plain callbacks. No qualification for pairing. |
+| E60b/c qualification | Compare screen winners with the shipped image | T7.4h.3 | done | [E60b short C4 TTFT −19.15% / −15.33%, correct programs/hour −3.11% / +2.77%.](../evidence/e60/README.md#e60b-qualification-against-the-shipped-image) | Keep stock. Both orders missed p95 limits. E60c did not advance. |
+| E60d screen | Prefill crossover | T7.4i | done | [At 640 rows, solo TTFT fell 25.06% / 26.29% and C4 follower TTFT fell 11.75% / 16.74%.](../evidence/e60/README.md#e60d-gpu-prefill-won-from-640-rows) | Selected 640 for direct comparison. |
+| E60d confirmation | 640 vs 1,024 | T7.4i.1 | done | [Solo TTFT at 640 fell 21.05% / 21.41%. Mean loss improved, but clustered z reached +2.073 and p95 missed in both orders.](../evidence/e60/README.md#e60d-confirmation-keep-1024) | Keep 1,024. |
+| E60d natural prompts | [896 vs 1,024](EXPERIMENTS.md#e60d-natural-prompts) | T7.4i.1b | done | [36/36 affected batches faster in each order. Quality passed, but solo prose p95 rose 32% / 38% at 896.](../evidence/e60/README.md#e60d-natural-prompts-896-starts-faster-but-misses-pacing) | Keep 1,024. End cutoff sweep. |
+| E60d kernels | Remaining CPU/GPU stalls | T7.4i.2 | partial | TK.3b: MXFP4 activations increased error in all 40 layers at both widths. | Profile CPU packing and FP8 GEMV/GEMM. Require a live gain. |
+| E58l.1 | [Rank synchronization](EXPERIMENTS.md#placement-recovery-budget) | T7.4j.1 | gpu-window | — | Separate avoidable waiting from copies and CPU work. Reuse in E69. |
+| E58l.2 | Versioned ownership | T7.4j.2 | decision | — | Bound storage and reader lifetimes before a one-layer trial. |
+| E58l.3 | Asynchronous migration | T7.4j.3 | decision | — | Test layer-local events only for measured, avoidable stalls. |
+| E58l.4 | Cache-aware placement | T7.4j.4 | decision | — | Protect both immediate and queued returns, including the fourth page. |
+| E58l.5 | Recovery-aware controller | T7.4j.5 | decision | — | Only if feasible. Charge the full move and return before admitting a swap. |
+| E58k | Qualify one automatic policy | T7.4g | blocked | No live recovery pass at 262K × 4. | Reopen after E58l.5 or keep `el8` and proceed to E61. |
 | E61 | DSpark K=2 | T7.5 | gpu-window | — | Opt-in C1 or off |
-| E68 | Hyperflare TP2 offload vs tuned SGLang + KT | T7.6 | gpu-window | — | Freeze TP2 independently |
-| E69 | Native Hyperflare TP3 without drafts | T8.0a | gpu-window | — | Verify expert residency and fit |
+| E68 | Hyperflare TP2 offload vs tuned SGLang + KT | T7.6 | gpu-window | — | Select TP2 engine |
+| E72a–f | Startup, priming and readiness | T7.7 | gpu-window | — | Freeze TP2 after runtime recheck |
+| E69 | Native Hyperflare TP3 without drafts | T8.0a | gpu-window | — | Verify residency, fit and where each rank waits |
 | E70 | Adaptive MTP-5 and Engram cache sweep | T8.0b | gpu-window | — | Keep only independent wins |
-| E71 | TP3 workload, ladder and soak | T8.0c | gpu-window | — | Qualify TP3 or document the gap |
+| E72 repeat | TP3 startup through first use | T8.0b.1 | gpu-window | — | Retest applicable changes independently |
+| E71 | TP3 workload, ladder, soak and [switching](EXPERIMENTS.md#switching-recipes) | T8.0c–d | gpu-window | — | Qualify TP3 or document the gap |
 | E62 | Fallback: third-card cost model and worker | T8.1 | decision | — | Fit and break-even if needed |
 | E63 | Fallback: three-card placement and ladder | T8.2 | decision | — | Independently qualify TP2 + worker |
 | E64 | Cross-profile optimization | T9.1 | gpu-window | — | Backport or specialize |
@@ -152,7 +177,7 @@ Goal: bring the system to its maximum potential and document every experiment, w
 | T3.48 | user-space Engram row cache (264 B rows, ~22× denser than page cache; bounded by the +1.7–3.1 s cold cost per request) | — (overlay) | low (experiment) |
 | T3.49 | admission-time Engram prefetch for chunk 0 (the only part of the cold cost chunk-ahead cannot hide) | — (overlay) | low–medium (experiment; ~2 s TTFT on every cold request) |
 | T3.51 | #35257 upstream post prep: scrub the gist (author / thread / task leaks, stale comment), correct the cost / NLL / common-case / repeat-count claims, run upstream `test_topk_v2.py` + a streaming-range probe, rebase onto main; posting is the owner's | the derivative-lab review `c3a6413` (do not post as-is) | **done 2026-10-12 (E45)** — found and fixed a real cluster-path defect (patch 0061); gist v2 in `.amp/in/t351/gist-v2/`, owner posts |
-| TK.3b | activation-format error on real expert weights | — | low |
+| TK.3b | Activation-format error on real expert weights | [C1/C4 median layer error ratios 5.17× / 5.16×](../evidence/e60/README.md#tk3b-keep-mxfp8-activations) | done |
 | K10 | decode-shaped MXFP4 grouped GEMM (M tile 16–32) | parked (E12: served path already at roofline) | parked |
 | ~~T3.31 idea 8~~ | **done 2026-10-09**: 262K × 4 at 219 / 165 + chunk 8192 passes every gate with `SGLANG_DSV41_EXPANDABLE_SEGMENTS_AFTER_CAPTURE=1` (stress 678 s, needles TTFT 123 s, NLL 0 moved, C1 / C4 unchanged; 114 mapping retries at 16–20 MiB free — no headroom at the shape); ~~per-serve lever, default off~~ **launcher default-on since 2026-10-09** (64K × 4 soak: cost 0, +380 MiB stress trough; `=0` restores the pre-flip allocator) | — | done |
 | ~~64K × 4 soak, lever on~~ | **done 2026-10-09**: lever cost 0 (NLL 0 moved, C1 / C4 =, per-chunk prefill = on identical prompts, stress trough +380 MiB, 8 soak blocks clean, 0 allocator retries); default flip is an owner decision | — | done |
