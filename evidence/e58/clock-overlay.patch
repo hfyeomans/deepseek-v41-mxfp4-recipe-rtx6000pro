@@ -1,0 +1,36 @@
+diff --git a/python/sglang/srt/layers/moe/e58.py b/python/sglang/srt/layers/moe/e58.py
+index 57dd04c..6418133 100644
+--- a/python/sglang/srt/layers/moe/e58.py
++++ b/python/sglang/srt/layers/moe/e58.py
+@@ -175,11 +175,18 @@ def restore_ordered(compact):
+     method = layers[0][0]
+     stream = method.streamer
+     assert not stream.forward_open and all(m._pending is None for m, _ in layers.values())
++    clock = time.perf_counter_ns
++    start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
++    stamps = [clock()]
+     torch.cuda.synchronize()
++    stamps.append(clock())
+     if stream.tp_rank == 0:
+         method.wrapper.cpu_infer.sync()
+         layers[39][0].provider.check_forward_end()
++    stamps.append(clock())
+     dist.barrier(group=stream.cpu_group)
++    stamps.append(clock())
++    start.record()
+     # No readers until both ranks return. Each rank writes disjoint host slices.
+     # One CUDA stream orders reuse of the staging slot even for repeated moves.
+     counts = (len(history), 0, 0)
+@@ -197,6 +204,12 @@ def restore_ordered(compact):
+     home[-1] = -1
+     for m, _ in layers.values():
+         m.e58_table.copy_(home)
++    end.record()
++    stamps.append(clock())
+     torch.cuda.synchronize()
++    stamps.append(clock())
+     dist.barrier(group=stream.cpu_group)
++    stamps.append(clock())
++    if burst is not None:
++        burst.update(stamps=stamps, stream_ms=start.elapsed_time(end))
+     return counts

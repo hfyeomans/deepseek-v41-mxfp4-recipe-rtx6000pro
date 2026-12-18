@@ -1,0 +1,93 @@
+diff --git a/python/sglang/srt/layers/moe/e58.py b/python/sglang/srt/layers/moe/e58.py
+index 57dd04c..d276236 100644
+--- a/python/sglang/srt/layers/moe/e58.py
++++ b/python/sglang/srt/layers/moe/e58.py
+@@ -243,19 +243,32 @@ def protect_prefix(req, event):
+ @torch.no_grad()
+ def finish_prefix(scheduler, trigger):
+     global mode
+-    assert burst['admitted'] == burst['expected'] and scheduler.is_fully_idle()
++    assert burst['admitted'] == burst['expected']
++    assert scheduler.is_fully_idle(queued=int(trigger == 'queued'))
+     assert 'done' not in burst and burst['full'] > 64
+-    assert bool(history) == (burst['kind'] != 'fixed')
++    assert bool(history) == (burst['kind'] in ('keep', 'purge', 'home'))
+     burst.update(trigger=trigger, begin=time.perf_counter_ns(), moves=len(history))
+     mode = None
+     pending.clear()
+-    if burst['kind'] == 'purge' and not scheduler.flush_cache(empty_cache=False):
++    if burst['kind'] in ('purge', 'clear') and not scheduler.flush_cache(empty_cache=False):
+         raise RuntimeError('E58 prefix reset failed')
+     if history:
+         burst['counts'] = restore_ordered(True)
+     burst['done'] = time.perf_counter_ns()
+
+
++def defer_for_home(scheduler, running):
++    # Single queued fifth request. Never publish KV produced on a changed
++    # map. Charge the full restore to that request, before its first lookup.
++    if burst is None or burst['kind'] != 'home' or 'fifth' not in burst or 'done' in burst:
++        return False
++    assert len(scheduler.waiting_queue) == 1 and scheduler.chunked_req is None
++    if not running.is_empty() or not scheduler.is_fully_idle(queued=1):
++        return True
++    finish_prefix(scheduler, 'queued')
++    return False
++
++
+ def on_idle(scheduler):
+     if burst is not None and 'expected' in burst:
+         if burst['admitted'] == burst['expected'] and 'done' not in burst:
+@@ -381,7 +394,7 @@ def before_replay(bs):
+             agree(pending)
+             burst['proposed'] = len(pending)
+             burst['plan'] = hashlib.sha256(json.dumps(pending).encode()).hexdigest()
+-        if pending and burst['kind'] != 'fixed':
++        if pending and burst['kind'] not in ('fixed', 'clear'):
+             pair = pending.pop(0)
+             move(*pair)
+             history.append(pair)
+@@ -454,7 +467,7 @@ def on_flush():
+     assert burst is None or command == 'inspect'
+     if command.startswith('prefix-'):
+         _, kind, expected = command.split('-')
+-        assert kind in ('fixed', 'keep', 'purge') and expected in ('4', '5')
++        assert kind in ('fixed', 'keep', 'purge', 'home', 'clear') and expected in ('4', '5')
+         assert mode == 'auto' and not pending and not history and not rows
+         burst = dict(kind=kind, rank=stream.tp_rank, expected=int(expected),
+                      admitted=0, full=0, solo_steps=0, blocked=[])
+diff --git a/python/sglang/srt/managers/scheduler.py b/python/sglang/srt/managers/scheduler.py
+index 2afead9..0e10b27 100644
+--- a/python/sglang/srt/managers/scheduler.py
++++ b/python/sglang/srt/managers/scheduler.py
+@@ -3511,9 +3511,11 @@ class Scheduler(
+             if running_batch.is_empty():
+                 running_batch.batch_is_full = False
+
++        from sglang.srt.layers.moe import e58
++
+         if self.dllm_config is not None:
+             new_batch = self.get_new_batch_dllm(running_batch)
+-        elif self._should_defer_prefill():
++        elif self._should_defer_prefill() or e58.defer_for_home(self, running_batch):
+             new_batch = None
+         else:
+             prefill_plan = self.get_new_batch_prefill(running_batch)
+@@ -4667,7 +4669,7 @@ class Scheduler(
+         # sleep until next event
+         self.maybe_sleep_on_idle()
+
+-    def is_fully_idle(self, for_health_check=False) -> bool:
++    def is_fully_idle(self, for_health_check=False, *, queued=0) -> bool:
+         # Health check piggybacks on running requests in process_output.
+         # Only running_batch + waiting_queue guarantee active GPU processing;
+         # disagg queues (bootstrap/prealloc/transfer) may have items without
+@@ -4684,7 +4686,7 @@ class Scheduler(
+         )
+
+         # Waiting queues: waiting + bootstrapping + preallocation + kv transfer (decode)
+-        idle &= len(self.waiting_queue) == 0
++        idle &= len(self.waiting_queue) == queued
+
+         if (
+             for_health_check

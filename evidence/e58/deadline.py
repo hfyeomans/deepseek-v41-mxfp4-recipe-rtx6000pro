@@ -33,16 +33,16 @@ def reserve(layers, used, limits, budget):
     return chosen
 
 
-def rollout(ids, home, prior, choose):
+def rollout(ids, home, prior, choose, *, refresh=256):
     layers = np.arange(len(home))[:, None]
     used = np.zeros(len(home), dtype=int)
     current = home.copy()
     missed = ~current[layers, ids]
-    for start in range(64, len(ids), 256):
+    for start in range(64, len(ids), refresh):
         recent = ids[max(0, start-256):start] + layers * home.shape[1]
         counts = np.bincount(recent.ravel(), minlength=home.size).reshape(home.shape)
         layer, hot, cold = candidates(home, current, counts, prior)
-        end = min(len(ids), start + 256)
+        end = min(len(ids), start + refresh)
         chosen = choose(layer, min(80, end-start), used)
         missed[start:end] = ~current[layers, ids[start:end]]
         for step, j in enumerate(chosen, start):
@@ -52,7 +52,7 @@ def rollout(ids, home, prior, choose):
             missed[step:end, i] = ~current[i, ids[step:end, i]]
     assert np.array_equal((home & ~current).sum(axis=1), used)
     assert np.array_equal((~home & current).sum(axis=1), used)
-    return dict(cpu=missed.sum(axis=(1,2)).reshape(8,448).sum(axis=1).tolist(),
+    return dict(cpu=missed.sum(axis=(1,2)).reshape(-1,448).sum(axis=1).tolist(),
                 touches=int(missed.any(axis=2).sum()), pairs=used.tolist())
 
 

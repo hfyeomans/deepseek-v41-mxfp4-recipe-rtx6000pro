@@ -455,3 +455,99 @@ The middle repeat profiled eight steps at each width. Compare the whole profiled
 During each sampled move, each rank transferred 9,400,320 bytes in each direction between the two Gloo barriers. The union across directions and GPUs averaged 0.955 ms per step. Across both barriers, entry skew totaled 0.458 ms per step and the time from later entry to later exit totaled 0.059 ms. These are outbound moves during generation, **not** the return. The earlier [reader clocks](#e58l1-the-readers-waited-for-repair) cover ordered repair, not this compact return. Measure the compact return separately and pair outstanding CPU jobs with the GPU waits before attributing the remaining time.
 
 Both home checks reproduced 65,653 scores and 1,280 greedy positions. Frozen scores matched live14. No kernel alerts or sampled thermal slowdowns. Maximum 76.93 °C and 229.2 W. Host swap-outs increased during launch, not during the three blocks. CPU-only repository checks ran during startup. [Protocol](protocol.md#rank-transitions).
+
+### E58l.1: CPU jobs explain most of the four-stream wait
+
+**On `el8`, required CPU jobs overlapped 8.85 of 9.37 ms of exposed idle time per four-stream step.** The previous layer still owed 2.73 ms. At one stream, CPU jobs covered only 0.83 of 1.74 ms. Don't treat every gap as time a faster CPU could recover.
+
+| [Live34](clocks.jsonl), ms per profiled step | Static | Frozen live14 | Move then restore |
+|---|---:|---:|---:|
+| C4 GPU 0 idle before result copy while GPU 1 waited | 9.374 | 4.010 | 7.179 |
+| During current immediate job | 6.123 | 2.432 | 4.427 |
+| During previous deferred job | 2.725 | 0.938 | 2.175 |
+| Unexplained | 0.526 | 0.640 | 0.577 |
+| C1 idle on the same definition | 1.735 | 1.373 | 1.672 |
+| C1 unexplained | 0.903 | 0.784 | 0.860 |
+
+The [queue clocks](clocks.py) match 1,920 result copies to immediate and deferred jobs. Count only the intersection with idle time, not the entire job. The C4 sync callback overlapped 8.36 ms on static. Adding that to CPU work would double count. All-gather took 0.035 ms per C4 step after both arrived, and custom reductions took 0.47–0.48 ms. Host calls to wait on events do not measure device stalls.
+
+**Compact repair itself took 77.51 / 77.71 ms.** In the two unprofiled repeats, the full span across ranks took 77.89 / 78.17 ms. Giving both ranks a simultaneous start and deleting outer waits saves just 0.38 / 0.46 ms. The inner span includes host dispatch, reformatting, transfers and any waits inside repair. Even one direction of 80 × 9,400,320 bytes per GPU needs 11.94 ms at the Gen5 ×16 encoding limit, before protocol overhead. A blocking return cannot meet 10 ms by changing fences.
+
+[Client observations](rank-clocks.jsonl): the return reused 768 tokens and matched the answer, but took 74.08 / 80.15 ms extra. Two of four burst replies changed again. The profiler added 802–883 ms per burst. Both home checks matched all 65,653 scores and greedy probes, and the frozen check matched live14. No kernel alerts, timed swap-outs or sampled thermal slowdowns. Peak 230.4 W and 77.91 °C. Startup incurred 9,877 swap-outs. These are diagnostics from one instrumented launch.
+
+### E58l.2: keep the originals on the host
+
+**A rotating cache in spare VRAM is too small.** Nine replicas fit the 83 MiB measured floor. Even replacing all nine perfectly every step after step 64 can save at most 9 × 4 selections per step. That leaves at least 8.325% on CPU. Borrowing all 165 prefill slots until the next prompt and filling up to four per step left 8.66% at the 64-step cadence, or 8.18% if never cleared. Neither passed any of [17 replay orders](rotate.jsonl). A predictor with the next block's routes and instant fills achieved 7.71% with resets. It is a bound for one fixed map per block, not a deployable policy.
+
+Instead, leave the original 165 KT slots untouched. When a CPU expert moves onto a GPU, route the displaced expert to an appended KT slot and keep a pinned copy of each rank's original GPU slice. Once both ranks finish reading, copy only **host → GPU** and restore the home table at its original address. Streamed prefill must see the home version before staging. No persistent extra GPU weight slots.
+
+The [one-layer probe](versioned.py) used layer 3 of Flash-1214, all 219 GPU and 165 CPU experts plus four displaced experts. Both ranks matched the original weights, scales and tables. Captured batches 1–4 matched eager outputs before, during a single move and after recovery, including D4 on rank 0. The real prefill staging path and 1,024-row fused output matched the checkpoint reference on each GPU. The arena hash never changed. The container denied NUMA binding, so these timings do not establish a preferred CPU placement.
+
+| [Slower rank median](versioned.jsonl), 60 samples each | Forward | Reverse |
+|---|---:|---:|
+| Restore 1 slot | 0.186 ms | 0.186 ms |
+| Restore 2 slots | 0.350 ms | 0.350 ms |
+| Restore 4 slots | 0.687 ms | 0.687 ms |
+
+| [Replay](shadow-cost.jsonl), slots per layer | Median CPU routes | Orders below 8% | Peak added host GiB | Median full drain |
+|---:|---:|---:|---:|---:|
+| 4 | 9.15% | 0/17 | 6.10 | 27.5 ms |
+| 8 | 8.15% | 0/17 | 12.19 | 55.0 ms |
+| 9 | 8.001% | 8/17 | 13.72 | 62.4 ms |
+| 10 | 7.88% | 16/17 | 15.24 | 69.0 ms |
+| 11 | 7.75% | 17/17 | 16.77 | 76.4 ms |
+| 12 | 7.66% | 17/17 | 18.29 | 82.5 ms |
+| 16 | 7.40% | 17/17 | 24.39 | 110.0 ms |
+| 24 | 7.21% | 17/17 | 33.22 | 132.3 ms |
+| 32 | 7.21% | 17/17 | 39.81 | 132.4 ms |
+
+**Eleven is the smallest passing uniform allocation on these orders.** We tested 12 after 8 failed and 16 passed, then checked 9–11 because streamed prefill left little margin at 12. Ten narrowly missed one order (8.003%). At 11 all 440 slots filled and the worst order reached 7.891%. With immediate parallel start and no competing transfers, the model predicts each layer can finish before either recorded live21 short reader needs it.
+
+The table charges the measured 22,118,400-byte KT stride per reserved slot plus two 9,400,320-byte backups per move. It excludes transient incoming buffers, populating the slots, synchronization and memory pressure on Engram. This does not establish live fit, return latency, quality or throughput. [Protocol](protocol.md#immutable-slots).
+
+### E58l.3: one ordered worker per rank beat a two-layer window
+
+**Keep 11 slots per layer for further testing.** A worker on each rank restores GPU slices in layer order while the reader starts independent work. Before a layer can read its weights, both ranks must confirm that layer has returned. With only two layers in flight the reader repeatedly runs out of ready layers on short prompts.
+
+| [Extra time vs no repair](pipeline.jsonl), median of four paired trials per order | Short, forward / reverse | Streamed, forward / reverse |
+|---|---:|---:|
+| Drain all 11 × 40 slots first | 74.33 / 75.26 ms | 74.83 / 74.79 ms |
+| Two-layer event window, 11 | 13.97 / 19.47 ms | 56.15 / 56.23 ms |
+| Ordered worker, 11 | **1.67 / 3.70 ms** | **56.34 / 56.49 ms** |
+| Ordered worker, 12 | 3.04 / 0.70 ms | 63.01 / 63.12 ms |
+
+The worst short pair at 11 with ordered workers added 5.96 ms. Streamed copies compete with the return for bandwidth. At 11 the median overhead was 4.9% of the 1,154 ms control, with only about 1.2 ms to spare against 5%. At 12 it was 5.5%. Both overlapping designs at 11 held the replacement reader until both ranks finished under a 20 ms rank delay and a cancelled host read. Restored bytes and tables matched.
+
+This [timing screen](pipeline.py) uses real transfers but simulated short reader intervals and a reused synthetic prefill arena. It excludes GEMMs, actual SGLang cancellation, filling the backups and live memory pressure. These times are **not client TTFT**. The 11-slot result earns a test of cache safety, not a default change.
+
+### E58l.4: the pages came back but the fifth caller waited
+
+**Keep static `el8`.** [Live35](pages.jsonl) recovered all four repeat hits and all eight fifth and repeat answers. Three of the four fifth requests exceeded the 5% first-token limit. Both fresh prompts missed. A cache fix can save the repeat while making the original request slower.
+
+All arms proposed the same 80 moves. The new arm stopped writing pages at the first move, drained the four readers, restored both ranks and only then admitted the queued fifth prompt. It could safely extend a clean prefix or create a fresh one. The table compares that arm with fixed placement. Times include waiting in the queue. Slashes separate forward and reverse order **in one launch**.
+
+| Prompt | Fifth TTFT, fixed → restore (ms) | Extra wait | Repeat cached tokens | Repeat TTFT, fixed → restore (ms) |
+|---|---|---:|---:|---|
+| Shared | 3,241 → 3,790 / 3,247 → 3,363 | +16.9% / +3.6% | 1,024 | 537 → 529 / 534 → 480 |
+| Fresh | 4,350 → 4,841 / 3,940 → 4,931 | +11.3% / +25.1% | 768 | 510 → 508 / 466 → 511 |
+
+Keeping only pre-move pages reused 768 / 0 tokens on shared / fresh repeats. It matched none of the eight answers. Resetting the cache without moving weights matched all four fifth answers but none of the repeats. Neither control can substitute for the fixed fifth **and** its repeat.
+
+Compact repair cost 77.8–78.3 ms. Even subtracting that entire span leaves the same three misses. The interval from fifth send to the last of the first four clients finishing grew by 140–715 ms. Two of those four answers changed in every comparison. This is a client-side breakdown, not proof that synchronization caused the difference. The test used the prior compact repair, **not** the new host backups. It does not test a general queue or mixed-version KV reuse.
+
+Both ranks verified all 160 touched slots after each moving trial. The initial and final 65,653 scores and greedy probes matched. No kernel alerts, thermal slowdowns or swap-outs during the trials. Startup recorded 8,439 swap-outs. Peak sampled power and temperature were 208.8 W and 77.05 °C. Recipe `a79fd89`, overlay `ea5425d`, packed 1214, TP2 at 262K × 4. [Protocol](protocol.md#queued-page-publication).
+
+### E58l.5: a clean boundary costs the learned placement
+
+**Do not build a live controller on this policy.** The earlier 7.75% CPU share required carrying the learned map through eight consecutive 448-step waves. If every new prompt needs a clean map, the same placement rule restarts eight times. Even with free transfers, it misses the <8% target in all 17 [replay orders](boundary.jsonl).
+
+| Waves between resets | Median CPU share | Orders under 8% | Median moves over all eight waves |
+|---:|---:|---:|---:|
+| 1 | 9.80% | 0/17 | 1,266 |
+| 2 | 9.00% | 0/17 | 1,209 |
+| 4 | 8.19% | 0/17 | 879 |
+| 8 | 7.75% | 17/17 | 440 |
+
+At one wave per reset the first decision comes after 64 steps and the second after 320. Grant all 160 moves immediately at step 64, perfect knowledge of the remaining routes, 11 slots per layer and no eviction cost. Even then the CPU share is **8.19–8.25%**. Ranking alone cannot pass. Refreshing every 64 steps instead of 256 brought the actual frequency rule to 8.80%, at 3,030 moves across eight waves.
+
+With one move every step after warmup, no layer cap and perfect foresight, [optimal matching](boundary.py) gives an optimistic 7.76–7.81%. That narrow opening does not pay for moving, recovering or preserving the cache. These are aligned recorded routes, not live requests. Reopen only for a way to reuse learning across clean prefills or change the admission cost and cadence. Require a measured return pass before E58k. Continue to E61.

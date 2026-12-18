@@ -18,9 +18,9 @@ from openai_client import auth_headers
 
 
 def expected_hit(case, kind):
-    if kind == 'purge' or (kind == 'keep' and case == 'queue'):
+    if kind in ('purge', 'clear') or (kind == 'keep' and case == 'queue'):
         return 0
-    if kind == 'fixed' and case == 'fork':
+    if kind in ('fixed', 'home') and case == 'fork':
         return 1024
     return 768
 
@@ -94,6 +94,7 @@ def waves(pool, case, gap, on_full=None):
 
 def audit(run):
     case, kind = run['case'], run['kind']
+    moving = kind not in ('fixed', 'clear')
     first, answer, ranks = run['first'], run['answer'], run['ranks']
     assert sorted(r['rank'] for r in ranks) == [0, 1]
     assert 0 <= (answer['sent']-max(c['end'] for c in first))/1e6-run['gap'] < 20
@@ -109,42 +110,39 @@ def audit(run):
     for r in ranks:
         assert r['kind'] == kind and r['admitted'] == len(first)+1 and r['expected'] == len(first)
         assert r['full'] > 64 and 0 < r['proposed'] <= 80
-        assert r['moves'] == (0 if kind == 'fixed' else min(r['full']-64, r['proposed']))
+        assert r['moves'] == (min(r['full']-64, r['proposed']) if moving else 0)
         assert r['checked'] == 2*r['moves']
         assert r['begin'] <= r['done'] <= r['released'] < answer['end']
         assert answer['sent'] <= r['next'] <= r['released']
-        assert (r['done'] <= r['next'] if r['trigger'] == 'idle' else r['next'] <= r['begin'])
+        if kind == 'home':
+            assert r['trigger'] == 'queued' and first[4]['sent'] <= r['begin'] <= r['done'] < first[4]['end']
+            assert r['done'] <= r['next']
+        else:
+            assert (r['done'] <= r['next'] if r['trigger'] == 'idle' else r['next'] <= r['begin'])
         if case == 'cancel':
             assert r['solo_steps'] > 0
         if len(first) == 5:
             assert r['fifth'][0] == 4 and r['fifth'][2] > 64
-            assert (r['fifth'][1] > 0) == (kind != 'fixed')
-        if kind != 'fixed':
+            assert (r['fifth'][1] > 0) == moving
+        if moving:
             assert r['counts'] == [r['moves'], 0, 0]
             assert ['finish', 768] in r['blocked']
-            assert sum(event == 'prefill' for event, _ in r['blocked']) == len(first)-4
+            assert sum(event == 'prefill' for event, _ in r['blocked']) == (0 if kind == 'home' else len(first)-4)
         else:
             assert not r['blocked']
     for key in ('full', 'proposed', 'moves', 'plan', 'solo_steps', 'trigger', 'blocked'):
         assert ranks[0][key] == ranks[1][key], key
 
 
-def main(path, reverse):
-    report = dict(runs=[], reverse=reverse)
-    stamp_or_exit(report, path, 'e58/prefix.py')
+def collect(path, report, trials):
     container = report['evidence']['container_id']
 
     def command(name):
         subprocess.run(['docker', 'exec', container, 'touch', '/tmp/e58-'+name], check=True)
         flush(URL)
 
-    cases = [('fork', 250), ('cancel', 250), ('repeat', 250), ('repeat', 0),
-             ('repeat', 2000), ('code', 250), ('code', 2000), ('queue', 250)]
-    order = ['fixed', 'purge', 'keep']
-    if reverse:
-        order.reverse()
     with ThreadPoolExecutor(5) as pool:
-        for case, gap in cases:
+        for case, gap, order in trials:
             for kind in order:
                 command('auto')
                 command(f'prefix-{kind}-{5 if case in ("queue", "fork") else 4}')
@@ -161,6 +159,17 @@ def main(path, reverse):
                 path.write_text(json.dumps(report, allow_nan=False)+'\n')
                 print(case, gap, kind, run['batches'], round(answer['ttft_ms']), ranks[0]['moves'], flush=True)
                 audit(run)
+
+
+def main(path, reverse):
+    report = dict(runs=[], reverse=reverse)
+    stamp_or_exit(report, path, 'e58/prefix.py')
+    cases = [('fork', 250), ('cancel', 250), ('repeat', 250), ('repeat', 0),
+             ('repeat', 2000), ('code', 250), ('code', 2000), ('queue', 250)]
+    order = ['fixed', 'purge', 'keep']
+    if reverse:
+        order.reverse()
+    collect(path, report, [(case, gap, order) for case, gap in cases])
     reference = {(r['case'],r['gap']):r['answer']['digest'] for r in report['runs'] if r['kind']=='fixed'}
     report['changed'] = [(r['case'], r['gap'], r['kind']) for r in report['runs']
                          if r['answer']['digest'] != reference[r['case'],r['gap']]]

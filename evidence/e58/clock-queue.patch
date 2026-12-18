@@ -1,0 +1,69 @@
+--- a/kt-kernel/cpu_backend/task_queue.cpp
++++ b/kt-kernel/cpu_backend/task_queue.cpp
+@@ -13,9 +13,22 @@
+ #include <sched.h>
+
+ #include <chrono>
++#include <cstdio>
+ #include <iostream>
+ #include <thread>
+
++namespace {
++long long stamp() {
++  return std::chrono::duration_cast<std::chrono::nanoseconds>(
++      std::chrono::system_clock::now().time_since_epoch()).count();
++}
++void sample(long long tag, long long start, long long end) {
++  static FILE* file = std::fopen("/tmp/kt-jobs.bin", "ab");
++  long long times[] = {tag, start, end};
++  if (!file || std::fwrite(times, sizeof(times), 1, file) != 1) std::abort();
++}
++}
++
+ TaskQueue::TaskQueue() : done(false), pending(0) {
+   Node* dummy = new Node();
+   head.store(dummy, std::memory_order_relaxed);
+@@ -42,6 +55,7 @@
+ void TaskQueue::enqueue(std::function<void()> task) {
+   pending.fetch_add(1, std::memory_order_acq_rel);
+   Node* node = new Node(task);
++  node->submitted = stamp();
+   Node* prev = tail.exchange(node, std::memory_order_acq_rel);
+   prev->next.store(node, std::memory_order_release);
+   {
+@@ -51,6 +65,7 @@
+ }
+
+ void TaskQueue::sync(size_t allow_n_pending) {
++  const auto start = stamp();
+   std::exception_ptr task_exception;
+   {
+     std::unique_lock<std::mutex> lock(mtx);
+@@ -61,6 +76,7 @@
+     task_exception = first_exception;
+     first_exception = nullptr;
+   }
++  sample(-1LL - static_cast<long long>(allow_n_pending), start, stamp());
+   if (task_exception) std::rethrow_exception(task_exception);
+ }
+
+@@ -72,7 +88,9 @@
+       std::exception_ptr task_exception;
+       if (next->task) {
+         try {
++          const auto start = stamp();
+           next->task();
++          sample(next->submitted, start, stamp());
+         } catch (...) {
+           task_exception = std::current_exception();
+         }
+--- a/kt-kernel/cpu_backend/task_queue.h
++++ b/kt-kernel/cpu_backend/task_queue.h
+@@ -32,6 +32,7 @@
+   struct Node {
+     std::function<void()> task;
+     std::atomic<Node*> next;
++    long long submitted;
+     Node() : task(nullptr), next(nullptr) {}
+     Node(const std::function<void()>& t) : task(t), next(nullptr) {}
+   };

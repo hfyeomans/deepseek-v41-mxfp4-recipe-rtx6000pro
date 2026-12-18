@@ -63,13 +63,13 @@ class Capture:
             self.pool.sync_with_cuda_stream(stream, 0)
         return output
 
-    def check(self, swapped, reference):
+    def check(self, swapped, reference, demoted=219):
         for graph, ids, output in self.graphs:
             graph.replay()
             torch.cuda.synchronize()
             expected = ids.clone()
             if swapped:
-                expected[ids == 0] = 219
+                expected[ids == 0] = demoted
                 expected[ids == 219] = 0
             gpu = expected.masked_fill(expected >= 219, -1)
             ref = self.fused(self.x, gpu, self.weights, *reference, 10., 2, self.rank)
