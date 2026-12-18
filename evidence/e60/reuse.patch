@@ -1,0 +1,59 @@
+--- a/kt-kernel/operators/amx/fp4-moe.hpp
++++ b/kt-kernel/operators/amx/fp4-moe.hpp
+@@ -534,25 +534,20 @@
+
+ #endif
+
+-  // mat-mat: 4×4 register tile (M_TILE=4, N_TILE=4 → 16 累加器)。
+-  // 每 K-group 解码 4 行 N 一次, 被 4 个 token 共享 → PSHUFB 解码开销 / 4。
+-  // M / N 尾巴回退到 mat-vec 单 token 内层 (V4 chunked-prefill 16/32/64 整数倍, 极少触发)。
++  // Share one weight unpack across MB rows routed to the same expert.
++  template <int MB = 4>
+   static void fp4_mat_mat_kgroup(int m, int n, int k, int k_group_size, BufferA* ba, BufferB* bb, BufferC* bc, int ith,
+                                  int nth) {
+     auto [n_start, n_end] = split_range_n(n, ith, nth);
+     if (n_start >= n_end) return;
+     const int kg_count = k / 32;
+-    constexpr int MB = 4;
++    static_assert(MB >= 2 && MB <= 4);
+     constexpr int NB = 4;
+
+     int m_pos = 0;
+     for (; m_pos + MB <= m; m_pos += MB) {
+-      __m512bh* a_rows[MB] = {
+-          (__m512bh*)ba->get_submat(m, k, m_pos + 0, 0),
+-          (__m512bh*)ba->get_submat(m, k, m_pos + 1, 0),
+-          (__m512bh*)ba->get_submat(m, k, m_pos + 2, 0),
+-          (__m512bh*)ba->get_submat(m, k, m_pos + 3, 0),
+-      };
++      __m512bh* a_rows[MB];
++      for (int i = 0; i < MB; ++i) a_rows[i] = (__m512bh*)ba->get_submat(m, k, m_pos + i, 0);
+
+       int n_pos = n_start;
+       for (; n_pos + NB <= n_end; n_pos += NB) {
+@@ -590,8 +585,8 @@
+   } while (0)
+           V_FMA_ROW(0);
+           V_FMA_ROW(1);
+-          V_FMA_ROW(2);
+-          V_FMA_ROW(3);
++          if constexpr (MB >= 3) V_FMA_ROW(2);
++          if constexpr (MB == 4) V_FMA_ROW(3);
+ #undef V_FMA_ROW
+         }
+         for (int i = 0; i < MB; i++) {
+@@ -668,6 +663,14 @@
+     GemmKernel224MXFP4SmallKGroup::fp4_mat_vec_kgroup_natural(n, k, ba.get(), bb.get(), bc.get(), ith, nth);
+     return;
+   }
++  using K = GemmKernel224MXFP4SmallKGroup;
++  if (k_group_size == 32 && k % 32 == 0 && !ba->natural_order) {
++    switch (m) {
++      case 2: return K::fp4_mat_mat_kgroup<2>(m, n, k, k_group_size, ba.get(), bb.get(), bc.get(), ith, nth);
++      case 3: return K::fp4_mat_mat_kgroup<3>(m, n, k, k_group_size, ba.get(), bb.get(), bc.get(), ith, nth);
++      case 4: return K::fp4_mat_mat_kgroup<4>(m, n, k, k_group_size, ba.get(), bb.get(), bc.get(), ith, nth);
++    }
++  }
+ #endif
+   GemmKernel224MXFP4SmallKGroup::fp4_mat_vec_kgroup(m, n, k, k_group_size, ba.get(), bb.get(), bc.get(), ith, nth);
+ }

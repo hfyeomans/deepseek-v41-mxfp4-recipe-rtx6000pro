@@ -292,3 +292,77 @@ For each of 40 layers, divide the norm of the output difference by the norm of t
 [Replay](activation.py) used 56 captured steps per width from [E59](../e59/README.md#most-apparently-empty-four-stream-handoffs-still-carry-work), mapped physical GPU slots back to checkpoint experts with `el8`, and held inputs, routing and mixture weights fixed. Apply FlashInfer block-32 quantization to the input and post-SwiGLU activations. Compare to BF16 at those same boundaries using identical dequantized weights, FP32 multiplies and sums, clamp 10 and TF32 off. Each layer starts from its own captured input. This excludes CPU routes, TP reduction rounding and error propagation across layers. It does not test the compiled E13 kernel against its own reference or replace served quality checks.
 
 To repeat, mount `results/e59/routes` at `/routes`, the 1214 cache entry at `/model` and shared Hub blobs at `/blobs`, read-only. From the repository root inside `dsv41-kt:recipe` (`314749b5a268`) with GPU 0 visible, run `PYTHONPATH=evidence/e59 python3 evidence/e60/activation.py > results/e60d/activation.jsonl`. Keep tensors local. Only the per-layer counts and squared norms need to travel.
+
+## E60d: faster FP8 kernels lost throughput at four streams
+
+**Keep GEMM.** The [shape-selected GEMV path](../../patches/sglang/README.md) won all ten solo batches but missed the 5% wall throughput target in both orders. It lost all ten four-stream batches and raised four-stream p95 gaps by 15.70% / 14.90%. A solo-only dispatch would need to earn its own win on more than one prompt and protect transitions into and out of batches.
+
+| Stock → GEMV enabled | First pair | Reverse pair |
+|---|---:|---:|
+| C1 wall tok/s | 58.06 → 60.50 (+4.19%) | 58.00 → 60.66 (+4.59%) |
+| C2 wall tok/s | 83.17 → 74.97 (−9.86%) | 74.82 → 75.27 (+0.61%) |
+| C4 wall tok/s | 118.74 → 103.82 (−12.56%) | 117.35 → 104.08 (−11.30%) |
+| C1 / C4 summed decode tok/s | 60.70 / 125.49 → 63.73 / 109.76 | 60.66 / 124.30 → 63.54 / 110.01 |
+| C4 short TTFT, ms | 730 → 837 | 727 → 835 |
+| C4 p95 stream gap, ms | 37.47 → 43.35 | 38.31 → 44.02 |
+| Fresh 16K TTFT, s (tok/s) | 3.598 (4,438) → 3.610 (4,423) | 3.511 (4,548) → 3.607 (4,433) |
+| Fresh 32K TTFT, s (tok/s) | 6.991 (4,585) → 6.977 (4,590) | 6.876 (4,666) → 6.976 (4,571) |
+
+[Four launches](dispatch.jsonl), December 18, 2026: recipe `a79fd89`, overlay `396feb89`, image `314749b5a268`, developer mode, packed `el8`, 219 GPU / 165 CPU experts, D4, 16 CPU workers, host threads 16–31, 262K × 4 and chunk 8,192. Only `SGLANG_DSV41_FP8_GEMV` changed: 0 → 1 → 1 → 0. Run `bench-decode.py --runs 5 --warmup 1 --max-tokens 384 --fixture-offset 6 --seed 6045 --concurrency 1,2,4 --distinct-prompts`, then `bench-prefill.py --runs 3 --tokens 16384,32768 --seed 6045`, both against port 8000. Use medians over batches for rates and per-batch p95 gaps, over individual requests for short TTFT. Each width repeats one fixture set. Generated routes were not fixed. The C2 control varied too much to infer a repeatable effect.
+
+All four launches passed smoke and C2–4 same-prompt checks. No timed swap-outs, OOM kills, kernel alerts or sampled thermal slowdowns. Minimum free VRAM 224 / 271 MiB, peak 88.39 / 81.61 °C and 259.0 / 256.8 W. A separate CPU extension build ran during the first GEMV load and ended before readiness. Do not compare startup times. The screen stopped before quality, coding and soak qualification.
+
+## E60d: where the second GPU waits
+
+**Look upstream of the CPU result copy.** With four streams on static `el8`, GPU 1 spent 9.44 ms per step inside reductions before GPU 0 arrived. Of that, 9.24 ms fell at the 40 reductions following CPU expert returns. Most of the delay had already happened when the copy began. Copying the 40 results took just 0.075 ms in total.
+
+| Mean ms per profiled step | GEMM C1 | GEMV C1 | GEMM C4 | GEMV C4 |
+|---|---:|---:|---:|---:|
+| Dense FP8, GPU 0 / GPU 1 | 3.67 / 3.65 | 2.49 / 2.50 | 3.66 / 3.62 | 2.96 / 2.94 |
+| GPU 1 arrived first, all custom reductions | 5.38 | 5.37 | 9.44 | 9.55 |
+| Of that, before GPU 0 started copying CPU results | 4.78 | 4.87 | 8.87 | 9.02 |
+| Of that, no recorded GPU 0 kernel or copy running | 2.50 | 2.62 | 6.33 | 6.30 |
+| GPU 0 arrived first, all custom reductions | 1.54 | 1.33 | 1.49 | 1.66 |
+| Last arrival to last exit, all custom reductions | 0.40 | 0.40 | 0.45 | 0.46 |
+
+The rows overlap. A faster reduction cannot recover time spent waiting for its inputs. The **6.33 ms** is a window to investigate, not a predicted speedup. GPU events alone cannot separate the CPU math, queued callbacks, host scheduling and tracing overhead. [E58l.1](../e58/README.md#e58l1-80-moves-delayed-the-next-solo-reply) added frozen and moving maps with untraced controls. We still need CPU job timestamps. The copies here return activations during ordinary decode, not weights during migration.
+
+[Trace check](dense.py) and [summaries](dense.jsonl): eight full steps per width and arm. Each step ended with an all-gather after 40 page splits, 202 dense multiplies and 83 custom reductions per GPU. Pair by ordinal within each step. All 2,656 pairs overlapped in the common trace clock and their exit times differed by at most 1.70 µs. Identify the 40 pinned host-to-device transfers by size (5,120 BF16 values per stream) and position before the same 40 reductions each step on GPU 0, with none on GPU 1. Subtract the union of GPU 0 activity across all streams from the interval between GPU 1 arrival and copy start.
+
+For dense time, take the union of GEMM, GEMV and split-K reduction intervals on each GPU separately. Stock used 202 GEMMs and 160 reductions per step. With `SGLANG_DSV41_FP8_GEMV=1`, C1 used 202 GEMVs and 80 reductions. C4 used 82 GEMVs, 120 GEMMs and 162 reductions. [The profiler](../../scripts/step-profile.py) now separates these from BF16 and unclassified work.
+
+To repeat after timing the first launch per arm, flush the cache and issue [traffic.py](../e58/traffic.py) `request(family, 5)` concurrently for family 0 at C1 or 0–3 at C4. Two seconds into the 448-token replies, call `/start_profile` with `activities=["GPU"]`, `num_steps=8`, stacks and shapes off. Save both rank files under `<launch>/c1` or `<launch>/c4` and run `python3 evidence/e60/dense.py <launch>/c1 <launch>/c4`. These diagnostic prompts differ from the timed fixtures. Their generated text differed between arms too. Do not subtract trace times from the live measurements.
+
+## E60d: unpack once per CPU expert
+
+**Sharing weights cut C4 replay time by another 5.85% / 5.07% over ordered unpacking.** Each of the 56 matched steps got faster in both orders and all outputs matched the recording. The gain did not repeat on [live requests](#e60d-cpu-reuse-starts-sooner-but-misses-pacing).
+
+| Median ms per captured step | Original | Ordered | Ordered + shared |
+|---|---:|---:|---:|
+| C1, forward | 6.388 | 6.361 | 6.441 |
+| C1, reverse | 6.491 | 6.456 | 6.444 |
+| C4, forward | 22.371 | 20.109 | 18.932 |
+| C4, reverse | 22.918 | 20.007 | 18.992 |
+
+The [E59 split](../e59/handoffs.py) produced 6,150 expert groups for 7,109 C4 routes. Counting each expert ID within each immediate or deferred job gives 5,516 groups with one row, 326 with two, 291 with three and 17 with four. Stock processes the rows separately. The [experiment patch](reuse.patch) specializes KT's existing four-column tile for two, three or four rows. Load and decode each weight group once, reuse it across those rows, and keep independent accumulators and the original BF16 pairs. All 1,750 solo groups had one row and bypassed this change.
+
+Follow the [E59 graph protocol](../e59/README.md#reproduce-the-fixed-route-comparisons), plain callbacks throughout. Run `graph.py` in six fresh containers: `plain1`, `ordered1`, `tile1`, `tile2`, `ordered2`, `plain2`. Use the E59a image, then that image with [ordered.patch](../e59/ordered.patch), then both patches in that order. Rebuild only the AVX512 BF16 extension. Check [loaded hashes, parity and timings](reuse.jsonl). Take the median over six passes per step after one warmup, then the median over steps. These are two launches per arm on one recording. Host swap-outs across load and replay reached 1,051,852 pages on `ordered1`. The reverse set recorded none. The first set cannot isolate paging during timing.
+
+## E60d: CPU reuse starts sooner but misses pacing
+
+**Keep the shipped CPU kernel.** First tokens arrived sooner at all three widths. C4 wall throughput cleared +5% only once, and C2 p95 gaps grew in both orders. Replay held the routes fixed. The live comparison includes routing and overlap with GPU work, and changes both unpacking and sharing together.
+
+| Stock → ordered + shared | Candidate first | Candidate last |
+|---|---:|---:|
+| C1 wall tok/s | 60.19 → 61.27 (+1.80%) | 60.52 → 61.23 (+1.18%) |
+| C2 wall tok/s | 83.22 → 79.02 (−5.05%) | 82.48 → 78.60 (−4.70%) |
+| C4 wall tok/s | 140.03 → 138.72 (−0.94%) | 133.83 → 140.64 (+5.08%) |
+| C1 / C2 / C4 median TTFT, ms | 239 / 442 / 626 → 207 / 350 / 573 | 236 / 444 / 648 → 214 / 334 / 572 |
+| C2 p95 gap, ms | 26.94 → 29.47 (+9.42%) | 27.05 → 30.13 (+11.37%) |
+| C4 p95 gap, ms | 34.29 → 35.44 | 37.67 → 35.54 |
+| Fresh 16K TTFT, s (tok/s) | 3.591 (4,463) → 3.594 (4,452) | 3.586 (4,470) → 3.458 (4,635) |
+| Fresh 32K TTFT, s (tok/s) | 6.977 (4,586) → 7.002 (4,564) | 6.960 (4,590) → 6.841 (4,674) |
+
+[Four launches](served.jsonl), December 18: packed `el8`, recipe `a79fd89`, overlay `396feb892`, qualified settings. Compare stock `314749b5a268` with the same image rebuilt with ordered and shared unpacking only (`3eda2b1eefa6`, extension `0aeec15f8303`). No E59 callback changes. Run [traffic.py](../e58/traffic.py) with no warmup, eight 448-token batches each at C1/C4. Divide all output tokens by total wall time and pool stream gaps per width. Then use the FP8 dispatch benchmark commands above with seed 6046 for both and `--concurrency 2` only for decode. C2 uses medians over five batches for wall rates and per-batch p95. Short TTFT uses individual requests.
+
+All four runs matched the 1,280 greedy positions and 65,653 corpus scores exactly and passed C2–4 consistency. Mixed responses matched 8/8 at C1 in both pairs but 16/32 and 20/32 at C4. No timed swap-outs, OOM kills, kernel alerts or sampled thermal slowdowns. Minimum free VRAM 204 / 193 MiB, peak 88.69 / 81.80 °C and 260.7 / 257.3 W. Stopped before coding, full-context stress and soak.

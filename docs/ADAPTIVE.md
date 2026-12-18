@@ -53,6 +53,8 @@ That rule saved 768 tokens of recomputation for the original prompt. It could no
 
 ## When is a move worth making?
 
-**Planned, [E58l.1–5](../plan/EXPERIMENTS.md#placement-recovery-budget).** First measure how much of the delay comes from a late rank, copying weights or recomputing a prefix. A faster barrier cannot restore a missing page. Test versioned expert ownership, layer-local waits and prefix reuse separately.
+**Price the wait a move can actually remove.** On [fixed `el8` at C4](../evidence/e60/README.md#e60d-where-the-second-gpu-waits), GPU 1 waited 9.44 ms per step for GPU 0 at reductions. During 6.33 ms of that wait, GPU 0 showed no kernel or copy activity before CPU results started coming back. This points to the handoff. It does not tell us how much time moving an expert saves.
+
+[Live33](../evidence/e58/README.md#e58l1-80-moves-delayed-the-next-solo-reply) isolated a return that hit all 768 cached tokens and reproduced the same answer. Restoring 80 pairs still delayed the first token by 74–75 ms. Two of four burst replies changed, so we cannot credit a shorter GPU wait to placement alone. [E58l.1–5](../plan/EXPERIMENTS.md#placement-recovery-budget) separates CPU work and synchronization before testing versioned expert ownership, layer-local waits and prefix reuse.
 
 The proposed controller would estimate how many milliseconds of CPU wait a swap saves over the rest of the burst. Subtract the extra time users would spend on migration, synchronization, recovery and cache misses, counting overlapping work only once. Reject a move that would leave the next reader waiting past its deadline, even if the burst would repay it. Until both immediate and queued returns pass live, the launcher stays on `el8`.

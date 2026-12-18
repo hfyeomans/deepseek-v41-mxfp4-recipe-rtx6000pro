@@ -60,7 +60,7 @@ def follower(index, cut, ready):
                 digest=hashlib.sha256(''.join(text).encode()).hexdigest())
 
 
-def waves(pool, case, gap):
+def waves(pool, case, gap, on_full=None):
     leader = prompt('below', 1, 0, 0)
     if case == 'code':
         leader = ('Write a Python function that returns the first word occurring exactly once. '
@@ -72,9 +72,13 @@ def waves(pool, case, gap):
     ready = [threading.Event() for _ in range(3)]
     first.extend(pool.submit(follower, i, case == 'cancel', event) for i, event in enumerate(ready))
     repeat = leader
-    if case in ('queue', 'fork'):
+    if on_full or case in ('queue', 'fork'):
         for event in ready:
             assert event.wait(90)
+    if on_full:
+        assert not any(job.done() for job in first)
+        on_full()
+    if case in ('queue', 'fork'):
         repeat = prompt('below', 1, 1, 0)
         if case == 'fork':
             # Fork inside the last live sliding window. Keep the newline in

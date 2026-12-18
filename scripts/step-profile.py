@@ -25,6 +25,8 @@ from pathlib import Path
 
 CATEGORIES: list[tuple[str, re.Pattern[str]]] = [
     ("dense_fp8_gemm", re.compile(r"w8a8_block_fp8|_w8a8")),
+    ("dense_fp8_gemv", re.compile(r"_fp8_gemv_block32")),
+    ("dense_fp8_split_k", re.compile(r"_reduce_block_fp8_split_k")),
     ("fp8_quant", re.compile(r"per_token_group_quant|quant_fp8|fp8_quant", re.I)),
     ("moe_expert_gpu", re.compile(r"GroupProblemShape|grouped_gemm|fused_moe|moe_align|moe_sum|silu_and_mul|marlin|fp4_gemm|cutlass", re.I)),
     ("attention_indexer", re.compile(r"sparse_mla|mqa_logits|indexer|flash_mla|flashmla|paged_attention|page_split|page_mark|kv_compress|topk|top_k", re.I)),

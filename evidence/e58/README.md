@@ -421,3 +421,37 @@ On [56 earlier C4 samples](wait-cost.jsonl), training on one contiguous half and
 Divide the slower return by the measured wait saved (7.13 / 6.36 ms) and round up. That optimistic estimate excludes learning, moving in, cache misses and changing traffic. A long burst could pay for rollback in aggregate while the next user still waits over half a second. **Do not enter E58k.** Reopen when a design can protect both the first reader and the pages a queued request needs within the 262K × 4 memory budget. Use work due to value a swap, then charge its full lifecycle.
 
 All 32 output hashes differed from `el8`. Same prompts did not produce the same subsequent routes. Projection holds the original selections fixed; measured waits include that divergence. One instrumented launch with two different maps is neither a replicated throughput gain nor a task-quality result. Both maps reproduced their own 65,653 frozen scores exactly. Initial and final `el8` scores and greedy probes matched. No timed swap-outs, OOM kills, kernel alerts or thermal slowdown. Host swap-outs rose by 6,685 pages during startup. Peak sampled power was 244.8 W and maximum temperature 82.35 °C.
+
+### E58l.1: the readers waited for repair
+
+**Removing the barrier alone cannot save ordered recovery.** On the 36-token return, both readers spent a median 467 ms waiting for at least one worker to finish. Only 9.45 ms elapsed with both readers present and both workers finished before the first reader left. This includes waking the readers and crossing the barrier.
+
+| Median ms per return, four observations each | 36 tokens | 1,097 tokens |
+|---|---:|---:|
+| Both readers present, repair outstanding | 466.98 | 1,641.86 |
+| Both readers present, repair finished | 9.45 | 8.04 |
+| Slower worker, gaps between jobs removed | 766.07 | 1,905.03 |
+| Allowed time to first token, including the prompt | 213.78 | 1,322.53 |
+| Paired excess even with free synchronization and prompt processing | 548.89 | 582.06 |
+
+[Reanalysis](reader_wait.py) of the [same eight overlap trials](calibrated.jsonl) from live20–21, [results](reader-wait.jsonl). Align both ranks by host monotonic time at each of 40 layers. Intersect the reader intervals and split the intersection at the later worker completion. Keep entry and exit skew separate. This measures blocked host readers, not GPU idle time. The streamed prefill path can run GPU work during the wait.
+
+For the last three rows, keep each worker's observed job durations but give both workers an immediate start, no gaps and no reader or barrier cost. Take the larger sum, never the sum of both ranks. Compare with static TTFT plus 5%, capped at 10 ms extra on the short prompt. All eight missed. This estimate includes Python, repacking, DMA, contention and stream synchronization **inside** each job. It bounds this recorded schedule, not compact repair, faster workers or a design that keeps the originals. Do not add reader time to worker time.
+
+### E58l.1: 80 moves delayed the next solo reply
+
+**The returning answer matched, but it started 74.15 / 75.47 ms later.** Both unprofiled repeats reused 768 tokens in both arms. The slower rank spent 77.91 ms restoring 80 pairs at arrival in each run. Removing just the final synchronization would need to save over 64 ms to reach the 10 ms allowance. The frozen arm kept its changed map throughout and gave a different answer.
+
+| [Live33](rank-transition.jsonl), one launch | Fixed `el8` | Frozen live14 | Move then restore |
+|---|---:|---:|---:|
+| Unprofiled return TTFT, ms | 486.52 / 483.15 | 555.83 / 551.06 | 560.67 / 558.61 |
+| Profiled C4 GPU 1 waiting for GPU 0, ms/step | 12.77 | 7.31 | 10.25 |
+| Of that, GPU 0 idle before CPU result copies, ms/step | 9.41 | 4.09 | 6.86 |
+| Custom reductions after both arrive, ms/step | 0.47 | 0.47 | 0.47 |
+| Added burst time with profiling, ms | 873 | 892 | 876 |
+
+The middle repeat profiled eight steps at each width. Compare the whole profiled burst with the mean of its two neighboring controls. All six responses repeated within each arm. Two of four burst replies differed between fixed and moving, so the measured reduction in idle time is not a fixed-route gain. The first-write audit also hashes both slots on the moving path. Do not use these runs to rank throughput.
+
+During each sampled move, each rank transferred 9,400,320 bytes in each direction between the two Gloo barriers. The union across directions and GPUs averaged 0.955 ms per step. Across both barriers, entry skew totaled 0.458 ms per step and the time from later entry to later exit totaled 0.059 ms. These are outbound moves during generation, **not** the return. The earlier [reader clocks](#e58l1-the-readers-waited-for-repair) cover ordered repair, not this compact return. Measure the compact return separately and pair outstanding CPU jobs with the GPU waits before attributing the remaining time.
+
+Both home checks reproduced 65,653 scores and 1,280 greedy positions. Frozen scores matched live14. No kernel alerts or sampled thermal slowdowns. Maximum 76.93 °C and 229.2 W. Host swap-outs increased during launch, not during the three blocks. CPU-only repository checks ran during startup. [Protocol](protocol.md#rank-transitions).
