@@ -9,6 +9,7 @@
 # all-GPU profiles and would refuse two cards.
 #
 #   scripts/serve-hybrid.sh            # launch
+#   scripts/serve-hybrid.sh --wait     # launch, release shard cache and prime once
 #   scripts/serve-hybrid.sh --print    # show the docker command only
 #   scripts/stop.sh                    # stop (removes the hybrid or the legacy container, whichever is up)
 #
@@ -17,9 +18,11 @@
 set -euo pipefail
 
 print_only=0
+wait_ready=0
 for arg in "$@"; do
   case "$arg" in
     --print) print_only=1 ;;
+    --wait) wait_ready=1 ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
@@ -37,11 +40,11 @@ done
 cfg="$(python3 "$(dirname -- "${BASH_SOURCE[0]}")/serve_config.py" shell)" || exit $?
 # Assigned by the eval (listed for shellcheck): the knobs this script reads directly plus
 # RESOLVED_LINE, CONTAINER_ENV (fixed + forwarded -e pairs) and DIAG_ENV (set-only diagnostics).
-declare SNAPSHOT SERVED_MODEL_NAME KT_NUM_GPU_EXPERTS KT_EXPERT_MAP KT_CPUINFER KT_MAX_DEFERRED DSPARK DSPARK_K NGRAM NGRAM_DRAFT_TOKENS NGRAM_BREADTH \
+declare SNAPSHOT SERVED_MODEL_NAME KT_NUM_GPU_EXPERTS KT_EXPERT_MAP KT_CPUINFER KT_MAX_DEFERRED DSPARK DSPARK_K DSPARK_SPS_TABLE NGRAM NGRAM_DRAFT_TOKENS NGRAM_BREADTH \
   MEM_FRACTION_STATIC CHUNKED_PREFILL_SIZE CONTEXT_LENGTH MAX_RUNNING_REQUESTS CUDA_GRAPH_MAX_BS \
   CUDA_GRAPH_BS MAX_TOTAL_TOKENS EXTRA_SERVER_ARGS EXTRA_DOCKER_ENV EXTRA_DOCKER_ARGS DRY_RUN \
   CONTAINER_NAME BIND_ADDRESS API_KEY_FILE PORT HF_MODEL_DIR OVERLAY_DIR KERNEL_CACHE_DIR IMAGE MANIFEST_DIR HOST_THREAD_CPUS \
-  TP_GPU_IDS ENGRAM_PACKED_DIR RESOLVED_LINE CONTAINER_ENV DIAG_ENV
+  TP_GPU_IDS ENGRAM_PACKED_DIR SERIAL_SHARD_LOAD RESOLVED_LINE CONTAINER_ENV DIAG_ENV
 declare -a SHARED_BLOBS
 eval "$cfg"
 
@@ -82,6 +85,9 @@ server_args=(
   --reasoning-parser deepseek-v41
   --tool-call-parser deepseekv41
 )
+if [[ "$SERIAL_SHARD_LOAD" == 1 ]]; then
+  server_args+=(--model-loader-extra-config '{"enable_multithread_load":false}')
+fi
 # API key (T3.35): the file is mounted read-only at the path the registry puts in
 # SGLANG_API_KEY_FILE (CONTAINER_ENV) and the server reads it itself (overlay patch 0052).
 # Until T3.43c / R23 the key went on the container argv, where `ps` on the host and
@@ -106,6 +112,9 @@ if [[ -n "$KERNEL_CACHE_DIR" ]]; then
 fi
 if [[ "$DSPARK" == "1" ]]; then
   server_args+=(--speculative-algorithm DSPARK --speculative-dspark-block-size "$DSPARK_K")
+fi
+if [[ -n "$DSPARK_SPS_TABLE" ]]; then
+  server_args+=(--speculative-dspark-sps-table-path /tmp/compact.json)
 fi
 if [[ "$NGRAM" == "1" ]]; then
   server_args+=(--speculative-algorithm NGRAM --speculative-num-draft-tokens "$NGRAM_DRAFT_TOKENS"
@@ -150,6 +159,9 @@ for blob in "${SHARED_BLOBS[@]}"; do
 done
 if [[ -n "$ENGRAM_PACKED_DIR" ]]; then
   blob_mounts+=(-v "$ENGRAM_PACKED_DIR:/engram-packed:ro")
+fi
+if [[ -n "$DSPARK_SPS_TABLE" ]]; then
+  blob_mounts+=(-v "$DSPARK_SPS_TABLE:/tmp/compact.json:ro")
 fi
 
 # --init: a PID-1 reaper, so a killed server never leaves a zombie that makes the first
@@ -226,14 +238,23 @@ if [[ "$port_busy" != 0 ]]; then
   echo "FAIL port ${PORT} is in use (GLM or V4-Flash still up?)"; exit 1
 fi
 
-"${docker_cmd[@]}"
+cid=$("${docker_cmd[@]}")
+echo "$cid"
+# A concurrent restart can reuse the name. On failure remove only our own instance.
+trap 'docker rm -f "$cid" >/dev/null' EXIT
 # Evidence manifest (T3.19f): what served, on what, in what box state, with a content hash the
 # evidence scripts stamp into every JSON they write. A serve without one cannot produce evidence,
 # so a write failure stops the container rather than leaving an unrecorded server up.
 if ! manifest="$(python3 "$(dirname -- "${BASH_SOURCE[0]}")/evidence_manifest.py" write --container "$CONTAINER_NAME" --out-dir "$MANIFEST_DIR")"; then
-  echo "FAIL evidence manifest not written; stopping $CONTAINER_NAME"; docker rm -f "$CONTAINER_NAME" >/dev/null; exit 1
+  echo "FAIL evidence manifest not written; stopping $CONTAINER_NAME"; exit 1
 fi
 echo "manifest $manifest"
 echo "started $CONTAINER_NAME (about 4 min to ready); follow with: docker logs -f $CONTAINER_NAME"
-probe_host="$BIND_ADDRESS"; [[ "$probe_host" == "0.0.0.0" || "$probe_host" == "::" ]] && probe_host=127.0.0.1
-echo "then: scripts/wait-ready.py --url http://${probe_host}:${PORT} --container ${CONTAINER_NAME} && scripts/verify.py --url http://${probe_host}:${PORT} --model ${SERVED_MODEL_NAME}"
+if (( wait_ready )); then
+  API_KEY='' API_KEY_FILE="$API_KEY_FILE" python3 "$(dirname -- "${BASH_SOURCE[0]}")/wait-ready.py" --strict --container "$cid" --interval 1
+  [[ $(docker inspect -f '{{.State.Running}}' "$cid") == true ]] || { echo "FAIL $CONTAINER_NAME exited during startup" >&2; exit 1; }
+else
+  probe_host="$BIND_ADDRESS"; [[ "$probe_host" == "0.0.0.0" || "$probe_host" == "::" ]] && probe_host=127.0.0.1
+  echo "then: scripts/wait-ready.py --url http://${probe_host}:${PORT} --container ${CONTAINER_NAME} && scripts/verify.py --url http://${probe_host}:${PORT} --model ${SERVED_MODEL_NAME}"
+fi
+trap - EXIT

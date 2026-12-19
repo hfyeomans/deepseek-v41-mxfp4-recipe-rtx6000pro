@@ -2,7 +2,7 @@
 """Tests for the typed knob registry (scripts/serve_config.py, T3.19e) and the launcher
 that evals it (scripts/serve-hybrid.sh).
 
-No docker, no GPU: every launcher case runs with DRY_RUN=1 or --print. The wrong
+No Docker or GPU: use DRY_RUN=1, --print or a stubbed launch. The wrong
 implementations these are written against:
   - the registry drifting from the launcher the goldens were captured from (before any
     launcher change, 2026-10-08): the `resolved:` line and the `--print` docker command
@@ -19,11 +19,11 @@ implementations these are written against:
   - (T3.24a) a profile value silently losing to the registry default, or winning over the
     environment, so a serve runs a shape its log does not name -> test_profile_resolution_order;
     a profile carrying a mistyped / unknown / removed / unsafe knob -> test_profile_refusals;
-    the shipped qualified.env drifting from the registry default, so `PROFILE=qualified` and
-    an empty environment stop meaning the same serve -> test_shipped_profiles_match_registry.
+    drift in the qualified default or the adaptive opt-in -> test_shipped_profiles_match_registry.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import shlex
 import subprocess
@@ -55,6 +55,107 @@ def fake_sysfs_9955wx(tmp: str) -> None:
         d = Path(tmp) / f"cpu{cpu}/topology"
         d.mkdir(parents=True)
         (d / "thread_siblings_list").write_text(f"{cpu % 16},{cpu % 16 + 16}\n")
+
+
+def test_serial_shard_load() -> None:
+    opt = "--model-loader-extra-config"
+    for profile in ("qualified", "adaptive"):
+        for switch in ("0", "1"):
+            p = launcher(["--print"], PROFILE=profile, SERIAL_SHARD_LOAD=switch)
+            assert not p.returncode, p.stderr
+            line, command = p.stdout.splitlines()
+            args = shlex.split(command)
+            assert args.count(opt) == int(switch), args
+            if switch == "1":
+                assert "shard_reader=serial" in line
+                assert args[args.index(opt) + 1] == '{"enable_multithread_load":false}'
+    for sep in (" ", "="):
+        p = launcher(["--print"], PROFILE="developer", SERIAL_SHARD_LOAD="1",
+                     EXTRA_SERVER_ARGS=opt + sep + '{"num_threads":4}')
+        assert p.returncode == 2 and "SERIAL_SHARD_LOAD" in p.stderr, p
+
+
+def test_wait_owns_one_launch() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        events = root / "events"
+        (root / "snapshots" / sc.resolve({})["SNAPSHOT"]).mkdir(parents=True)
+        (root / "python/sglang").mkdir(parents=True)
+        for name, body in {
+            "docker": '''case $1 in
+                run) echo run >> "$EVENTS"; echo new-id ;;
+                inspect) [[ $* == *new-id* ]] && echo true ;;
+                rm) echo "$*" >> "$EVENTS" ;;
+                *) exit 2 ;;
+            esac''',
+            "nvidia-smi": 'printf "0, %s\\n1, 0\\n" "${BUSY:-0}"',
+            "ss": "exit 0",
+            "python3": '''case $1 in
+                */evidence_manifest.py) echo manifest >> "$EVENTS" ;;
+                */wait-ready.py) shift; echo "probe $*" >> "$EVENTS"; exit "$PROBE_RC" ;;
+                *) exec "$PYTHON" "$@" ;;
+            esac''',
+        }.items():
+            tool = root / name
+            tool.write_text("#!/bin/bash\n" + body + "\n")
+            tool.chmod(0o755)
+        env = dict(PATH=f"{root}:{os.environ['PATH']}", EVENTS=str(events), PYTHON=sys.executable,
+                   HF_MODEL_DIR=tmp, OVERLAY_DIR=tmp, KERNEL_CACHE_DIR="", PORT="8321", PROBE_RC="0")
+        assert launcher(["--wait", "--print"], **env).returncode == 0
+        busy = launcher(["--wait"], BUSY="4096", **env)
+        assert busy.returncode and "GPU memory in use" in busy.stdout and not events.exists(), busy
+        for args, rc in [([], 0), (["--wait"], 1), (["--wait"], 0)]:
+            events.write_text("")
+            env["PROBE_RC"] = str(rc)
+            result = launcher(args, **env)
+            assert result.returncode == rc, result
+            lines = events.read_text().splitlines()
+            assert lines[:2] == ["run", "manifest"], lines
+            if args:
+                assert lines[2].startswith("probe ") and "--strict" in lines[2] and "--container new-id" in lines[2]
+                assert lines[3:] == (["rm -f new-id"] if rc else []), lines
+                assert "then: scripts/wait-ready.py" not in result.stdout
+            else:
+                assert len(lines) == 2 and "then: scripts/wait-ready.py" in result.stdout
+
+
+def test_qualified_default_and_adaptive_opt_in() -> None:
+    default = launcher(["--print"])
+    assert default.returncode == 0, default.stderr
+    assert default.stdout == launcher(["--print"], PROFILE="qualified").stdout
+    p = launcher(["--print"], PROFILE="adaptive")
+    assert p.returncode == 0, p.stderr
+    line, cmd = p.stdout.splitlines()
+    assert "gpu=204 cpu=180" in line and "profile=adaptive " in line, line
+    args = shlex.split(cmd)
+    for opt, value in {"--kt-num-gpu-experts": "204", "--speculative-algorithm": "DSPARK",
+                       "--speculative-dspark-block-size": "5", "--max-total-tokens": "1064960",
+                       "--speculative-dspark-sps-table-path": "/tmp/compact.json"}.items():
+        assert args.count(opt) == 1 and args[args.index(opt) + 1] == value, opt
+    assert "SGLANG_RAGGED_VERIFY_MODE=compact" in args and "E61E_DRAIN" not in cmd
+    for mount, digest in [("/expert-map.json", "1f8894e00a2c139086da9d0dea3cda1fb9919820a96eae4381dc2ca7fee5e2a6"),
+                          ("/tmp/compact.json", "0a61b0f1123a12d01925aa2d64da3d95d79ae155dd72fc05e871ab892eff46a8")]:
+        source, = [a.split(":")[0] for a in args if a.endswith(f":{mount}:ro")]
+        assert hashlib.sha256(Path(source).read_bytes()).hexdigest() == digest, source
+    for env in ({}, {"DSPARK": "0"}, {"CONTEXT_LENGTH": "65536"},
+                {"SNAPSHOT": "1bae0e1088993b9b82de08f59de5be5a34e42170"},
+                {"CONTEXT_LENGTH": "1048576", "MAX_RUNNING_REQUESTS": "1", "MEM_FRACTION_STATIC": "0.962"}):
+        p = launcher(["--print"], **env)
+        assert p.returncode == 0, p.stderr
+        assert "gpu=219 cpu=165" in p.stdout and "profile=qualified " in p.stdout
+        assert "--speculative" not in p.stdout and "compact.json" not in p.stdout and "RAGGED" not in p.stdout
+
+
+def test_adaptive_fit_cannot_be_partially_overridden() -> None:
+    for key, value in [("KT_NUM_GPU_EXPERTS", "219"), ("KT_EXPERT_MAP", ""), ("DSPARK_K", "2"),
+                       ("DSPARK", "0"), ("DSPARK_SPS_TABLE", ""), ("CONTEXT_LENGTH", "65536"),
+                       ("MEM_FRACTION_STATIC", "0.935"), ("MAX_TOTAL_TOKENS", ""), ("CUDA_GRAPH_BS", "1 2 4")]:
+        p = launcher(["--print"], PROFILE="adaptive", **{key: value})
+        assert p.returncode == 2 and key in p.stderr, (key, p.stderr)
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "python/sglang/srt/layers").mkdir(parents=True)
+        p = launcher(["--print"], PROFILE="adaptive", OVERLAY_DIR=tmp)
+        assert p.returncode == 2 and "0065" in p.stderr and "0066" in p.stderr, p.stderr
 
 
 def test_explicit_tp_pair() -> None:
@@ -107,6 +208,7 @@ def test_goldens() -> None:
                                          "MEM_FRACTION_STATIC": "0.935", "CONTEXT_LENGTH": "65536"}),   # 208 fits 64K x 4 only
         "resolved-ngram.txt": ([], {"DRY_RUN": "1", "NGRAM": "1"}),
         "print-default.txt": (["--print"], {}),
+        "print-adaptive.txt": (["--print"], {"PROFILE": "adaptive"}),
         "print-empties-extras.txt": (["--print"], {"PROFILE": "developer", "CUDA_GRAPH_BS": "", "MAX_TOTAL_TOKENS": "",
                                                    "EXTRA_DOCKER_ENV": "CUDA_LAUNCH_BLOCKING=1 KT_TIMELINE=1",
                                                    "EXTRA_SERVER_ARGS": "--log-level debug"}),
@@ -222,7 +324,7 @@ def test_expert_map_knob() -> None:
     # T3.8b: a map is mounted at /expert-map.json and named to the overlay. Default (owner flip
     # 2026-10-10) = the repo's el8 mix map; KT_EXPERT_MAP="" = checkpoint order, and then neither
     # the mount nor the server arg appears and the resolved line says `positional`.
-    p = launcher(["--print"], KT_EXPERT_MAP="/tmp/some-map.json")
+    p = launcher(["--print"], PROFILE="qualified", KT_EXPERT_MAP="/tmp/some-map.json")
     assert p.returncode == 0, p.stderr
     line, cmd = p.stdout.splitlines()[:2]
     assert " expert_map=some-map.json " in line, line
@@ -231,11 +333,11 @@ def test_expert_map_knob() -> None:
     assert " expert_map=expert-map-el8-mix-219.json " in default[0], default[0]
     assert "-v <repo>/config/expert-map-el8-mix-219.json:/expert-map.json:ro" in default[1], default[1]
     assert (ROOT / "config/expert-map-el8-mix-219.json").is_file()
-    p = launcher(["--print"], KT_EXPERT_MAP="")
+    p = launcher(["--print"], PROFILE="qualified", KT_EXPERT_MAP="")
     assert p.returncode == 0, p.stderr
     line, cmd = p.stdout.splitlines()[:2]
     assert " expert_map=positional " in line and "expert-map" not in cmd, (line, cmd)
-    r = sc.resolve({"KT_EXPERT_MAP": ""})
+    r = sc.resolve({"PROFILE": "qualified", "KT_EXPERT_MAP": ""})
     assert r["KT_EXPERT_MAP"] == "" and "expert_map=positional" in sc.resolved_line(r)
 
 
@@ -437,7 +539,7 @@ def test_profile_refusals() -> None:
 
 def test_shipped_profiles_match_registry() -> None:
     names = sorted(p.stem for p in (ROOT / "config/profiles").glob("*.env"))
-    assert names == ["developer", "qualified"], names
+    assert names == ["adaptive", "developer", "qualified"], names
     for name in names:
         assert sc.profile_drift(name) == [], (name, sc.profile_drift(name))
         prof = sc.load_profile(name)
@@ -451,7 +553,7 @@ def test_shipped_profiles_match_registry() -> None:
         assert sc.profile_drift(p) == ["KT_CPUINFER: profile='14' registry='16'"]
     cp = subprocess.run([sys.executable, str(ROOT / "scripts/serve_config.py"), "check-profiles"],
                         capture_output=True, text=True, check=False)
-    assert cp.returncode == 0 and cp.stdout.startswith("ok profiles developer qualified"), (cp.stdout, cp.stderr)
+    assert cp.returncode == 0 and cp.stdout.startswith("ok profiles adaptive developer qualified"), (cp.stdout, cp.stderr)
 
 
 def test_experiments_need_overlay_readers() -> None:
@@ -468,10 +570,10 @@ def test_experiments_need_overlay_readers() -> None:
             p = launcher(['--print'], OVERLAY_DIR=tmp, **{knob: value})
             assert p.returncode == 2 and knob in p.stderr, (knob, p.stderr)
         reader.write_text('path = envs.SGLANG_DSV41_ENGRAM_PACKED_DIR.get()\n')
-        p = launcher(['--print'], OVERLAY_DIR=tmp, ENGRAM_PACKED_DIR=tmp)
+        p = launcher(['--print'], PROFILE='qualified', OVERLAY_DIR=tmp, ENGRAM_PACKED_DIR=tmp)
         assert p.returncode == 2 and 'manifest.json' in p.stderr, p.stderr
         reader.write_text(f'mb = envs.{name}.get()\n')
-        p = launcher(['--print'], OVERLAY_DIR=tmp, ENGRAM_ROW_CACHE_MB='128')
+        p = launcher(['--print'], PROFILE='qualified', OVERLAY_DIR=tmp, ENGRAM_ROW_CACHE_MB='128')
         assert p.returncode == 0 and f'{name}=128' in p.stdout, p.stderr
         for env in [dict(ENGRAM_ROW_CACHE_MB='-1'), dict(ENGRAM_FILE_PREFETCH='sync', ENGRAM_ROW_CACHE_MB='128'),
                     dict(PROFILE='developer', EXTRA_DOCKER_ENV=f'{name}=128'),

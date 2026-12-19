@@ -6,7 +6,8 @@ and the matching `decode-c1-*w.json` / `prefill-32k-*w.json` in a directory and
 prints tok/s, per-GPU busy-median power, SM clock and tok/s per watt.
 `--smoke <dir>` reads the `power-<label>.csv` files release-smoke.sh --full writes. Busy =
 samples with utilization > 50 %, so idle tails between requests do not dilute
-the median. Also works on a single CSV: `summarize-power.py results/x.csv`.
+the power and clock medians. Peaks and throttle counts cover all samples.
+Also works on a single CSV: `summarize-power.py results/x.csv`.
 
 A CSV with no sample rows (sampler died, nvidia-smi missing) is recorded as
 `{"error": "no samples"}` under its label and makes the exit status 1; with
@@ -35,7 +36,7 @@ def read_samples(path: Path) -> list[dict[str, str]]:
     lines = path.read_text(errors="replace").splitlines()
     if not lines:
         return []
-    header, body = lines[0], [l for l in lines[1:] if re.match(r"\d{4}/\d{2}/\d{2} ", l)]
+    header, body = lines[0], [line for line in lines[1:] if re.match(r"\d{4}/\d{2}/\d{2} ", line)]
     return list(csv.DictReader([header, *body], skipinitialspace=True))
 
 
@@ -46,23 +47,27 @@ def summarize_csv(path: Path) -> dict[str, dict]:
         g = [r for r in rows if r["index"].strip() == gpu]
         p = [float(r[PK]) for r in g]
         u = [float(r[UK]) for r in g]
-        busy_rows = [r for r in g if float(r[UK]) > 50]
-        busy = [(float(r[PK]), float(r[CK]), float(r[TK])) for r in busy_rows]
+        busy = [r for r in g if float(r[UK]) > 50]
         out[gpu] = {
             "samples": len(p),
             "busy_samples": len(busy),
-            "power_busy_median_w": round(statistics.median(b[0] for b in busy), 1) if busy else None,
+            "power_busy_median_w": round(statistics.median(float(r[PK]) for r in busy), 1) if busy else None,
             "power_max_w": round(max(p), 1),
-            "sm_clock_busy_median_mhz": round(statistics.median(b[1] for b in busy)) if busy else None,
-            "temp_max_c": max(b[2] for b in busy) if busy else None,
+            "sm_clock_busy_median_mhz": round(statistics.median(float(r[CK]) for r in busy)) if busy else None,
+            "temp_max_c": max(float(r[TK]) for r in g),
             "util_median_pct": statistics.median(u),
         }
-        if busy_rows and FK in busy_rows[0] and RK in busy_rows[0]:
-            reasons = [int(r[RK], 16) for r in busy_rows]
-            out[gpu]["fan_max_pct"] = max(float(r[FK]) for r in busy_rows)
+        if FK in g[0] and RK in g[0]:
+            reasons = [int(r[RK], 16) for r in g]
+            out[gpu]["fan_max_pct"] = max(float(r[FK]) for r in g)
             out[gpu]["thermal_slowdown_samples"] = sum(1 for x in reasons if x & THERMAL_MASK)
             out[gpu]["power_cap_samples"] = sum(1 for x in reasons if x & POWER_CAP_MASK)
     return out
+
+
+def total_busy_watts(power: dict[str, dict]) -> float | None:
+    watts = [v["power_busy_median_w"] for v in power.values()]
+    return round(sum(watts), 1) if watts and None not in watts else None
 
 
 def summarize_smoke(out: Path, expect_labels: list[str]) -> int:
@@ -81,10 +86,11 @@ def summarize_smoke(out: Path, expect_labels: list[str]) -> int:
             print(f"{label:14s}: {report[label]['error']} ({csv_path.name if csv_path else 'power-' + label + '.csv missing'})")
             bad.append(label)
             continue
-        total_w = sum(v["power_busy_median_w"] or 0 for v in power.values())
-        temp_max = max((v["temp_max_c"] or 0) for v in power.values())
-        report[label] = {"gpus": power, "total_busy_w": round(total_w, 1), "temp_max_c": temp_max}
-        print(f"{label:14s}: busy {total_w:6.0f} W total {[v['power_busy_median_w'] for v in power.values()]}, "
+        total_w = total_busy_watts(power)
+        temp_max = max(v["temp_max_c"] for v in power.values())
+        report[label] = {"gpus": power, "total_busy_w": total_w, "temp_max_c": temp_max}
+        shown_w = f"{total_w:.0f}" if total_w is not None else "n/a"
+        print(f"{label:14s}: busy {shown_w:>6} W total {[v['power_busy_median_w'] for v in power.values()]}, "
               f"clk {[v['sm_clock_busy_median_mhz'] for v in power.values()]} MHz, max {temp_max:.0f} C, "
               f"thermal-throttle samples {[v.get('thermal_slowdown_samples') for v in power.values()]}, "
               f"power-cap samples {[v.get('power_cap_samples') for v in power.values()]}")
@@ -139,17 +145,18 @@ def main() -> int:
             if per_run and min(per_run) < 0.7 * max(per_run):
                 stall = f"run spread {min(per_run):.0f}-{max(per_run):.0f} tok/s: one or more runs stalled; rerun with --runs 5"
                 suspect = f"{suspect}; {stall}" if suspect else stall
-        total_w = sum(v["power_busy_median_w"] or 0 for v in power.values())
-        temp_max = max((v["temp_max_c"] or 0) for v in power.values())
+        total_w = total_busy_watts(power)
+        temp_max = max(v["temp_max_c"] for v in power.values())
         label = f"{kind}-c{conc}-{cap}w" if kind == "decode" and conc != 1 else f"{kind}-{cap}w"
         report[label] = {"cap_w": cap, "kind": kind, "concurrency": conc if kind == "decode" else None,
                                    "tps": tps, "tps_per_run": [round(x, 1) for x in per_run] if bench.exists() else None,
                                    "gpus": power, "temp_max_c": temp_max,
-                                   "total_busy_w": round(total_w, 1),
+                                   "total_busy_w": total_w,
                                    "tps_per_w": round(tps / total_w, 4) if tps and total_w else None,
                                    "suspect": suspect}
         shown = f"{tps:.1f}" if tps is not None else "n/a"
-        print(f"{label:18s}: {shown:>10} tok/s, busy {total_w:6.0f} W total, "
+        shown_w = f"{total_w:.0f}" if total_w is not None else "n/a"
+        print(f"{label:18s}: {shown:>10} tok/s, busy {shown_w:>6} W total, "
               f"clk {[v['sm_clock_busy_median_mhz'] for v in power.values()]} MHz, max {temp_max:.0f} C"
               + (f", fan {[v.get('fan_max_pct') for v in power.values()]} %, thermal-throttle samples "
                  f"{[v.get('thermal_slowdown_samples') for v in power.values()]}" if any('fan_max_pct' in v for v in power.values()) else "")

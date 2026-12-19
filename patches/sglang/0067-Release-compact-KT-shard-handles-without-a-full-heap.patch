@@ -1,0 +1,30 @@
+From f4a1410a8520387c44f0836256b40e709f4ac20b Mon Sep 17 00:00:00 2001
+From: hank <hank@localhost>
+Date: Sat, 19 Dec 2026 17:33:47 -0500
+Subject: [PATCH 67/67] Release compact KT shard handles without a full heap
+ scan per layer
+
+KT copies the weights synchronously. Dropping the last tensor view releases its mapping. Preserve the final native collection and the graph capture collection. In E72c only the two Engram shards remained mapped after each of 160 layer loads.
+
+Amp-Thread-ID: https://ampcode.com/threads/T-01a0c10b-a5f8-77fc-b238-7147d12ccf29
+Co-authored-by: Amp <amp@ampcode.com>
+---
+ python/sglang/srt/layers/moe/kt_loader.py | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/python/sglang/srt/layers/moe/kt_loader.py b/python/sglang/srt/layers/moe/kt_loader.py
+index bbb4ff648..81e64c243 100644
+--- a/python/sglang/srt/layers/moe/kt_loader.py
++++ b/python/sglang/srt/layers/moe/kt_loader.py
+@@ -42,6 +42,11 @@ class CompactMXFP4Loader(MXFP4SafeTensorLoader):
+         self.cpu_checkpoint_ids = cpu_checkpoint_ids
+         self.loaded_cpu_experts = 0
+ 
++    def close_all_handles(self):
++        # KT copies synchronously. The local tensor views die when load_weights
++        # returns. SGLang already collects cycles before graph capture.
++        self.file_handle_map.clear()
++
+     def load_experts(self, base_key: str, device: str = "cpu"):
+         mask = self.gpu_experts_mask
+         if not bool(mask.any()) and self.cpu_checkpoint_ids is None:

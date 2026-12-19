@@ -11,7 +11,7 @@
 #
 # Engram placement (ENGRAM_PLACEMENT):
 #   dram  SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE=1 with the full FP8 table in
-#         hugepage-backed host memory (this host: 246.8 GiB, enough).
+#         host RAM. SGLang requests transparent huge pages where available.
 #   gpu   tables resident in VRAM (needs headroom this host lacks on 4 GPUs).
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"

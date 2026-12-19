@@ -1,0 +1,40 @@
+From 6d5e3e2973e49d80261304791168652ce6640adb Mon Sep 17 00:00:00 2001
+From: hank <hank@localhost>
+Date: Fri, 18 Dec 2026 16:41:12 -0500
+Subject: [PATCH 66/67] Reuse compact attention token owners for V4.1 pair
+ state in E61d
+
+Amp-Thread-ID: https://ampcode.com/threads/T-01a0c10b-a5f8-77fc-b238-7147d12ccf29
+Co-authored-by: Amp <amp@ampcode.com>
+---
+ .../sglang/srt/layers/attention/deepseek_v4_backend.py | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/python/sglang/srt/layers/attention/deepseek_v4_backend.py b/python/sglang/srt/layers/attention/deepseek_v4_backend.py
+index 66f2e8a23..2aba1b7d2 100644
+--- a/python/sglang/srt/layers/attention/deepseek_v4_backend.py
++++ b/python/sglang/srt/layers/attention/deepseek_v4_backend.py
+@@ -1971,7 +1971,7 @@ class DeepseekV4AttnBackend(
+         if c128_compress_metadata is None and self.has_c128:
+             c128_compress_metadata = create(compress_ratio=128)
+         low = core_attn_metadata.low_ratios
+-        return DSV4Metadata(
++        metadata = DSV4Metadata(
+             core_attn_metadata,
+             indexer_metadata,
+             c1_indexer_metadata=(
+@@ -1987,6 +1987,14 @@ class DeepseekV4AttnBackend(
+             c4_compress_metadata=create(compress_ratio=4) if self.has_c4 else None,
+             c128_compress_metadata=c128_compress_metadata,
+         )
++        if is_ragged and low:
++            # Pair state must use the same token owners as attention. The
++            # fallback repeats each request by the fixed draft width.
++            metadata.low_ratio_req_indices = req_pool_indices_repeated.to(torch.int64)
++            metadata.low_ratio_pos_i64 = core_attn_metadata.positions_casual.to(
++                torch.int64
++            )
++        return metadata
+ 
+     def make_forward_metadata_from_raw_decode(
+         self,

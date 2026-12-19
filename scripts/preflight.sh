@@ -89,17 +89,6 @@ else
   ok "memory placement fits ($layout, $n_gpus GPUs)"
 fi
 
-if [[ "$ENGRAM_PLACEMENT" == "dram" ]]; then
-  hp="$(awk '/HugePages_Total/ {print $2}' /proc/meminfo)"
-  hp_kb="$(awk '/Hugepagesize/ {print $2}' /proc/meminfo)"
-  hp_gib="$(awk -v n="$hp" -v k="$hp_kb" 'BEGIN {printf "%.1f", n * k / 1048576}')"
-  if awk -v g="$hp_gib" 'BEGIN {exit !(g < 190)}'; then
-    echo "WARN only ${hp_gib} GiB of hugepages reserved; SGLang Engram host table wants ~190 GiB (see docs/TROUBLESHOOTING.md)" >&2
-  else
-    ok "hugepages ${hp_gib} GiB"
-  fi
-fi
-
 docker image inspect "$RUNTIME_IMAGE" >/dev/null 2>&1 || fail "runtime image not present: $RUNTIME_IMAGE (docker pull it, then pin the digest in .env)"
 ok "runtime image present"
 echo "preflight passed for profile $PROFILE"

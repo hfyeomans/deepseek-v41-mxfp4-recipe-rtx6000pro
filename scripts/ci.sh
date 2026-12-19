@@ -9,6 +9,7 @@ for f in "$ROOT"/evidence/*.json; do python3 -m json.tool "$f" >/dev/null; done
 python3 "$ROOT/scripts/test-checkpoint-budget.py"
 python3 "$ROOT/scripts/test-feasibility-calc.py"
 python3 "$ROOT/scripts/test-openai-client.py"
+python3 "$ROOT/scripts/tests/test_wait_ready.py"
 python3 "$ROOT/scripts/tests/test_disconnect_abort.py"
 python3 "$ROOT/scripts/tests/test_packed_engram.py"
 # kt-kernel buffer-lifetime tests run inside the recipe image (no GPU); skipped where docker/image is absent.
@@ -18,6 +19,7 @@ bash -n "$ROOT"/scripts/tests/*.sh
 python3 "$ROOT/scripts/tests/test_nll_stats.py"
 python3 "$ROOT/scripts/tests/test_trace_prefix_memory.py"
 python3 "$ROOT/scripts/tests/test_step_profile.py"
+python3 "$ROOT/scripts/tests/test_summarize_power.py"
 if bash "$ROOT/scripts/tests/run-kt-buffer-tests.sh"; then :; else
   rc=$?; if [[ $rc -ne 3 ]]; then echo "FAIL kt buffer-lifetime tests (exit $rc)"; exit 1; fi
 fi

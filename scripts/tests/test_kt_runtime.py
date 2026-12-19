@@ -19,10 +19,12 @@ What a wrong implementation would get wrong, and which test catches it:
 """
 from __future__ import annotations
 
+import gc
 import os
 import sys
 import tempfile
 import types
+from pathlib import Path
 
 import torch
 from safetensors.torch import save_file
@@ -124,7 +126,15 @@ def test_compact_loader_loads_cpu_complement() -> None:
         # ue8m0 exponent e -> bf16 2^(e-127): expert 2 -> 2^-5, expert 4 -> 2^-3
         assert [float(s[0, 0]) for s in out["gate_scale"]] == [2.0 ** -5, 2.0 ** -3]
         assert all(s.dtype == torch.bfloat16 for s in out["up_scale"])
+        # E72c: release the shard on the last tensor reference, without a heap scan per layer.
+        maps = Path("/proc/self/maps")
+        assert d in maps.read_text()
+        collections = gc.get_stats()[2]["collections"]
         loader.close_all_handles()
+        assert gc.get_stats()[2]["collections"] == collections, "forced a full collection for one CPU layer"
+        assert int(out["gate"][1][0, 0]) == 65
+        del out
+        assert d not in maps.read_text(), "compact loader retained the checkpoint mapping"
 
         # mask length must match the checkpoint
         try:

@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import ast
 import glob
+import hashlib
 import os
 import re
 import shlex
@@ -56,6 +57,7 @@ OWNED_PREFIXES = (
     "KT_", "DSPARK", "NGRAM", "ENGRAM_", "SGLANG_DSV41_", "SGLANG_BCG_", "SGLANG_LOGPROB_",
     "CUDA_GRAPH_", "EXTRA_", "ALLOW_", "MEM_FRACTION", "CONTEXT_LENGTH", "CHUNKED_PREFILL",
     "MAX_RUNNING", "MAX_TOTAL", "CONTAINER_NAME", "SERVED_MODEL", "BIND_ADDRESS", "API_KEY_FILE",
+    "SERIAL_SHARD_",
     "HF_MODEL_DIR", "OVERLAY_DIR", "KERNEL_CACHE_DIR", "MANIFEST_DIR", "BIOS_SLOT", "HOST_THREAD_CPUS", "TP_GPU_",
 )
 # Host CPU topology (HOST_THREAD_CPUS=auto). DSV41_SYSFS_CPU points it at a fake tree so the goldens
@@ -99,6 +101,14 @@ def _repo(p: str) -> str:
 
 
 PROFILE_DIR = _repo("config/profiles")
+# Only these four settings differ from the qualified, drafts-off base. They
+# travel together: fixed K=5 and a 219-expert map are not the E61d recipe.
+ADAPTIVE_DEFAULTS = {
+    "KT_NUM_GPU_EXPERTS": "204",
+    "KT_EXPERT_MAP": _repo("config/expert-map-el8-mix-204.json"),
+    "DSPARK": "1",
+    "DSPARK_SPS_TABLE": _repo("evidence/e61/compact.json"),
+}
 DEVELOPER_PROFILE = "developer"          # the only profile under which unsafe knobs / EXTRA_* / diagnostics may be set
 PROFILE_ONLY_DEVELOPER = ("EXTRA_SERVER_ARGS", "EXTRA_DOCKER_ENV", "EXTRA_DOCKER_ARGS")
 
@@ -121,10 +131,9 @@ REGISTRY: tuple[Knob, ...] = (
     # ---- profile (T3.24a) ---------------------------------------------------------------
     Knob("PROFILE", "str", "qualified",
          "Profile file to load under the environment: a name -> config/profiles/<name>.env, or a path. "
-         "Registry default < profile < environment. `qualified` = the serve shape every headline number was "
-         "measured on (a CI test keeps it equal to the registry defaults, so the two cannot drift); `developer` "
-         "= the same shape and the only profile allowed to carry EXTRA_* / ALLOW_* knobs. Not the legacy "
-         "serve.sh PROFILE (4gpu-sglang / 2gpu-attempt).", evidence="config/profiles/"),
+         "`qualified` = drafts off and context ladder. `adaptive` = Flash-1214 TP2 compact DSpark at 262K x 4. "
+         "`developer` = qualified settings with permission for diagnostics, EXTRA_* and unsafe knobs.",
+         evidence="config/profiles/"),
     Knob("PROFILE_OVERRIDES", "str", "",
          "Derived, not settable: the knobs the environment set on top of the profile, in registry order "
          "(what the `resolved:` line prints as overrides=[...] and the launch manifest records)."),
@@ -155,6 +164,9 @@ REGISTRY: tuple[Knob, ...] = (
          "Set both HF_MODEL_DIR and SNAPSHOT to use another checkpoint."),
     Knob("SNAPSHOT", "str", "8108c1f477ea07125394e8be834696f6f9b13cfe", "Checkpoint snapshot under HF_MODEL_DIR/snapshots.",
          evidence="PROVENANCE.md, evidence/e52/"),
+    Knob("SERIAL_SHARD_LOAD", "flag", "0",
+         "Open checkpoint shards in sequence while keeping parallel tensor copies. Zero uses SGLang's buffered reader.",
+         sink=SERVER_ARG, evidence="evidence/e72/"),
     Knob("OVERLAY_DIR", "str", lambda r: _home("dev/src/sglang-dsv41-overlay"),
          "SGLang overlay checkout; its python/sglang is bind-mounted over the image's."),
     Knob("KERNEL_CACHE_DIR", "str", lambda r: _home(".cache/dsv41-recipe/kernel-cache"),
@@ -173,6 +185,7 @@ REGISTRY: tuple[Knob, ...] = (
          "FCLK/MCLK so a mismatch is visible.", evidence="docs/BIOS-OPTIMIZATION-GUIDE.md"),
     # ---- expert placement and CPU tier --------------------------------------------------
     Knob("KT_NUM_GPU_EXPERTS", "int", "219",
+         "Adaptive K=5 uses 204 GPU / 180 CPU to fit the draft stages. Qualified uses 219 / 165. "
          "Routed experts per layer resident on the GPUs (contiguous IDs 0..N-1 of 384; the rest run on the "
          "CPU through kt-kernel). ~0.33 GB per expert per rank. 208 -> 226 at T3.6g once the KV pool was capped; "
          "230 rejected (E29: needs chunk 2048 + fraction 0.975, fails the NLL gate); 226 -> 219 on 2026-10-08 "
@@ -180,21 +193,14 @@ REGISTRY: tuple[Knob, ...] = (
          "pooled NLL +0.00075 +- 0.00098. 226/158 + 4096 is the measured fallback.",
          sink=SERVER_ARG, evidence="evidence/t328/README.md, evidence/t36g-placement/, evidence/t36g2-placement-r2/"),
     Knob("KT_EXPERT_MAP", "str", lambda r: _repo("config/expert-map-el8-mix-219.json"),
-         "Per-layer expert placement map (T3.8b): host path of a JSON file naming, per MoE layer, the 219 "
-         "checkpoint experts that take the GPU slots; the overlay permutes each layer's experts at load so that "
-         "hot set gets ids 0..218 and the rest run on the CPU (a routing-exact permutation, no VRAM; overlay "
-         "kt_remap.py). Bind-mounted at /expert-map.json and passed as --kt-expert-map. Default since 2026-10-10 "
-         "(owner flip after T3.8b): the el8 mix map config/expert-map-el8-mix-219.json, 12-15 % of routes on the "
-         "CPU tier on real traffic, C1 +37 % / C4 +120 % over checkpoint order. KT_EXPERT_MAP=\"\" = checkpoint "
-         "order (experts 0..218 on GPU; T3.8 measured 42-46 % CPU share), the pre-T3.8b profile.",
-         sink=SERVER_ARG, empty_disables=True, evidence="evidence/t38/, evidence/t38b/"),
+         "Per-layer EL8 map mounted at /expert-map.json. The loader puts the selected experts first without "
+         "changing routing. Adaptive uses the 204 map; qualified uses the 219 map. Empty selects checkpoint "
+         "order on the drafts-off base.", sink=SERVER_ARG, empty_disables=True, evidence="evidence/t38b/, evidence/e61/"),
     Knob("KT_CPUINFER", "int", "16",
          "kt-kernel worker threads; one per physical core. E26 A1 on the 16-core 9955WX: 14 and 16 are a plateau, "
          "24 costs -12 %, 30 collapses to 5 tok/s (workers beyond the core count float on SMT siblings and starve "
-         "the two TP-rank launch threads). Never above the physical cores (warned at resolve time). T3.39: 14 read +9 % on "
-         "16K prefill while the FlashInfer workspace stall held the layer period at 90 ms (window 1); on the fixed "
-         "overlay 99128a7e the soak reads 14 at -11 to -25 % prefill (the core-bound kt export is now exposed), decode "
-         "within noise. 16 stays.",
+         "the two TP-rank launch threads). T3.39: 14 workers gained 9% on 16K prefill before the FlashInfer "
+         "workspace fix, then lost 11–25% on 99128a7e. Both tests predate shared weight arenas. Keep 16 here.",
          sink=SERVER_ARG, evidence="evidence/e26-single-user/, evidence/t339/"),
     Knob("HOST_THREAD_CPUS", "str", "auto",
          "T3.52 / E44: cpulist (taskset syntax, e.g. `16-31`) the server process tree starts on (`docker run "
@@ -212,10 +218,10 @@ REGISTRY: tuple[Knob, ...] = (
          "forced CPU path). D=5 fails the NLL gate (+0.00287, T3.15) and greedy consistency; D=6 loses 0.23 nats. "
          "0 disables.", sink=SERVER_ARG, evidence="evidence/e21-deferral/, evidence/t315-d5/, evidence/t328/"),
     Knob("KT_GPU_PREFILL_MIN_TOKENS", "int", "1024",
-         "Layerwise GPU prefill (E22): chunks with at least this many tokens stream each layer's CPU experts to "
-         "the GPUs (kt export -> pinned buffer -> H2D -> FlashInfer MoE). 0 keeps every chunk on the CPU path. "
-         "Streamed prefill is NLL-neutral vs the CPU path (T3.28: -0.00025 +- 0.00104).",
-         sink=CONTAINER_ENV, evidence="evidence/e22-gpu-prefill/, evidence/t328/"),
+         "Minimum uncached rows in a prefill batch for GPU streaming. Each GPU copies weights directly from "
+         "shared pinned host memory, one layer at a time. Below the cutoff, kt-kernel runs the host experts "
+         "on the CPU. Set 0 to disable streaming. This does not change expert placement for decode.",
+         sink=CONTAINER_ENV, evidence="evidence/t339/window2/, evidence/e60/"),
     Knob("KT_GPU_PREFILL_LOG", "flag", "0", "Log per-chunk streamed-prefill timing.", sink=CONTAINER_ENV),
     Knob("KT_NAN_PROBE_MIN_TOKENS", "int", "0",
          "Per-layer non-finite check on forwards of >= N MoE tokens (E22d/E24 diagnosis; 0 = off). Was 1 in the "
@@ -223,11 +229,13 @@ REGISTRY: tuple[Knob, ...] = (
          sink=DIAGNOSTIC_ENV, evidence="evidence/e24-nan/"),
     # ---- speculative decoding -----------------------------------------------------------
     Knob("DSPARK", "flag", "0",
-         "DSPARK=1 adds the three MTP draft stages (--speculative-algorithm DSPARK), about 3.85 GB per rank. "
-         "At 64K with 208 GPU experts, K=2 sped up solo coding but increased streaming gaps and slowed four clients.",
+         "Enable the model's MTP draft stages (3.85 GiB per rank). Use PROFILE=adaptive for compact "
+         "verification. DSPARK=1 alone selects fixed verification and does not make room for the drafts.",
          sink=SERVER_ARG, evidence="evidence/e23-spec-decode/, evidence/e61/"),
     Knob("DSPARK_K", "int", "5", "DSPARK block size; tested 1..5 (E23 R0-R3).", sink=SERVER_ARG,
          evidence="evidence/e23-spec-decode/"),
+    Knob("DSPARK_SPS_TABLE", "str", "", "Frozen TP2 cost table for compact verification. Adaptive uses "
+         "evidence/e61/compact.json. Absent on qualified and developer.", sink=SERVER_ARG, evidence="evidence/e61/"),
     Knob("NGRAM", "flag", "0",
          "NGRAM=1 turns on SGLang n-gram speculation (--speculative-algorithm NGRAM: drafts come from a suffix "
          "cache of the request's own tokens, no draft model, no extra weights). E23 R6: pays only where the "
@@ -459,6 +467,7 @@ def container_env(r: dict[str, str]) -> list[str]:
         f"SGLANG_DSV41_SORT_DECODE_TOPK={r['SGLANG_DSV41_SORT_DECODE_TOPK']}",
         f"SGLANG_DSV41_FP8_GEMV={r['SGLANG_DSV41_FP8_GEMV']}",
         f"SGLANG_DSV41_REASONING_EFFORT={r['REASONING_EFFORT']}",
+        *(["SGLANG_RAGGED_VERIFY_MODE=compact"] if r["DSPARK_SPS_TABLE"] else []),
     ] + ([f"SGLANG_API_KEY_FILE={API_KEY_MOUNT}"] if r["API_KEY_FILE"] else [])
 
 
@@ -684,6 +693,8 @@ def check_experiments(r: dict[str, str]) -> None:
         'RUNTIME_EXPERT_MASK_DIR': 'layers/moe/runtime_expert_mask.py',
     }
     args = r['EXTRA_SERVER_ARGS'].split()
+    if r['SERIAL_SHARD_LOAD'] == '1' and any(a.split('=')[0] == '--model-loader-extra-config' for a in args):
+        raise ConfigError('Set SERIAL_SHARD_LOAD=0 before passing your own --model-loader-extra-config')
     if (r['DECODER_SWA_BOUNDED_REPLAY'] == '1' or r['BOUNDED_REPLAY_TAIL'] != '2560'
             or any(a.split('=')[0] == '--enable-decoder-swa-bounded-replay' for a in args)):
         raise ConfigError('DECODER_SWA_BOUNDED_REPLAY and BOUNDED_REPLAY_TAIL: both replay variants rejected (E35/E35-ii)')
@@ -751,7 +762,19 @@ def guards(r: dict[str, str]) -> None:
             read_api_key(r["API_KEY_FILE"])
         except (OSError, ValueError) as e:
             raise ConfigError(f"API_KEY_FILE={r['API_KEY_FILE']}: {e} (T3.43a / R4)") from None
-    if r["ALLOW_UNTESTED_FIT"] != "1":
+    if r["PROFILE"] == "adaptive" or r["DSPARK_SPS_TABLE"]:
+        # The table prices 6/12/18/24-row graphs for this fit only. Do not
+        # generalize the 204-expert exception to fixed drafts or other rungs.
+        fit = ADAPTIVE_DEFAULTS.copy()
+        for key in ("SNAPSHOT", "DSPARK_K", "CONTEXT_LENGTH", "MAX_RUNNING_REQUESTS", "CHUNKED_PREFILL_SIZE",
+                    "MEM_FRACTION_STATIC", "CUDA_GRAPH_BS", "CUDA_GRAPH_MAX_BS", "SGLANG_DSV41_EXPANDABLE_SEGMENTS_AFTER_CAPTURE"):
+            fit[key] = BY_NAME[key].default
+        fit["MAX_TOTAL_TOKENS"] = BY_NAME["MAX_TOTAL_TOKENS"].default(fit)
+        for key, value in fit.items():
+            if r[key] != value:
+                raise ConfigError(f"{key}={r[key]!r}: adaptive DSpark requires {key}={value} (E61d). "
+                                  "Use PROFILE=qualified for the drafts-off ladder.")
+    elif r["ALLOW_UNTESTED_FIT"] != "1":
         if experts > 226 and chunk >= 4096:
             raise ConfigError(
                 f"KT_NUM_GPU_EXPERTS={experts} with CHUNKED_PREFILL_SIZE={chunk}: "
@@ -793,8 +816,8 @@ def guards(r: dict[str, str]) -> None:
                 "other placements above 64K need ALLOW_UNTESTED_FIT=1 and the E33 gates a-f + nll-score.py --corpus.")
         if r["DSPARK"] == "1" and experts > 208:
             raise ConfigError(
-                "DSPARK=1 adds 3.85 GB/rank of draft stages; it was only ever fitted at KT_NUM_GPU_EXPERTS=208 "
-                "with MEM_FRACTION_STATIC=0.935 (E23). Set KT_NUM_GPU_EXPERTS=208 or ALLOW_UNTESTED_FIT=1.")
+                "DSPARK=1 adds 3.85 GiB/rank of draft stages. Use PROFILE=adaptive at 262K x 4, or the "
+                "64K fixed-depth setup at KT_NUM_GPU_EXPERTS=208 with MEM_FRACTION_STATIC=0.935 (E23).")
     if r["DSPARK"] == "1" and not 1 <= int(r["DSPARK_K"]) <= 5:
         raise ConfigError(f"DSPARK_K={r['DSPARK_K']} outside the tested 1..5 (E23 R0-R3).")
     if r["NGRAM"] == "1" and r["DSPARK"] == "1":
@@ -816,18 +839,20 @@ def resolved_line(r: dict[str, str]) -> str:
     mtt = r["MAX_TOTAL_TOKENS"] or "fraction-sized"
     cap = r["CUDA_GRAPH_BS"] or f"derived<={r['CUDA_GRAPH_MAX_BS']}"
     emap = os.path.basename(r["KT_EXPERT_MAP"]) if r["KT_EXPERT_MAP"] else "positional"
+    compact = "verify=compact sps=compact.json " if r["DSPARK_SPS_TABLE"] else ""
+    reader = "shard_reader=serial " if r["SERIAL_SHARD_LOAD"] == "1" else ""
     return (f"resolved: experts gpu={r['KT_NUM_GPU_EXPERTS']} cpu={EXPERTS_PER_LAYER - int(r['KT_NUM_GPU_EXPERTS'])} "
             f"deferral D={r['KT_MAX_DEFERRED']} cpuinfer={r['KT_CPUINFER']} chunk={r['CHUNKED_PREFILL_SIZE']} "
             f"mem_fraction={r['MEM_FRACTION_STATIC']} context={r['CONTEXT_LENGTH']} slots={r['MAX_RUNNING_REQUESTS']} "
             f"max_total_tokens={mtt} capture_bs=[{cap}] dspark={r['DSPARK']} dspark_k={r['DSPARK_K']} "
-            f"ngram={r['NGRAM']} ngram_draft={r['NGRAM_DRAFT_TOKENS']} ngram_breadth={r['NGRAM_BREADTH']} "
+            f"{compact}ngram={r['NGRAM']} ngram_draft={r['NGRAM_DRAFT_TOKENS']} ngram_breadth={r['NGRAM_BREADTH']} "
             f"gpu_prefill_min={r['KT_GPU_PREFILL_MIN_TOKENS']} logprob_chunk={r['SGLANG_LOGPROB_CHUNK_SIZE']} "
             f"reject_nan_rows={r['KT_REJECT_NAN_ROWS']} "
             f"expandable_after_capture={r['SGLANG_DSV41_EXPANDABLE_SEGMENTS_AFTER_CAPTURE']} "
             f"fused_finalize={r['SGLANG_FLASHINFER_MOE_FUSED_FINALIZE']} sort_decode_topk={r['SGLANG_DSV41_SORT_DECODE_TOPK']} "
             f"fp8_gemv={r['SGLANG_DSV41_FP8_GEMV']} host_thread_cpus={r['HOST_THREAD_CPUS'] or 'floating'} "
             f"engram_prefetch={r['ENGRAM_FILE_PREFETCH']} engram_chunk_ahead={r['ENGRAM_CHUNK_AHEAD']} "
-            f"expert_map={emap} tp_gpu_ids={r['TP_GPU_IDS']} image={r['IMAGE']} profile={r['PROFILE']} overrides=[{r['PROFILE_OVERRIDES']}]")
+            f"{reader}expert_map={emap} tp_gpu_ids={r['TP_GPU_IDS']} image={r['IMAGE']} profile={r['PROFILE']} overrides=[{r['PROFILE_OVERRIDES']}]")
 
 
 def diagnostic_env(r: dict[str, str], env: dict[str, str]) -> list[str]:
@@ -857,6 +882,19 @@ def shared_blob_mounts(repo: Path, snapshot: str) -> list[str]:
 def shell_fragment(env: dict[str, str]) -> str:
     r = resolve(env)
     guards(r)
+    if r["DSPARK_SPS_TABLE"]:
+        # Earlier trees accept the flag but can assign one request's state to
+        # another. Check both patched files, even on checkouts rebuilt by git am.
+        package = Path(r["OVERLAY_DIR"]) / "python/sglang"
+        if package.is_dir():
+            layers = package / "srt/layers"
+            for path, digest in ((layers / "engram.py", "bbadbbbb1e7b4e9502719aa52a10acdfa6b0ba30e418d04be9696a6f351eec09"),
+                                 (layers / "attention/deepseek_v4_backend.py", "1498acf597745756bd9a5896dadb2271506bf5feeaf904be8bbf1079dc5a324d")):
+                if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                    raise ConfigError(f"{path}: adaptive DSpark requires overlay patches 0065 and 0066. "
+                                      "Rebuild from patches/sglang or use PROFILE=qualified.")
+        if not Path(r["DSPARK_SPS_TABLE"]).is_file():
+            raise ConfigError("Missing DSPARK_SPS_TABLE: restore evidence/e61/compact.json")
     if r['ENGRAM_PACKED_DIR']:
         import packed_engram
         root = Path(r['ENGRAM_PACKED_DIR'])
@@ -895,6 +933,8 @@ def profile_drift(name: str) -> list[str]:
     for k in REGISTRY:
         if not k.removed:
             pure[k.name] = k.default(pure) if callable(k.default) else k.default
+    if name == "adaptive":
+        pure.update(ADAPTIVE_DEFAULTS)
     return [f"{k}: profile={v!r} registry={pure[k]!r}" for k, v in profile.items() if v != pure[k]]
 
 

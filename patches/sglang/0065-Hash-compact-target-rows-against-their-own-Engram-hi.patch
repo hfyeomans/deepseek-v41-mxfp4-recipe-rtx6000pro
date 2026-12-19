@@ -1,0 +1,73 @@
+From 60fde2a0b7bc410f296165e313cc23631c23738a Mon Sep 17 00:00:00 2001
+From: hank <hank@localhost>
+Date: Fri, 18 Dec 2026 16:38:53 -0500
+Subject: [PATCH 65/67] Hash compact target rows against their own Engram
+ history in E61d
+
+---
+ python/sglang/srt/layers/engram.py | 31 ++++++++++++++++++++++--------
+ 1 file changed, 23 insertions(+), 8 deletions(-)
+
+diff --git a/python/sglang/srt/layers/engram.py b/python/sglang/srt/layers/engram.py
+index 36936dc07..7eaf1268c 100644
+--- a/python/sglang/srt/layers/engram.py
++++ b/python/sglang/srt/layers/engram.py
+@@ -289,6 +289,7 @@ class EngramHasher(nn.Module):
+         req_slots = forward_batch.req_pool_indices.to(torch.int64)
+         bs = req_slots.shape[0]
+         device = input_ids.device
++        positions = forward_batch.positions
+         # Which request each token belongs to and where its run starts; tokens at or
+         # past num_real are graph padding. History rows come from self.history via
+         # req_slots unless the scheduler supplied this extend's predecessors.
+@@ -298,12 +299,26 @@ class EngramHasher(nn.Module):
+             kmode = MODE_DECODE
+             commit_rows, commit_last = req_slots, None
+         elif mode.is_target_verify():
+-            block = int(forward_batch.spec_info.draft_token_num)
+-            assert num_tokens == bs * block, (
+-                "engram target-verify expects one equal block per request, got "
+-                f"{num_tokens} tokens for {bs} requests of {block}"
+-            )
+-            kmode = MODE_VERIFY
++            layout = getattr(forward_batch.spec_info, "ragged_verify_layout", None)
++            if layout is None:
++                block = int(forward_batch.spec_info.draft_token_num)
++                assert num_tokens == bs * block, (
++                    "engram target-verify expects one equal block per request, got "
++                    f"{num_tokens} tokens for {bs} requests of {block}"
++                )
++                kmode = MODE_VERIFY
++            else:
++                # Graph replay refreshes qo_indptr, not extend_start_loc. Its
++                # final offset starts a spare row for any uncovered graph tail.
++                starts = layout.qo_indptr_device
++                assert starts.numel() == bs + 1
++                t = torch.arange(num_tokens, device=device, dtype=starts.dtype)
++                row = torch.searchsorted(starts[1:], t, right=True)
++                req_slots = torch.nn.functional.pad(req_slots, (0, 1), value=self.pad_row)
++                padding = row == bs
++                input_ids = input_ids.masked_fill(padding, 0)
++                positions = positions.masked_fill(padding, -1)
++                kmode = MODE_EXTEND
+             commit_rows = commit_last = None
+         else:
+             assert mode.is_extend(), (
+@@ -322,7 +337,7 @@ class EngramHasher(nn.Module):
+         if input_ids.is_cuda and torch.version.cuda is not None:
+             hash_ids, tokens = engram_hash_ids(
+                 input_ids,
+-                forward_batch.positions,
++                positions,
+                 mode=kmode,
+                 history=history,
+                 token_map=self.token_map,
+@@ -341,7 +356,7 @@ class EngramHasher(nn.Module):
+         else:
+             hash_ids, tokens = self._torch_hash_ids(
+                 input_ids,
+-                forward_batch.positions,
++                positions,
+                 kmode,
+                 history[req_slots] if hist_via_slots else history,
+                 num_real,

@@ -4,6 +4,10 @@
 Weight load for the 475 GiB checkpoint takes many minutes; default timeout is
 one hour. Exit 0 when ready, 1 on timeout.
 
+``--strict`` (E72f) waits for the configured model and includes shard cleanup and
+one verified prime in the readiness deadline. Only the initial probe is retried,
+and only while the launch container is running. Neither step may be skipped.
+
 ``--url`` / ``--container`` default to the serve this environment names (``serve_config.py endpoint``:
 port 8000 / dsv41-kt for the hybrid; before 2026-10-11 the defaults mixed the legacy port 8010
 with the hybrid container and matched no deployment, T3.43a / R3). The legacy serve.sh chain
@@ -33,9 +37,11 @@ without it the prime pays the 20 s so the user does not. ``--no-prime`` skips it
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import random
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -44,10 +50,28 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import serve_config  # noqa: E402
 from evidence_manifest import ENGRAM_SHARDS  # noqa: E402
-from openai_client import chat_stream, get_json, is_http_error  # noqa: E402
+from openai_client import StreamResult, chat_stream, get_json, is_http_error  # noqa: E402
 
 
 _CAP_RE = re.compile(r"max_total_tokens=(\d+) is larger than the profiled value (\d+)")
+
+
+class DeadlineExpired(BaseException):
+    """Interrupt even broad retry handlers, unlike a retryable socket timeout."""
+
+
+def remaining(deadline: float) -> float:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise DeadlineExpired
+    return left
+
+
+def require_completion(result: StreamResult) -> None:
+    if not result.text.strip():
+        raise ValueError("empty reply")
+    if result.finish_reason not in ("stop", "length"):
+        raise ValueError(f"incomplete reply: finish_reason={result.finish_reason!r}")
 
 
 def drop_stale_shard_cache(model_dir: str, snapshot: str) -> tuple[int, int]:
@@ -80,7 +104,7 @@ _PRIME_WORDS = ("ledger", "granite", "harbor", "signal", "meadow", "copper", "la
                 "timber", "quartz", "compile", "buffer", "kernel", "socket", "thread", "cache")
 
 
-def prime(url: str, model: str, chunk_tokens: int) -> tuple[int, float]:
+def prime(url: str, model: str, chunk_tokens: int, *, deadline: float | None = None) -> tuple[int, float]:
     """One prefill of a full chunk plus an odd tail; returns (prompt tokens, TTFT s).
 
     Numbered words tokenize at about one token each, so the prompt lands near its target;
@@ -89,7 +113,13 @@ def prime(url: str, model: str, chunk_tokens: int) -> tuple[int, float]:
     n = chunk_tokens + PRIME_TAIL_TOKENS
     body = " ".join(f"{rng.choice(_PRIME_WORDS)}{rng.randrange(100)}" for _ in range(n // 2))
     r = chat_stream(url, model, [{"role": "user", "content": body + "\n\nReply with the single word DONE."}],
-                    max_tokens=4, timeout=600)
+                    max_tokens=4, timeout=600 if deadline is None else min(600, remaining(deadline)))
+    if deadline is not None:
+        remaining(deadline)
+        require_completion(r)
+        tokens = r.prompt_tokens
+        if not isinstance(tokens, int) or tokens <= chunk_tokens or tokens % chunk_tokens == 0:
+            raise ValueError(f"expected a full {chunk_tokens}-token chunk plus tail, got {tokens} tokens")
     return r.prompt_tokens or 0, r.ttft_s
 
 
@@ -111,11 +141,13 @@ def warn_pool_cap(container: str) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default=None, help="default: the port serve_config.py resolves from this environment")
-    ap.add_argument("--model", default=None, help="served model name; default: first from /v1/models")
+    ap.add_argument("--model", default=None, help="default: SERVED_MODEL_NAME in strict mode, otherwise first from /v1/models")
+    ap.add_argument("--strict", action="store_true", help="require the configured model, shard cleanup and a successful "
+                    "prime before reporting ready; stop retrying if the container exits")
     ap.add_argument("--timeout", type=float, default=3600)
     ap.add_argument("--interval", type=float, default=10)
     ap.add_argument("--container", default=None, help="docker container whose log is scanned for the KV-pool cap "
-                    "(default: serve_config.py CONTAINER_NAME); \"\" to skip")
+                    "(default: serve_config.py CONTAINER_NAME); \"\" to skip outside strict mode")
     ap.add_argument("--keep-shard-cache", action="store_true",
                     help="do not fadvise(DONTNEED) the non-Engram shards after ready (default: drop them so the "
                     "Engram tables get the page cache; T3.10)")
@@ -123,53 +155,119 @@ def main() -> int:
                     help="skip the chunk-sized prime prefill after ready (default: run it so the first user "
                     "request does not pay the serving-time Triton compiles and runner builds; T3.47)")
     args = ap.parse_args()
+    if args.strict and (args.keep_shard_cache or args.no_prime):
+        ap.error("--strict cannot be combined with --keep-shard-cache or --no-prime")
+    if not math.isfinite(args.timeout) or not math.isfinite(args.interval) or args.interval < 0:
+        ap.error("--timeout and --interval must be finite and --interval must be nonnegative")
     cfg: dict = {}
     if args.url is None or args.container is None or not args.keep_shard_cache:
         try:
             cfg = serve_config.resolve(dict(os.environ))
             ep = dict(line.split("=", 1) for line in serve_config.endpoint_lines(cfg))
         except serve_config.ConfigError as exc:
-            if args.url is None or args.container is None:
-                print(f"FAIL config: {exc} (pass --url and --container explicitly)", file=sys.stderr)
+            if args.strict or args.url is None or args.container is None:
+                hint = "" if args.strict else " (pass --url and --container explicitly)"
+                print(f"FAIL config: {exc}{hint}", file=sys.stderr)
                 return 2
             print(f"note: {exc}; the non-Engram shard cache is kept (no model location to drop)")
             args.keep_shard_cache = True
         else:
             args.url = ep["URL"] if args.url is None else args.url
             args.container = ep["CONTAINER"] if args.container is None else args.container
+            if args.strict:
+                args.model = ep["MODEL"] if args.model is None else args.model
+                if not args.model.strip() or not args.container.strip() or int(cfg["CHUNKED_PREFILL_SIZE"]) <= 0:
+                    ap.error("--strict requires a model, a container and a positive CHUNKED_PREFILL_SIZE")
+
+    def expire(signum, frame):
+        raise DeadlineExpired
 
     deadline = time.monotonic() + args.timeout
+    if args.strict:
+        # urllib's socket timeout resets on each read. Bound even a trickling stream.
+        previous = signal.signal(signal.SIGALRM, expire)
+    try:
+        if args.strict:
+            signal.setitimer(signal.ITIMER_REAL, remaining(deadline))
+        return wait(args, cfg, deadline)
+    except DeadlineExpired:
+        print(f"timeout after {args.timeout:g}s waiting for {args.model or args.url}", file=sys.stderr)
+        return 1
+    finally:
+        if args.strict:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
+
+
+def wait(args: argparse.Namespace, cfg: dict, deadline: float) -> int:
     last = ""
     while time.monotonic() < deadline:
         try:
-            models = get_json(f"{args.url}/v1/models")["data"]
+            models = get_json(f"{args.url}/v1/models", timeout=min(10, remaining(deadline)))["data"]
             model = args.model or models[0]["id"]
-            r = chat_stream(args.url, model, [{"role": "user", "content": "Reply with the single word READY."}], max_tokens=8, timeout=120)
+            if args.strict and not any(m["id"] == model for m in models):
+                raise ValueError(f"model {model!r} not listed at {args.url}")
+            r = chat_stream(args.url, model, [{"role": "user", "content": "Reply with the single word READY."}],
+                            max_tokens=8, timeout=min(120, remaining(deadline)))
+            if args.strict:
+                require_completion(r)
             if r.text.strip():
-                print(f"ready: model={model} ttft={r.ttft_s:.2f}s reply={r.text.strip()!r}")
-                warn_pool_cap(args.container)
-                if not args.keep_shard_cache:
-                    try:
-                        n, resident = drop_stale_shard_cache(cfg["HF_MODEL_DIR"], cfg["SNAPSHOT"])
-                        print(f"dropped the page cache of {n} non-Engram shards ({resident / 2**30:.1f} GiB was resident); "
-                              "the Engram tables get the rest of host memory")
-                    except OSError as exc:
-                        print(f"WARNING: could not drop the non-Engram shard cache: {exc}")
-                if not args.no_prime:
-                    chunk = int(cfg.get("CHUNKED_PREFILL_SIZE", 8192))
-                    try:
-                        n_tok, ttft = prime(args.url, model, chunk)
-                        print(f"primed: {n_tok:,}-token prefill (chunk {chunk:,} + tail) ttft={ttft:.1f}s; "
-                              "the first user request will not pay the serving-time kernel compiles")
-                    except Exception as exc:  # noqa: BLE001 - the server is ready; a failed prime is a warning
-                        print(f"WARNING: prime prefill failed: {exc!r}")
-                return 0
+                break
             last = "empty reply"
-        except Exception as exc:  # noqa: BLE001 - we retry on anything until the deadline
+        except Exception as exc:  # noqa: BLE001 - only discovery and the tiny completion retry
             last = exc.__class__.__name__ if is_http_error(exc) else repr(exc)
-        time.sleep(args.interval)
-    print(f"timeout after {args.timeout:.0f}s; last error: {last}", file=sys.stderr)
-    return 1
+        if args.strict:
+            try:
+                state = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", args.container],
+                                       capture_output=True, text=True, timeout=min(10, remaining(deadline)))
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                print(f"FAIL inspecting {args.container}: {exc}", file=sys.stderr)
+                return 1
+            if state.returncode or state.stdout.strip() != "true":
+                print(f"FAIL {args.container} not running during startup; last error: {last}", file=sys.stderr)
+                return 1
+        time.sleep(min(args.interval, remaining(deadline)))
+    else:
+        print(f"timeout after {args.timeout:g}s; last error: {last}", file=sys.stderr)
+        return 1
+
+    # Keep these one-shot steps outside the retry loop, even if the prime fails.
+    remaining(deadline)
+    ready = f"ready: model={model} ttft={r.ttft_s:.2f}s reply={r.text.strip()!r}"
+    if not args.strict:
+        print(ready)
+    warn_pool_cap(args.container)
+    if args.strict:
+        remaining(deadline)
+    if not args.keep_shard_cache:
+        try:
+            n, resident = drop_stale_shard_cache(cfg["HF_MODEL_DIR"], cfg["SNAPSHOT"])
+            if args.strict:
+                remaining(deadline)
+                if not n:
+                    raise OSError("no non-Engram shards found")
+            print(f"dropped the page cache of {n} non-Engram shards ({resident / 2**30:.1f} GiB was resident); "
+                  "the Engram tables get the rest of host memory")
+        except OSError as exc:
+            if args.strict:
+                print(f"FAIL shard cleanup: {exc}", file=sys.stderr)
+                return 1
+            print(f"WARNING: could not drop the non-Engram shard cache: {exc}")
+    if not args.no_prime:
+        chunk = int(cfg.get("CHUNKED_PREFILL_SIZE", 8192))
+        try:
+            n_tok, ttft = prime(args.url, model, chunk, deadline=deadline if args.strict else None)
+            print(f"primed: {n_tok:,}-token prefill (chunk {chunk:,} + tail) ttft={ttft:.1f}s; "
+                  "the first user request will not pay the serving-time kernel compiles")
+        except Exception as exc:  # noqa: BLE001 - never repeat a prime
+            if args.strict:
+                print(f"FAIL prime prefill: {exc!r}", file=sys.stderr)
+                return 1
+            print(f"WARNING: prime prefill failed: {exc!r}")
+    if args.strict:
+        remaining(deadline)
+        print(ready)
+    return 0
 
 
 if __name__ == "__main__":

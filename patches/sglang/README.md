@@ -1,12 +1,12 @@
 # SGLang overlay as a patch series (T3.24c)
 
-Everything this recipe changes in SGLang, as 63 `git format-patch` files on top of one upstream commit. With this directory, the public `dev-dsv41` image and the model snapshot, the exact serving stack can be rebuilt without access to the local overlay clone. The kt-kernel side of the hybrid is a separate, much smaller series in [`config/kt-kernel-patches/`](../../config/kt-kernel-patches/) (three patches applied by `config/Dockerfile.dsv41-kt`).
+Everything this recipe changes in SGLang, as `git format-patch` files on top of one upstream commit. With this directory, the public `dev-dsv41` image and the model snapshot, the exact serving stack can be rebuilt without access to the local overlay clone. The kt-kernel side of the hybrid is a separate, much smaller series in [`config/kt-kernel-patches/`](../../config/kt-kernel-patches/) (three patches applied by `config/Dockerfile.dsv41-kt`).
 
 | | |
 |---|---|
 | Upstream base | `sgl-project/sglang` commit `da64c5cbb8cf6bfd39be19da43573fdfd484c43a` — "[DSV4.1] Support raw-index output in TopK v2 (port of #33672) (#39098)", the commit the `lmsysorg/sglang:dev-dsv41` image was built from (`ai.sglang.build.commit` label; see `PROVENANCE.md`) |
 | Overlay branch | `dsv41-kt-hybrid` in the local clone `~/dev/src/sglang-dsv41-overlay` (no fork, no push) |
-| Exported head | `396feb892203fca8205475bfd0f0d151ff4c9180`, tree `824ee9a5a210df75acbadba48bdd8ec07753e380`, 64 patches. The `recipe-2026-10` tag stays at `682fc6a0` (0050). See [SERIES.env](SERIES.env) and the index below. |
+| Exported head | `f4a1410a8520387c44f0836256b40e709f4ac20b`, tree `c9466ef45ee56540f5f5d4ec0ccf74c561df2415`, 67 patches. The `recipe-2026-10` tag stays at `682fc6a0` (0050). See [SERIES.env](SERIES.env) and the index below. |
 | Commits as written | no history rewrite: author, dates and messages are the overlay's. A themed rebase into ≈ 8 reviewable units is **T3.24c-ii**, an owner decision |
 
 ## Apply
@@ -15,8 +15,10 @@ Everything this recipe changes in SGLang, as 63 `git format-patch` files on top 
 git clone https://github.com/sgl-project/sglang && cd sglang
 git checkout --detach da64c5cbb8cf6bfd39be19da43573fdfd484c43a
 git am /path/to/recipe/patches/sglang/*.patch
-git rev-parse 'HEAD^{tree}'        # must print 824ee9a5a210df75acbadba48bdd8ec07753e380 (OVERLAY_TREE in SERIES.env)
+git rev-parse 'HEAD^{tree}'        # must print c9466ef45ee56540f5f5d4ec0ccf74c561df2415 (OVERLAY_TREE in SERIES.env)
 ```
+
+**Upgrading:** stop the server first. In a clean overlay checkout at 0064 (tree `824ee9a5a210df75acbadba48bdd8ec07753e380`), run `git am /path/to/recipe/patches/sglang/006[567]-*.patch`. From 0066 (tree `76630b3016c836637dab6f4f49990f190593ae5a`), apply only `0067-*.patch`. Check the resulting tree as above. Adaptive verification requires 0065 and 0066. Patch 0067 changes startup for both profiles.
 
 Only `python/sglang/` changes. The runtime image never contains these patches: [`scripts/serve-hybrid.sh`](../../scripts/serve-hybrid.sh) bind-mounts `$OVERLAY_DIR/python/sglang` read-only over `/sgl-workspace/sglang/python/sglang` inside `dsv41-kt:recipe`, so a checkout produced by the commands above can serve by setting `OVERLAY_DIR` to it. `config/Dockerfile.dsv41-kt` builds the image (base image digest + pruned kt-kernel wheel + the kt patches); the overlay is applied at run time, not build time.
 
@@ -96,3 +98,6 @@ Recipe tasks and experiments are in `plan/TASKS.md` and `plan/ROADMAP.md`; the u
 | 0062 | `ffd2f9de` | Adapt the MIT-licensed Flash-1214 encoder (`8108c1f4`). Keep literal user text, tool results and assistant continuations distinct from template markers. Bind returned images in tool-call order. Retain the recipe's effort tiers. | [T5.3 / E51](../../evidence/e51/README.md) | local |
 | 0063 | `6491d339` | Advise both pages when an Engram weight or scale row straddles a page boundary. No change to the gathered bytes. | [T6.2 / E54](../../evidence/e54/README.md) | local |
 | 0064 | `396feb89` | Optionally gather each Engram row and scale from one packed page. Keep the loader on the checkpoint and use the original path when `ENGRAM_PACKED_DIR` is empty. | [T6.3 / E55f](../../evidence/e55/repeat/README.md) | local |
+| 0065 | `60fde2a0` | Use each compact row's own request history for Engram lookups. | [T7.6d / E61d](../../evidence/e61/README.md#e61d-compact-verification-needs-per-request-boundaries) | local |
+| 0066 | `6d5e3e29` | Use the same token owners in attention when requests verify different numbers of drafts. | [T7.6d / E61d](../../evidence/e61/README.md#e61d-compact-verification-needs-per-request-boundaries) | local |
+| 0067 | `f4a1410a` | Release each compact KT layer's file handles immediately without a full heap scan. Keep the final collection. | [T7.7 / E72c](../../evidence/e72/README.md#e72c-release-each-layer-without-scanning-the-python-heap) | local |
