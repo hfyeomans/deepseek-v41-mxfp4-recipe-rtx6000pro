@@ -138,9 +138,57 @@ The export declares a fixed temperature of 1. It silently changed all 11 request
 | `pad-a` | +0.002653 | −2.75 | −4.03 |
 | `pad-b` | −0.000512 | +0.53 | +0.52 |
 
-`pad-a` failed the [quality screen](../../plan/EXPERIMENTS.md#dual-profile-experiments) and lost ground on all eight documents. `pad-b` passed with identical settings. Between those launches 64,013 log probabilities changed for **the same input IDs**. The smaller pool also varied across restarts. Neither averaging away the failure nor blaming the cache change is justified. [E69a](../../plan/EXPERIMENTS.md#hyperflare-sampling-and-quality) must separate repeat noise from a reproducible loss and check actual programs, reasoning and tools at matched sampling.
+`pad-a` failed the [quality screen](../../plan/EXPERIMENTS.md#dual-profile-experiments) and lost ground on all eight documents. `pad-b` passed with identical settings. Between those launches 64,013 log probabilities changed for **the same input IDs**. The smaller pool also varied across restarts. Neither averaging away the failure nor blaming the cache change is justified.
 
-[Two passes on one more unprofiled start](replicates.jsonl) changed 63,904 scores without a restart. Both processed 65,661 input IDs across eight documents with zero prefix hits. Mean absolute change was 0.12481 nats, yet average ΔNLL between passes was only −0.000280. Each pass improved slightly against TP2 (−0.000248 / −0.000529). The scheduler ran 27 then 28 prefill graphs. All four original launches ran 27, so counts alone cannot explain the variation. Record selected graph sizes and chunk boundaries per document next. These are input scores, not counts of different generated answers.
+[Two passes on one more unprofiled start](replicates.jsonl) changed 63,904 scores without a restart. Both processed 65,661 input IDs across eight documents with zero prefix hits. Mean absolute change was 0.12481 nats, yet average ΔNLL between passes was only −0.000280. Each pass improved slightly against TP2 (−0.000248 / −0.000529). The scheduler ran 27 then 28 prefill graphs. All four original launches ran 27. These are input scores, not counts of different generated answers.
+
+## E69a.1: four coding clients at temperature 1
+
+**Both recipes passed 158/164 programs on each seed. TP3 delivered 3.55× and 3.77× as many correct programs per generation hour.** It finished sooner on 157/157 and 152/154 programs both recipes solved. The third card, engine, memory layout and kernels all changed together. This comparison cannot assign the gain to any one of them.
+
+| [Four clients refilling finished slots](quality.jsonl) | TP3, seed 0 | TP2, seed 0 | TP2, seed 1 | TP3, seed 1 |
+|---|---:|---:|---:|---:|
+| Generation seconds including failures | 82.32 | 292.48 | 302.78 | 80.22 |
+| Correct programs/hour | 6,910 | 1,945 | 1,879 | 7,090 |
+| Generated tokens / wall tok/s | 29,271 / 355.58 | 30,044 / 102.72 | 29,989 / 99.05 | 28,565 / 356.07 |
+| Median / p95 first token, ms | 85 / 191 | 478 / 814 | 494 / 850 | 85 / 194 |
+| Median / p95 completion, s | 1.74 / 3.90 | 6.42 / 12.50 | 6.35 / 14.51 | 1.74 / 3.74 |
+| Gaps over 500 ms / requests affected | 0 / 0 | 69 / 55 | 94 / 65 | 0 / 0 |
+| Longest gap, ms | 213 | 778 | 885 | 212 |
+| Eight reasoning responses, tokens / wall s | 21,113 / 81.73 | 19,317 / 185.59 | 18,985 / 197.03 | 16,784 / 60.49 |
+
+[Different misses](paired.jsonl) matter. At seed 0 only TP3 passed task 78 and only TP2 passed 116. At seed 1 only TP3 passed 32, 103, 129 and 160. Only TP2 passed 68, 93, 130 and 132. [Restoring fixture helpers](../e58/helpers.py) recovered 50 for both at seed 0. The table uses unmodified scores. Resampling 164 task IDs with both seeds kept together (20,000 draws, Python `Random(6901)`) gives a 95% percentile interval of −1.83 to +1.83 percentage points for the pass-rate difference. Equal totals on these tasks do not prove equivalence.
+
+Each launch passed 16/16 streamed two-city tool requests and returned all six correct math answers. TP3 sometimes put the answer in a display equation rather than on the last line. All four subarray programs matched brute force on 4,686 inputs. All four LRU implementations passed capacity-two eviction and update checks plus 4,000 threaded put/get pairs in isolated containers. These are the [E68a.1 spot checks](../e68/README.md#e68a1-four-clients-replacing-finished-tasks), not a concurrency proof. No truncations, TP3 clamps, swap-outs or sampled thermal slowdowns during these tasks.
+
+**Reproduction.** Launch in table order, using the [3,840-token TP3 setup](#tp3-baseline-without-drafts) and [frozen TP2](../e72/README.md#tp2-freeze) without drafts. Use the [E68a.1 requests](../e68/README.md#e68a1-four-clients-replacing-finished-tasks): tools, [HumanEval](../../scripts/bench-humaneval.py) at 4,096 tokens with thinking off, then [reasoning](../../scripts/bench-reasoning.py) at 16,384 with effort 50 (0.5 on TP2). Override the client to `temperature=1, top_p=1, top_k=-1`. The two launches per recipe matched message hashes and prompt lengths. Neither TP3 coding run reported prefix hits. KT did not report them. Exclude loading and sandbox time. These sampled results are separate from greedy pass@1 and forced-length throughput.
+
+## Fixed input scores still vary
+
+The two TP2 launches reproduced **130,182/130,182 scores exactly**. Between passes on the same TP3 process, 63,915–63,982 of the original 65,653 scores changed. The largest absolute shift in mean NLL between those passes was 0.003925 nats/token, larger than the 0.002 regression limit.
+
+| [TP3 minus TP2 NLL](scores.jsonl), nats/token | Original eight texts | Eight additional texts |
+|---|---:|---:|
+| First launch, three passes | −0.001368 / +0.001475 / −0.000880 | −0.001818 / −0.003416 / −0.001792 |
+| Restart, three passes | −0.001949 / −0.000738 / +0.001976 | −0.001960 / +0.000362 / −0.001859 |
+
+One pass in each column exceeded the absolute document-clustered z limit of 2. The restart's +0.001976 was worse (z −2.03 for log probability). The first launch's −0.003416 was **better** (z +4.72). Neither repeated consistently. Keep both flags and the earlier `pad-a` failure. The coding result justifies further testing at the supported temperature, not promotion.
+
+Use the [original input IDs](../e52/a/nll/baseline/) in filename order. Then take up to 12,288 IDs per file from `evidence/{e55,e58,e59,e60,e61,e68,e72}/README.md` in that order and `docs/ADAPTIVE.md` at `f9b5a57`. Tokenize once with `/tokenize`, `add_special_tokens=false`. Reuse those exact IDs for both recipes. Request one output token, score positions after the first with Flare `prompt_logprobs=0` or SGLang `/generate` with `return_logprob=true, logprob_start_len=0`. Compare each pass separately with [pooled_stats](../../scripts/nll-score.py). The additional texts contributed 64,529 positions. All TP3 scoring passes reported zero prefix hits.
+
+### Graph choice alone cannot explain the variation
+
+On [two separate diagnostic launches](graph-scores.jsonl), 40/48 and 39/48 same-text pairs used the same graphs and chunk boundaries. Across launches, 126/144 pairs matched. **Every matched pair differed at the first scored position.** These comparisons reuse the same three passes per text. They are diagnostic counts, not independent trials.
+
+Each launch repeated six prefixes of the E60 text ten times: 128, 512, 2,048, 3,840, 3,841 and 7,680 input tokens. Each length used the same graph sequence on both starts. Even 128 tokens in one 128-token graph gave ten different score vectors. The variation survived holding the cache salt fixed, adding the beginning-of-sentence token to the first 127 IDs, and scoring the 24 IDs of a real chat prompt. These tests rule out a change in chunk boundaries as a necessary cause. They do not identify which operation varies.
+
+This also affects generation. On each start, nine of ten uncached [sky-color requests](../../scripts/verify-batch-consistency.py) used a single `prefill256` graph. With the same 24 input IDs, thinking off, temperature 1 and seed 0, **the highest-ranked first token** was `Sun` six times and `During` three times, then four and five on restart. This uses [raw log probabilities before sampling](https://github.com/NVIDIA/hyperflare-inference/blob/f8be69c0a6ad9082b40cc343681c7c7e7b682e80/docs/api.md#L94-L102), not the sampled answer. A greedy sampler alone cannot guarantee identical text if the winner changes. Neither word establishes an incorrect answer.
+
+For each start, log the graph name, capacity, slot, generation, starting position and token count per lane just after [successful submission](https://github.com/NVIDIA/hyperflare-inference/blob/f8be69c0a6ad9082b40cc343681c7c7e7b682e80/helios/src/server/runtime.rs#L5949-L5953). Group by slot and generation. Match the 148 serial requests in order and require contiguous coverage of every input. Compare ordered `(graph, capacity, start, count)` tuples. Keep both instrumented launches out of timing results. The signed core did not change.
+
+### E69a.2 preflight only
+
+The [0.2–1.0 recipe change](../e68/README.md#the-cached-tp2-weights-passed-preflight) passed the offline weight-reuse check against **TP3** SM120 and failed the TP2 SM120 and TP3 SM90 negative controls. The candidate matched all 21 preparation parameters and the checkpoint revision. Only the recipe source digest changed. The private cache uses independent metadata and hard links to [immutable payloads](https://github.com/NVIDIA/hyperflare-inference/blob/f8be69c0a6ad9082b40cc343681c7c7e7b682e80/helios/src/core/cache.rs#L6-L22). No new download. The new export, effective temperatures and stopping behavior remain unverified. [Zero is explicitly unsupported by the pinned runtime](https://github.com/NVIDIA/hyperflare-inference/blob/f8be69c0a6ad9082b40cc343681c7c7e7b682e80/helios/src/model.rs#L263-L274).
 
 ## Rank timing favors testing prefill first
 

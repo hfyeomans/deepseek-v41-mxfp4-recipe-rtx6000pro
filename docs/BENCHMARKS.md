@@ -24,6 +24,8 @@ Local observations for immutable profiles on this host. Nothing here is a univer
 
 Decode used short code prompts and 512 output tokens per client. Prefill used fresh prompts after stress. The full-window test measured overlap separately. Unlike [qualified TP2](#flash-1214-on-two-gpus), this core used temperature 1. It changed requests for 0 and 0.2 to 1 and [missed the score threshold on one start](../evidence/e69/README.md#sampling-and-scores-still-need-work). Keep these numbers separate from the qualified table.
 
+**[E69a.1, four coding clients](../evidence/e69/README.md#e69a1-four-coding-clients-at-temperature-1).** At temperature 1 on both engines, each recipe passed 158/164 HumanEval tasks in both orders. TP3 took 82.32 / 80.22 s to generate all answers versus 292.48 / 302.78 s for TP2. Median first tokens took 85 / 85 ms versus 478 / 494 ms. No TP3 coding stream paused for over 500 ms, compared with 55 / 65 affected requests on TP2. Different tasks failed and [TP3 scores still varied](../evidence/e69/README.md#fixed-input-scores-still-vary). TP2 remains the default.
+
 ## Driver 620 control (1017, TP2)
 
 [E50, December 15](../evidence/e50/README.md) reproduced the 262K × 4 result with GPU 2 excluded. C1/C2/C4 wall throughput was **58.61 / 82.93 / 118.05 tok/s**. Fresh 16K/32K prompts took **3.77 / 7.27 s** to first token. Stress left only **96 / 101 MiB free**. Older stress logs subtracted used from total, which includes driver-reserved memory. Compare peak used to peak used, not those historical estimates to `memory.free`.
