@@ -2,13 +2,27 @@
 
 Local observations for immutable profiles on this host. Nothing here is a universal performance claim. Power condition for every GPU measurement on this machine: RTX PRO 6000 Blackwell **Max-Q at 300 W** (325 W maximum). Numbers from 600 W cards or other hosts are cited as references, never mixed into these tables.
 
-## Method (shared by every table)
+## Standard method unless noted
 
 - Decode: [`scripts/bench-decode.py`](../scripts/bench-decode.py). Fixed code-review fixtures, temperature 0.2, fixed seed, thinking off, forced output length (`min_tokens` = `max_tokens`, `ignore_eos`). The script's own defaults are 256 tokens, 2 warmups, 5 runs; the headline table and `release-smoke.sh` run 512 tokens, 1 warmup, 6 runs at C1 and 3 at C4, and the generated caption reads those counts from the stamped JSONs (R28: until 2026-10-11 this bullet and the caption said 5 runs / 2 warmups / 256 tokens for numbers measured at 6+3 / 1 / 512). Each sequence is timed from its own first streamed token to its last; aggregate = sum of per-sequence rates; TTFT excluded and reported separately. `wall tok/s` = total completion tokens ÷ batch wall time (TTFT included) — the honest aggregate when the server queues requests. Speculative acceptance = Prometheus counter delta per run. **Every concurrency figure (C2+) is measured with `--distinct-prompts`** (standing since E26 Part B, 2026-09-23; made explicit 2026-10-08 after T3.32 — TensorFold issue #479 found same-prompt concurrency overstated MoE expert batching 2–3×). `--same-prompt` is used only for the C2–C4 consistency gate and is labelled wherever its tok/s is shown (E23 R3 "full expert reuse").
 - Power: `nvidia-smi --query-gpu=power.draw,clocks.current.sm,… -lms 500` sampled alongside a benchmark, summarised by [`scripts/summarize-power.py`](../scripts/summarize-power.py) as the busy-median (utilization > 50 %). [`scripts/bench-power-sweep.sh`](../scripts/bench-power-sweep.sh) repeats C1 decode and 32K prefill per power cap (root required).
 - Prefill: [`scripts/bench-prefill.py`](../scripts/bench-prefill.py). Unique seeded prompts per run (prefix cache cannot hit), one output token, 3 runs. Effective prefill = server `prompt_tokens` ÷ client TTFT; TTFT includes tokenization and the one-token handoff. Since T3.19f a prefill number used as a comparator is reported as a **cold / warm pair**: `--warm-pass` repeats every size with fresh seeds (seed+500 — the same seeds would hit the radix cache) and records the Engram shards' page-cache residency (`fincore`) before each pass; the T3.19d comparators drifted 1,471–1,504 vs 1,820 tok/s at 16K on unrecorded cache state.
 - Functional: [`scripts/verify.py`](../scripts/verify.py). Alias and context ceiling (`/v1/models` must report `max_model_len`; a missing value fails since T3.43b), `17*19=323` with thinking off, thinking toggle, tool call, N-needle exact retrieval with `finish_reason=stop` required. The needle prompt targets 97.5 % of `--context` and the check fails unless the server's `prompt_tokens` is ≥ 95 % of it; needle rows recorded before 2026-10-11 reached only ~84.5 % of their stated context (55,206 / 65,536, 221,756 / 262,144, 887,387 / 1,048,576 — the filler assumed 1.3 tokens per word, the tokenizer gives 1.10) and are labelled by their `prompt_tokens`, not by the flag.
-- Raw JSON for every table lives in `evidence/` after the identifier scan in `scripts/ci.sh`. Since 2026-10-08 (T3.19f) each file carries `evidence.manifest_hash` and sits beside the `manifest.json` of the serve that produced it (recipe/overlay SHA, image, resolved knobs, BIOS slot and HSMP clocks, GPU caps, pre-serve memory and Engram residency); `ci.sh` refuses a stamped file whose sibling does not match. Older files are exempt by date.
+- Qualified launcher results in `evidence/` carry `evidence.manifest_hash` and sit beside the `manifest.json` of the serve that produced them (T3.19f, 2026-10-08). `ci.sh` checks the stamp and scans for identifiers. The experimental [Hyperflare records](../evidence/e69/baseline.jsonl) identify each launch by its verified core ID, settings and start time instead.
+
+## Flash-1214 on three GPUs (experimental)
+
+**[E69, December 20: two Hyperflare starts without drafts](../evidence/e69/README.md#tp3-baseline-without-drafts).** All 15,360 routed experts occupied GPU memory. Engram used NVMe and a shared 32 GiB RAM cache. Each run served four simultaneous 262,144-token requests with host KV disabled. This required [extra GPU cache space for snapshots](../evidence/e69/README.md#four-full-contexts-need-more-than-four-windows-of-cache).
+
+| Test | First start | Restart |
+|---|---:|---:|
+| C1 / C2 / C4 wall tok/s | 161.97 / 265.01 / 394.19 | 162.28 / 264.91 / 394.40 |
+| 16K input tok/s · TTFT | 23,131 · 0.694 s | 23,146 · 0.694 s |
+| 32K input tok/s · TTFT | 25,617 · 1.250 s | 25,650 · 1.249 s |
+| 64K input tok/s · TTFT | 26,548 · 2.406 s | 26,670 · 2.395 s |
+| 128K input tok/s · TTFT | 26,876 · 4.748 s | 26,927 · 4.739 s |
+
+Decode used short code prompts and 512 output tokens per client. Prefill used fresh prompts after stress. The full-window test measured overlap separately. Unlike [qualified TP2](#flash-1214-on-two-gpus), this core used temperature 1. It changed requests for 0 and 0.2 to 1 and [missed the score threshold on one start](../evidence/e69/README.md#sampling-and-scores-still-need-work). Keep these numbers separate from the qualified table.
 
 ## Driver 620 control (1017, TP2)
 

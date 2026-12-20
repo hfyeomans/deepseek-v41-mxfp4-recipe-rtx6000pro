@@ -1,0 +1,20 @@
+Subject: [PATCH] Check for the optional TP3 tuning cleanup hook
+
+For hyperflare-recipes 5baddad9 with hyperflare-inference f8be69c0.
+RecordedPreparationSession.tune() clears its owners in a finally block.
+This version has no public clear_tuning_owners method. Keep the explicit
+call for sessions that expose it and leave program reclamation intact.
+
+diff --git a/hyperflare_recipes/recipes/deepseek41/bootstrap.py b/hyperflare_recipes/recipes/deepseek41/bootstrap.py
+--- a/hyperflare_recipes/recipes/deepseek41/bootstrap.py
++++ b/hyperflare_recipes/recipes/deepseek41/bootstrap.py
+@@ -1287,8 +1287,8 @@
+ def _release_preparation_session_owners(session, *, tight_tp3_resident: bool) -> None:
+     """Release tuning, example, and compiled-program owners before retiring scratch pools."""
+-    if tight_tp3_resident:
++    if tight_tp3_resident and hasattr(session, "clear_tuning_owners"):
+         session.clear_tuning_owners()
+     if hasattr(session, "release_example_owners"):
+         session.release_example_owners()
+     if hasattr(session, "reclaim_programs"):
+         session.reclaim_programs()

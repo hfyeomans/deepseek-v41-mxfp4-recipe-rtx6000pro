@@ -2,6 +2,8 @@
 
 ## Choose a TP2 profile
 
+**The launcher currently runs two GPUs with SGLang + KT.** `TP_GPU_IDS` chooses the pair and `PROFILE` chooses how that pair serves requests. Neither selects the engine. [Hyperflare TP3](../evidence/e69/README.md) is a separate experiment. `PROFILE=tp3` and a third GPU ID are invalid today. [E71](../plan/EXPERIMENTS.md#switching-recipes) will test switching recipes by restarting on the same endpoint.
+
 Start with **`qualified`** for shared use, long prompts or the context ladder. Try **`adaptive`** for one coding agent if finishing sooner matters more than seeing the first token quickly. `PROFILE` selects a startup configuration, not a per-request mode. Neither profile moves experts while serving or switches to TP3.
 
 | `PROFILE` | Experts per layer, GPU / CPU | What runs | When to use it |

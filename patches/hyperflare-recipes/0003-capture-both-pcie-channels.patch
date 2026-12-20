@@ -1,0 +1,37 @@
+Subject: [PATCH] Capture both local PCIe channels on the same stream
+
+For hyperflare-recipes 5baddad9 with hyperflare-inference f8be69c0.
+Ignition calls collective.capture(stream=...) on one owner. Keep both
+distinct local channels active until recording ends. A shared owner,
+including the multi-host channel, still passes through unchanged.
+
+diff --git a/hyperflare_recipes/recipes/deepseek41/bootstrap.py b/hyperflare_recipes/recipes/deepseek41/bootstrap.py
+--- a/hyperflare_recipes/recipes/deepseek41/bootstrap.py
++++ b/hyperflare_recipes/recipes/deepseek41/bootstrap.py
+@@ -1167,6 +1167,17 @@ def _small_peer_slab_bytes(config, verification_samples, world):
++@dataclass(frozen=True)
++class _PcieCapture:
++    decode: object
++    prefill: object
++
++    @contextlib.contextmanager
++    def capture(self, *, stream):
++        with self.decode.capture(stream=stream), self.prefill.capture(stream=stream):
++            yield
++
++
+ def _collective_runtimes(config, group, device, *, coordinator, core_storage, verification_samples,
+                          load_engram_full=False, small_ipc=None):
+     """Share one RoCE channel across ordered graph collectives on separate hosts."""
+     if len(config.devices) == 1:
+         return None, None, None, None, None
+     tokens = max(config.prefill_chunk_size, config.decode_tokens, config.request_capacity * config.draft_block_size)
+@@ -3400,7 +3411,7 @@ def prepare_rank(
+                     _gc.collect()
+                     torch.cuda.empty_cache()
+         capture_collectives = (
+-            (collective, prefill_collective)
++            _PcieCapture(collective, prefill_collective)
+             if (prefill_collective is not None and prefill_collective is not collective)
+             else collective
+         )

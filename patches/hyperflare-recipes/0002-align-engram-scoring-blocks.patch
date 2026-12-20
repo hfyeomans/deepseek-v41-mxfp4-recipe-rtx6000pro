@@ -1,0 +1,46 @@
+Subject: [PATCH] Use equal Engram projection blocks within each scoring graph
+
+For hyperflare-recipes 5baddad9. The TP3 scored-prefill graph for 2048
+tokens reuses a fixed 768-row projection and reduction for a 512-row tail.
+Narrow just the three block buffers to a common divisor before declaring
+the kernels. The lookup, mask and other graph sizes stay unchanged.
+
+diff --git a/hyperflare_recipes/recipes/deepseek41/decoder.py b/hyperflare_recipes/recipes/deepseek41/decoder.py
+--- a/hyperflare_recipes/recipes/deepseek41/decoder.py
++++ b/hyperflare_recipes/recipes/deepseek41/decoder.py
+@@ -930,6 +930,13 @@ class Scratch:
+         def select(value, count):
+             if isinstance(value, torch.Tensor):
+                 return value[:count]
++            if isinstance(value, EngramScratch):
++                # The projection and all-reduce reuse one fixed shape, even on the last block.
++                block = value.local.shape[0]
++                if count > block and count % block:
++                    rows = math.gcd(count, block)
++                    value = replace(value, local=value.local[:rows], partial=value.partial[:rows],
++                                    projected=value.projected[:rows])
+             if is_dataclass(value):
+                 return type(value)(*(select(getattr(value, field.name), count) for field in fields(value)))
+             raise TypeError("decoder scratch must contain tensors and tensor dataclasses")
+diff --git a/tests/recipes/test_deepseek41_scratch.py b/tests/recipes/test_deepseek41_scratch.py
+--- a/tests/recipes/test_deepseek41_scratch.py
++++ b/tests/recipes/test_deepseek41_scratch.py
+@@ -151,6 +151,18 @@ def test_three_rank_scratch_preserves_grouped_attention_and_unpadded_experts():
+     assert scratch.engram.local.shape == (128, 2048)
+
+
++def test_tp3_scored_prefill_never_reduces_a_short_engram_block():
++    scratch = Scratch.allocate(3840, 1, 3, "meta", engram_chunk_rows=768)
++    for tokens in (128, 512, 2048, 3840):
++        view = scratch.rows(tokens, 1).engram
++        block = view.local.shape[0]
++        assert tokens % block == 0
++        assert view.partial.shape == view.projected.shape == (block, 25600)
++        assert view.gathered.shape == (tokens, 6144)
++        assert view.mask.shape == (tokens,)
++    assert scratch.rows(3840, 1).engram.local.shape == (768, 2048)
++
++
+ @pytest.mark.parametrize("world", [3, 4])
+ def test_target_logits_remain_fp32_across_capacity_views(world):
+     scratch = Scratch.allocate(128, 32, world, "meta")
