@@ -164,7 +164,7 @@ REGISTRY: tuple[Knob, ...] = (
          "Set both HF_MODEL_DIR and SNAPSHOT to use another checkpoint."),
     Knob("SNAPSHOT", "str", "8108c1f477ea07125394e8be834696f6f9b13cfe", "Checkpoint snapshot under HF_MODEL_DIR/snapshots.",
          evidence="PROVENANCE.md, evidence/e52/"),
-    Knob("SERIAL_SHARD_LOAD", "flag", "0",
+    Knob("SERIAL_SHARD_LOAD", "flag", "1",
          "Open checkpoint shards in sequence while keeping parallel tensor copies. Zero uses SGLang's buffered reader.",
          sink=SERVER_ARG, evidence="evidence/e72/"),
     Knob("OVERLAY_DIR", "str", lambda r: _home("dev/src/sglang-dsv41-overlay"),

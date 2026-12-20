@@ -249,7 +249,7 @@ if ! manifest="$(python3 "$(dirname -- "${BASH_SOURCE[0]}")/evidence_manifest.py
   echo "FAIL evidence manifest not written; stopping $CONTAINER_NAME"; exit 1
 fi
 echo "manifest $manifest"
-echo "started $CONTAINER_NAME (about 4 min to ready); follow with: docker logs -f $CONTAINER_NAME"
+echo "started $CONTAINER_NAME; follow startup with: docker logs -f $CONTAINER_NAME"
 if (( wait_ready )); then
   API_KEY='' API_KEY_FILE="$API_KEY_FILE" python3 "$(dirname -- "${BASH_SOURCE[0]}")/wait-ready.py" --strict --container "$cid" --interval 1
   [[ $(docker inspect -f '{{.State.Running}}' "$cid") == true ]] || { echo "FAIL $CONTAINER_NAME exited during startup" >&2; exit 1; }

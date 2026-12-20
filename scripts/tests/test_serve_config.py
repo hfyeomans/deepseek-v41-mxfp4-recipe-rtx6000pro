@@ -60,6 +60,8 @@ def fake_sysfs_9955wx(tmp: str) -> None:
 def test_serial_shard_load() -> None:
     opt = "--model-loader-extra-config"
     for profile in ("qualified", "adaptive"):
+        default = launcher(["--print"], PROFILE=profile)
+        assert default.returncode == 0, default.stderr
         for switch in ("0", "1"):
             p = launcher(["--print"], PROFILE=profile, SERIAL_SHARD_LOAD=switch)
             assert not p.returncode, p.stderr
@@ -67,12 +69,15 @@ def test_serial_shard_load() -> None:
             args = shlex.split(command)
             assert args.count(opt) == int(switch), args
             if switch == "1":
+                assert default.stdout.splitlines()[1] == command
                 assert "shard_reader=serial" in line
                 assert args[args.index(opt) + 1] == '{"enable_multithread_load":false}'
     for sep in (" ", "="):
-        p = launcher(["--print"], PROFILE="developer", SERIAL_SHARD_LOAD="1",
-                     EXTRA_SERVER_ARGS=opt + sep + '{"num_threads":4}')
+        extra = opt + sep + '{"num_threads":4}'
+        p = launcher(["--print"], PROFILE="developer", EXTRA_SERVER_ARGS=extra)
         assert p.returncode == 2 and "SERIAL_SHARD_LOAD" in p.stderr, p
+        p = launcher(["--print"], PROFILE="developer", SERIAL_SHARD_LOAD="0", EXTRA_SERVER_ARGS=extra)
+        assert p.returncode == 0 and p.stdout.count(opt) == 1, p
 
 
 def test_wait_owns_one_launch() -> None:
