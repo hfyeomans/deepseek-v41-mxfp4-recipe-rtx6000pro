@@ -1,0 +1,144 @@
+--- a/python/sglang/srt/model_loader/loader.py
++++ b/python/sglang/srt/model_loader/loader.py
+@@ -632,6 +632,7 @@
+                     drop_cache_after_load=weight_loader_drop_cache_after_load,
+                 )
+             elif use_multithread:
++                logger.info('E72phase buffered %.9f readers=%s mmap=%s files=%s', time.time(),extra_config.get('num_threads', self.DEFAULT_NUM_THREADS), not weight_loader_disable_mmap,len(hf_weights_files))
+                 weights_iterator = buffered_multi_thread_safetensors_weights_iterator(
+                     hf_weights_files,
+                     max_workers=extra_config.get(
+@@ -643,6 +644,7 @@
+                     drop_cache_after_load=weight_loader_drop_cache_after_load,
+                 )
+             else:
++                logger.info('E72phase serial %.9f readers=0 mmap=%s files=%s',time.time(),not weight_loader_disable_mmap,len(hf_weights_files))
+                 weights_iterator = safetensors_weights_iterator(
+                     hf_weights_files,
+                     disable_mmap=weight_loader_disable_mmap,
+@@ -1016,6 +1018,17 @@
+                 f"{memory_start - memory_end:.3f}",
+             )
+ 
++        import gc, sys
++        full_gc = []
++        def on_gc(phase, info):
++            if info['generation'] == 2:
++                if phase == 'start':
++                    caller = sys._getframe(1).f_code
++                    full_gc.append([caller.co_filename,caller.co_name,time.perf_counter()])
++                else:
++                    full_gc[-1][-1] = time.perf_counter() - full_gc[-1][-1]
++        logger.info('E72phase quant_begin %.9f',time.time())
++        gc.callbacks.append(on_gc)
+         for _, module in model.named_modules():
+             quant_method = getattr(module, "quant_method", None)
+             if quant_method is not None:
+@@ -1026,6 +1039,10 @@
+                 # parameters onto device for processing and back off after.
+                 with device_loading_context(module, target_device):
+                     quant_method.process_weights_after_loading(module)
++        gc.callbacks.remove(on_gc)
++        logger.info('E72phase quant_end %.9f',time.time())
++        for path, name, seconds in full_gc:
++            logger.info('E72gc %s %s %.9f',path,name,seconds)
+ 
+ 
+ class LayeredModelLoader(DefaultModelLoader):
+--- a/python/sglang/srt/models/deepseek_v4.py
++++ b/python/sglang/srt/models/deepseek_v4.py
+@@ -4939,6 +4939,7 @@
+         with concurrent.futures.ThreadPoolExecutor() as executor:
+             futures = []
+             weight_names = []
++            logger.info('E72phase iterator_begin %.9f workers=%s', time.time(),executor._max_workers)
+             for name, loaded_weight in weights:
+                 if (
+                     self.wo_a_fp8
+@@ -5224,9 +5225,11 @@
+                     e.add_note(f"{name=} {loaded_weight.shape=}")
+                     raise
+ 
++            logger.info('E72phase iterator_end %.9f submitted=%s',time.time(),len(futures))
+             for future in concurrent.futures.as_completed(futures):
+                 future.result()
+ 
++        logger.info('E72phase drained %.9f',time.time())
+         assert len(cache_compressor_weight) == 0
+         assert len(cache_wqkv_a_weight) == 0, cache_wqkv_a_weight.keys()
+         if skipped_by_group:
+@@ -5262,13 +5265,16 @@
+                 f"Some weights are not initialized from checkpoints: {unloaded_params}"
+             )
+ 
++        logger.info('E72phase post_begin %.9f',time.time())
+         self.post_load_weights(is_nextn=is_nextn, weight_names=weight_names)
++        logger.info('E72phase post_end %.9f',time.time())
+ 
+         if not is_nextn:
+             for i, layer in enumerate(self.model.layers):
+                 if getattr(layer, "engram", None) is not None:
+                     layer.engram.embed.finish_load(label=f"layer {i}")
+             self._prewarm_mhc_kernels()
++        logger.info('E72phase model_loaded %.9f',time.time())
+ 
+     def get_embed_and_head(self):
+         return self.model.embed_tokens.weight, self.lm_head.weight
+--- a/python/sglang/srt/model_executor/model_runner.py
++++ b/python/sglang/srt/model_executor/model_runner.py
+@@ -255,6 +255,18 @@
+ logger = logging.getLogger(__name__)
+ 
+ 
++def _e72(event, rows=0):
++    import json
++    import resource
++    stamp = time.time()
++    stats = torch.cuda.memory.host_memory_stats()
++    usage = resource.getrusage(resource.RUSAGE_SELF)
++    logger.info("E72host %s", json.dumps(dict(event=event, rows=rows, t=stamp,
++                rank=torch.distributed.get_rank(), allocated=torch.cuda.memory_allocated(),
++                reserved=torch.cuda.memory_reserved(), peak=torch.cuda.max_memory_reserved(),
++                major=usage.ru_majflt, reads=usage.ru_inblock * 512, pinned=stats),separators=(',',':')))
++
++
+ @dataclass(frozen=True)
+ class SamplingPrewarmResult:
+     """Memory requirements observed while pre-warming a sampling path."""
+@@ -665,7 +677,9 @@
+ 
+         self.kt_runtime = kt_runtime.KtRuntime.for_runner(self)
+         with kt_runtime.activate(self.kt_runtime):
++            _e72('load_begin')
+             self.load_model()
++            _e72('load_end')
+         prepare_moe_topk(
+             model=self.model,
+             model_config=self.model_config,
+@@ -1087,6 +1101,7 @@
+         return self.sampling_prewarm_result
+ 
+     def init_cuda_graphs(self, capture_decode_cuda_graph: bool = True):
++        _e72('capture_begin')
+         capture = capture_cuda_graphs(
+             model_runner=self, capture_decode_cuda_graph=capture_decode_cuda_graph
+         )
+@@ -1095,6 +1110,8 @@
+         self.decode_cuda_graph_runner = capture.decode.runner
+         self.graph_memory_usage = capture.memory_usage
+         self.graph_time_usage = capture.time_usage
++        _e72('capture_end')
++        self._e72_extensions = 0
+ 
+     def init_routed_experts_capturer(self):
+         if self.is_draft_worker:
+@@ -1698,6 +1715,9 @@
+         if get_exec().moe.elastic_ep_backend is not None:
+             self.maybe_join_ep_ranks()
+ 
++        if getattr(self, '_e72_extensions', 10) < 10 and forward_batch.forward_mode.is_extend():
++            self._e72_extensions += 1
++            _e72('extend', forward_batch.input_ids.numel())
+         return output
+ 
+     def _maybe_execute_deferred_mamba_cow_and_clear(

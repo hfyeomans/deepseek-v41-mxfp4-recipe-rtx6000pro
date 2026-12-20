@@ -1,0 +1,55 @@
+diff --git a/python/sglang/srt/speculative/dspark_components/dspark_worker_v2.py b/python/sglang/srt/speculative/dspark_components/dspark_worker_v2.py
+index 770f269e4..a0f775c52 100644
+--- a/python/sglang/srt/speculative/dspark_components/dspark_worker_v2.py
++++ b/python/sglang/srt/speculative/dspark_components/dspark_worker_v2.py
+@@ -846,11 +846,50 @@ class DSparkWorkerV2(BaseSpecWorker):
+             prefix_lens=prefix_lens,
+             draft_tokens=draft_tokens,
+         )
++        import json
++        from pathlib import Path
++        mode_file = Path('/tmp/e61-mode')
++        if mode_file.exists():
++            mode = mode_file.read_text().strip()
++            history = self.model_runner.ngram_embedding_manager.engram_hasher.history
++            slots = batch.req_pool_indices.long()
++            before = history[slots].tolist()
+         self.model_runner.ngram_embedding_manager.update_after_verify(
+             verify_ids_2d=verify_ids_2d,
+             req_pool_indices=batch.req_pool_indices,
+             commit_lens=accept.commit_lens,
+         )
++        if mode_file.exists():
++            after = history[slots].tolist()
++            lens = accept.commit_lens.long().reshape(-1)
++            assert run_compact and self._simulate_acc_len <= 0
++            verified = layout.verify_lens.long().reshape(-1)
++            assert ((lens > 0) & (lens <= verified) & (verified <= 6)).all().item()
++            offsets = torch.arange(6, device=slots.device)
++            positions = prefix_lens.long().reshape(-1, 1) + offsets
++            reject_even = (offsets >= lens[:, None]) & (offsets < verified[:, None]) & (positions % 2 == 0)
++            pools = self.model_runner.token_to_kv_pool.compress_state_pools
++            changes = {}
++            for layer, pool in enumerate(pools):
++                if pool is None:
++                    continue
++                assert pool.ratio == 2 and pool.ring_size == 8
++                rows = (slots[:, None] * 8 + positions % 8)[reject_even]
++                state = pool.kv_score_buffer.kv_score
++                prev = state.index_select(0, rows)
++                if mode.startswith('clear'):
++                    state[rows, :state.shape[-1] // 2] = 0
++                    state[rows, state.shape[-1] // 2:] = float('-inf')
++                changes[layer] = (state.index_select(0, rows) != prev).any(-1).sum().item()
++            top = logits_output.next_token_logits.view(bs, 6, -1)[:, 0, :].topk(2)
++            rec = dict(mode=mode, prefix=prefix_lens.tolist(), slots=slots.tolist(),
++                       before=before, after=after, ids=verify_ids_2d.tolist(),
++                       kept=lens.tolist(), bonus=accept.bonus.reshape(-1).tolist(),
++                       verified=verified.tolist(), tier=layout.graph_num_tokens, budget=verify_token_budget,
++                       changes=changes, top=top.indices.tolist(), scores=top.values.tolist(),
++                       graph=bool(can_run_cuda_graph), folded=bool(folded_accept))
++            with open(f'/tmp/e61-{self.ps.tp_rank}.jsonl', 'a') as log:
++                print(json.dumps(rec), file=log)
+         if batch.return_logprob:
+             compute_spec_logprobs(
+                 batch,

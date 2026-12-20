@@ -1,0 +1,80 @@
+{
+  "run": "k5-wave-drain-a",
+  "manifest": "acebe5a92f4ce73dd415770c21765387106834370fba798f1981956c63381c0e",
+  "concurrency": 4,
+  "requested": 260096,
+  "wall_s": 253.48775100708008,
+  "all_finished": true,
+  "results": [
+    {
+      "stream": 0,
+      "prompt_tokens": 253490,
+      "completion_tokens": 256,
+      "ttft_s": 63.831185111019295,
+      "total_s": 253.41748492396437,
+      "finish_reason": "length",
+      "wall_s": 253.48733234405518,
+      "ok": true
+    },
+    {
+      "stream": 1,
+      "prompt_tokens": 253869,
+      "completion_tokens": 256,
+      "ttft_s": 186.2718579749926,
+      "total_s": 252.79707782896003,
+      "finish_reason": "length",
+      "wall_s": 252.9369251728058,
+      "ok": true
+    },
+    {
+      "stream": 2,
+      "prompt_tokens": 253875,
+      "completion_tokens": 256,
+      "ttft_s": 245.82032465102384,
+      "total_s": 251.85185135999927,
+      "finish_reason": "length",
+      "wall_s": 251.94836831092834,
+      "ok": true
+    },
+    {
+      "stream": 3,
+      "prompt_tokens": 253314,
+      "completion_tokens": 256,
+      "ttft_s": 125.01440336497035,
+      "total_s": 252.80141554097645,
+      "finish_reason": "length",
+      "wall_s": 252.88253903388977,
+      "ok": true
+    }
+  ],
+  "min_free_mib": {
+    "gpu0_free_mib": 1122,
+    "gpu1_free_mib": 1129
+  },
+  "power": {
+    "0": {
+      "samples": 505,
+      "busy_samples": 495,
+      "power_busy_median_w": 259.5,
+      "power_max_w": 286.5,
+      "sm_clock_busy_median_mhz": 2040,
+      "temp_max_c": 90.01,
+      "util_median_pct": 100.0,
+      "fan_max_pct": 72.0,
+      "thermal_slowdown_samples": 0,
+      "power_cap_samples": 310
+    },
+    "1": {
+      "samples": 505,
+      "busy_samples": 503,
+      "power_busy_median_w": 259.4,
+      "power_max_w": 288.2,
+      "sm_clock_busy_median_mhz": 2100,
+      "temp_max_c": 86.43,
+      "util_median_pct": 100.0,
+      "fan_max_pct": 58.0,
+      "thermal_slowdown_samples": 0,
+      "power_cap_samples": 314
+    }
+  }
+}

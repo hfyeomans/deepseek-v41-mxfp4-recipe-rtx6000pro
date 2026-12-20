@@ -1,0 +1,42 @@
+diff --git a/python/sglang/srt/managers/scheduler.py b/python/sglang/srt/managers/scheduler.py
+index cc81fbe12..0dc6d56fb 100644
+--- a/python/sglang/srt/managers/scheduler.py
++++ b/python/sglang/srt/managers/scheduler.py
+@@ -1241,6 +1241,8 @@ class Scheduler(
+         # Set by the ShutdownReq handler to break the event loop for graceful shutdown.
+         self.gracefully_exit = False
+         self.waiting_queue: List[Req] = []
++        self.e61e_enabled = os.environ.get('E61E_DRAIN') == '1'
++        self.e61e_held = False
+         # The running decoding batch for continuous batching
+         self.running_batch: ScheduleBatch = ScheduleBatch(reqs=[], batch_is_full=False)
+         # The current forward batch
+@@ -3418,6 +3420,19 @@ class Scheduler(
+         # todo hisparse, maybe other info to contain for the new batch
+         return batch
+ 
++    def _e61e_drain_once(self, running_batch):
++        held = self.e61e_held
++        self.e61e_held = False
++        if (held or self.chunked_req is not None or self.max_running_requests != 4
++                or len(running_batch.reqs) != 1 or len(self.waiting_queue) != 4
++                or any(len(r.origin_input_ids) > 128 for r in self.waiting_queue)):
++            return False
++        # Let the normal decode path retire the previous wave. Never free KV here.
++        self.e61e_held = self.e61e_enabled
++        logger.info('E61e four queued: finished=%s drain=%s',
++                    running_batch.reqs[0].finished(), self.e61e_held)
++        return self.e61e_held
++
+     @scheduler_nvtx_method("scheduler.get_next_batch_to_run")
+     def get_next_batch_to_run(
+         self, running_batch: ScheduleBatch, last_batch: Optional[ScheduleBatch]
+@@ -3510,7 +3525,7 @@ class Scheduler(
+ 
+         if self.dllm_config is not None:
+             new_batch = self.get_new_batch_dllm(running_batch)
+-        elif self._should_defer_prefill():
++        elif self._should_defer_prefill() or self._e61e_drain_once(running_batch):
+             new_batch = None
+         else:
+             prefill_plan = self.get_new_batch_prefill(running_batch)

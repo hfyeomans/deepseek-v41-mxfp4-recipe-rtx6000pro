@@ -1,0 +1,136 @@
+{
+  "summary": {
+    "model": "dsv41-flash-hybrid",
+    "concurrency": 4,
+    "max_tokens": 16384,
+    "seed": 0,
+    "thinking": true,
+    "n": 8,
+    "wall_s": 185.81705436395714,
+    "median_completion_tokens": 955.0,
+    "max_completion_tokens": 8479,
+    "total_completion_tokens": 18687,
+    "median_reasoning_chars": 1464.0,
+    "median_decode_tps": 39.813266646982555,
+    "min_decode_tps": 38.51239011472774,
+    "aggregate_tps": 100.56665715622661,
+    "answers_found": "6/6",
+    "finish_reasons": {
+      "stop": 8
+    }
+  },
+  "rows": [
+    {
+      "i": 0,
+      "prompt": "Find the remainder when 2^2024 is divided by 1000. Show the ",
+      "completion_tokens": 671,
+      "reasoning_chars": 670,
+      "answer_chars": 835,
+      "ttft_s": 1.1041990049998276,
+      "total_s": 17.995295558008365,
+      "decode_tps": 39.6658676301666,
+      "finish_reason": "stop",
+      "expected": "216",
+      "answer_found": true
+    },
+    {
+      "i": 1,
+      "prompt": "How many ordered pairs (a, b) of positive integers satisfy l",
+      "completion_tokens": 486,
+      "reasoning_chars": 626,
+      "answer_chars": 802,
+      "ttft_s": 1.104074829025194,
+      "total_s": 13.241009786026552,
+      "decode_tps": 39.96066566379851,
+      "finish_reason": "stop",
+      "expected": "105",
+      "answer_found": true
+    },
+    {
+      "i": 2,
+      "prompt": "Count the lattice paths from (0,0) to (6,6) using only unit ",
+      "completion_tokens": 1834,
+      "reasoning_chars": 3891,
+      "answer_chars": 747,
+      "ttft_s": 1.0399914080044255,
+      "total_s": 47.251035502995364,
+      "decode_tps": 39.66584256854497,
+      "finish_reason": "stop",
+      "expected": "224",
+      "answer_found": true
+    },
+    {
+      "i": 3,
+      "prompt": "Does there exist a positive integer n such that n^2 + 1 is d",
+      "completion_tokens": 281,
+      "reasoning_chars": 522,
+      "answer_chars": 248,
+      "ttft_s": 1.1033713949727826,
+      "total_s": 7.877207464945968,
+      "decode_tps": 41.33551463419285,
+      "finish_reason": "stop",
+      "expected": "NO SUCH N",
+      "answer_found": true
+    },
+    {
+      "i": 4,
+      "prompt": "How many five-digit positive integers have strictly increasi",
+      "completion_tokens": 1239,
+      "reasoning_chars": 2258,
+      "answer_chars": 953,
+      "ttft_s": 0.3859517170349136,
+      "total_s": 32.531450771028176,
+      "decode_tps": 38.51239011472774,
+      "finish_reason": "stop",
+      "expected": "42",
+      "answer_found": true
+    },
+    {
+      "i": 5,
+      "prompt": "Let f(n) be the number of trailing zeros of n!. Find the sma",
+      "completion_tokens": 462,
+      "reasoning_chars": 554,
+      "answer_chars": 766,
+      "ttft_s": 0.38263363199075684,
+      "total_s": 12.04925193800591,
+      "decode_tps": 39.5144495095305,
+      "finish_reason": "stop",
+      "expected": "405",
+      "answer_found": true
+    },
+    {
+      "i": 6,
+      "prompt": "Design an O(n) algorithm that, given an integer array and an",
+      "completion_tokens": 5235,
+      "reasoning_chars": 12996,
+      "answer_chars": 5564,
+      "ttft_s": 0.45924983703298494,
+      "total_s": 110.72898379800608,
+      "decode_tps": 47.46542693076986,
+      "finish_reason": "stop",
+      "expected": null,
+      "answer_found": null
+    },
+    {
+      "i": 7,
+      "prompt": "The following Python snippet is meant to be a thread-safe LR",
+      "completion_tokens": 8479,
+      "reasoning_chars": 28780,
+      "answer_chars": 3210,
+      "ttft_s": 0.6486096780281514,
+      "total_s": 160.51906159799546,
+      "decode_tps": 53.03043744596511,
+      "finish_reason": "stop",
+      "expected": null,
+      "answer_found": null
+    }
+  ],
+  "evidence": {
+    "tool": "bench-reasoning.py",
+    "recorded_utc": "2026-12-20T00:29:11Z",
+    "manifest_hash": "510cdb033b00fe4f1669c2f27dfef264c2431fb2bf981bbc196c4089471e7b0b",
+    "manifest_file": "manifest.json",
+    "container_check": "match",
+    "container_id": "7d02de420c72266fbbec446a37d02a6e788731dd5497765703b65c1d78df2873"
+  }
+}

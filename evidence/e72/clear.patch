@@ -1,0 +1,14 @@
+--- a/python/sglang/srt/layers/moe/kt_loader.py
++++ b/python/sglang/srt/layers/moe/kt_loader.py
+@@ -42,6 +42,11 @@
+         self.cpu_checkpoint_ids = cpu_checkpoint_ids
+         self.loaded_cpu_experts = 0
+ 
++    def close_all_handles(self):
++        # KT copies synchronously. The local tensor views die when load_weights
++        # returns. SGLang already collects cycles before graph capture.
++        self.file_handle_map.clear()
++
+     def load_experts(self, base_key: str, device: str = "cpu"):
+         mask = self.gpu_experts_mask
+         if not bool(mask.any()) and self.cpu_checkpoint_ids is None:

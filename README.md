@@ -4,7 +4,11 @@ Repository: `github.com/hfyeomans/deepseek-v41-mxfp4-recipe-rtx6000pro` (private
 
 A measured answer to "can two RTX PRO 6000 Blackwell 96 GB serve DeepSeek-V4.1-Flash at 262K context, and if not, what would?" — plus a phased plan to benchmark what does run, and the scripts to do it. Modeled on the [GLM-5.3 Flash dual-RTX-PRO-6000 recipe](https://github.com/samuelcardillo/glm-5.3-flash-2x-rtx-pro-6000-blackwell): pinned revisions, fail-closed preflight, reproducible tables, no host identifiers in public evidence.
 
-**TP2 checkpoint:** `deepseek-ai/DeepSeek-V4.1-Flash-1214@8108c1f4…` with native MXFP4 experts. The default serves four 262K slots on GPUs 0 and 1. See the [checkpoint comparison](evidence/e52/README.md), [current benchmarks](docs/BENCHMARKS.md) and [1017 rollback](docs/CONFIG.md#using-a-cached-checkpoint).
+**[Frozen TP2 recipe](evidence/e72/README.md#tp2-freeze):** `deepseek-ai/DeepSeek-V4.1-Flash-1214@8108c1f4…` with native MXFP4 experts. The default serves four 262K slots on GPUs 0 and 1. See the [qualified context settings](docs/BENCHMARKS.md#qualified-contexts), [checkpoint comparison](evidence/e52/README.md) and [1017 rollback](docs/CONFIG.md#using-a-cached-checkpoint).
+
+**Use `qualified` (default) for shared work.** `bash scripts/serve-hybrid.sh --wait` opens shards in sequence, copies tensors in parallel and primes the server once. In [six packed Engram runs](evidence/e61/README.md#e61f-independent-coding-agents-at-262k--4), ordinary decode without drafts delivered the best sustained four-stream throughput and fastest 16K and 32K first tokens in both orders.
+
+**For solo coding, try `PROFILE=adaptive`.** Adaptive DSpark completed 680 vs 521 correct programs/hour solo in that replay, but lost 8–29% of sustained four-stream throughput. See [which profile to use](docs/CONFIG.md#choose-a-tp2-profile), [how to switch](docs/CONFIG.md#preview-switch-and-verify) and [which settings to change](docs/CONFIG.md#settings-you-can-change).
 
 **Choosing GPUs:** [serve-hybrid.sh](scripts/serve-hybrid.sh) runs TP2 only. `TP_GPU_IDS` selects a pair. Adding a third ID or changing `PROFILE` cannot enable TP3. The [three-card plan](plan/EXPERIMENTS.md#switching-recipes) requires a separate engine qualification and a tested round trip through the same client endpoint before we offer a switch.
 
@@ -35,7 +39,7 @@ Both the original reader and packed Engram still [fetch the next chunk](evidence
 
 ### Adaptive expert placement
 
-The default `el8` map keeps 219 experts per layer on the GPUs and 165 on the CPU. [E58](evidence/e58/README.md#automatic-placement-won-at-four-streams-and-carried-over-to-one) exchanged frequently selected CPU experts for less-used GPU residents during sustained four-stream generation. The router still picked six experts per token per layer. Changing where they ran changed some answers.
+Both launch profiles keep expert placement fixed. The default uses 219 GPU and 165 CPU experts per layer. Adaptive DSpark uses 204 and 180 to fit the draft stages. [E58](evidence/e58/README.md#automatic-placement-won-at-four-streams-and-carried-over-to-one) separately exchanged frequently selected CPU experts for less-used GPU residents during sustained four-stream generation. The router still picked six experts per token per layer. Changing where they ran changed some answers.
 
 **Experimental only.** Four streams produced 20–25% more correct HumanEval programs per hour, including rollback. Returning to one stream took three requests to restore the map. The CPU routing and post-code quality checks missed their targets.
 
@@ -63,12 +67,12 @@ Measured so far on this host ([docs/BENCHMARKS.md](docs/BENCHMARKS.md)): CPU DRA
 
 ### Paths, ranked
 
-The two-card development history below predates 1214. On the [262K × 4 default](evidence/e54/README.md#qualified-tp2-default), one request delivered 57.98 tok/s and four together delivered 118.70 tok/s including first-token latency. After stress, 16K / 32K prompts reached 4,524 / 4,602 tok/s with 3.55 / 6.95 s to first token.
+The two-card development history below predates 1214. On the [frozen 1214 default](evidence/e72/README.md#tp2-freeze), one request delivered **58.59 tok/s** and four together delivered **117.17 tok/s** including first-token latency. After stress, fresh 16K / 32K prompts reached **4,489 / 4,602 input tok/s** with **3.57 / 6.96 s** to first token.
 
 | Path | Status | Expected result |
 |---|---|---|
 | **B. Three-tier hybrid on 2 GPUs** — port `deepseek_v41` into KTransformers' sglang-kt (validated for V4-Flash only), or run llama.cpp's `deepseek41` branch when CSA2 lands, or our own PCIe expert-streaming prototype | **serving** (E19–E34, `scripts/serve-hybrid.sh`: SGLang overlay + kt-kernel, ~~226 GPU / 158 CPU experts~~ 219 GPU / 165 CPU experts + prefill chunk 8192 since 2026-10-08 (T3.28), per-layer hot-expert map `config/expert-map-el8-mix-219.json` since 2026-10-10 (T3.8b), D=4 deferral, streamed prefill, spec off, ~~64K context × 4 slots since 2026-10-07~~ **262K context × 4 slots** since 2026-10-11 (T3.37 / T3.46), server host threads pinned to kt-kernel's SMT siblings (`HOST_THREAD_CPUS=auto`) since 2026-10-12 (T3.52 / E46: ends the C4 106 / 123 bimodality), FCLK 2100 BIOS profile) | measured: **C1 58.0 tok/s median / 56.2 wall, C4 123.9 aggregate / 118.8 wall (30 per stream) since 2026-10-10 (T3.8b: each layer's hot experts take the GPU slots via `KT_EXPERT_MAP`, the el8 mix map; CPU-tier route share 42 → 15 %)** — ~~C1 41.5 tok/s summed / 39.5 wall (226 / 158 read 42 / 40), C4 56 / 54 wall (13.5 per stream)~~ on checkpoint-order placement, prefill **2,195 / 2,499 tok/s at 16K / 32K cold since T3.20 (c), 2026-10-10** (16K TTFT 7.3 s; ~~1,887 / 1,901 since E34d-v (ii), 2026-10-09~~, 2,040 / 2,272 after T3.39 window 1b; 1,400–1,820 on the same default before the three transient removals; ≈ 1,040 at chunk 4096, ≈ 850 before the E34b indexer tiling), 6/6 needles at 222K, NLL bit-identical across configs ([BENCHMARKS](docs/BENCHMARKS.md) E33/E34); **512K × 1 slot passes every gate since the 2026-10-08 ladder rung and again on the 219 / 8192 default (T3.29)** (508K prompt, TTFT 369 s — 596 s at 226 / 4096; needles 6/6 at 444K, decode 41.6 tok/s; needs `MEM_FRACTION_STATIC=0.962`; ~~above 64K the launcher allows one slot only without `ALLOW_UNTESTED_FIT=1`~~ above 64K the launcher allows up to 4 slots through 262K only at 219 experts / chunk 8192 with the streamed-prefill lever (default on; chunk 4096 is refused — the E34d-v (b) datapoint below is historical), one slot above that — ~~262K × 4 OOMs~~ ~~**262K × 4 passes every gate at chunk 4096 since 2026-10-09 (E34d-v (b): 4 × 253K prompts, needles 6/6 at 222K, prefill 975 tok/s; OOMs at chunk 8192)**~~ **262K × 4 passes every gate at chunk 8192 since 2026-10-10 (T3.29 re-qualification on the current overlay, `evidence/t329/`; see BENCHMARKS)**; ~~ladder closed at 512K~~ **1M × 1 slot passes every gate since 2026-10-09 (E34d-v (ii): 1,019K-token prompt TTFT 803 s, needles 6/6 at 887K, decode 39.4 wall; `MEM_FRACTION_STATIC=0.962`)**) — ~~262K × 1 slot passes every gate since E34b-ii (253K prompt, TTFT 286 s, decode 42 tok/s at 253K context)~~ — the question in the first line is answered yes, single-slot; ~~128K × 1 slot passes every gate since E34b, 262K OOMs on the indexer's candidate mask (E34b-ii next)~~. Every C3/C4 figure before 2026-09-23 is an artifact (BENCHMARKS "Erratum"). Pre-build projection was 56–89 tok/s at batch 1 |
-| **E. Three GPUs** | Third card installed. Test [native Hyperflare TP3](plan/ROADMAP.md#active-roadmap) at 300 W/card after freezing TP2. Keep the hybrid worker as a fallback. | Unmeasured on this host |
+| **E. Three GPUs** | Third card installed. Next: test [native Hyperflare TP3](plan/ROADMAP.md#active-roadmap) at 300 W/card. Keep the hybrid worker as a fallback. | Unmeasured on this host |
 | **A. Four RTX PRO 6000** + Engram tables in DRAM (SGLang `dev-dsv41` host-table path) | proven pattern on 4× SM120 by 0xSero; profile written, unqualified; **1,500 W PSU cannot carry four cards at 300 W** ([power](docs/HARDWARE.md#power-and-cooling-planning-inputs-for-option-a)) | ~200 tok/s C1, ~700 tok/s C8, ~7K tok/s prefill (0xSero, 275 W) |
 | **C/D. Sub-3-bit experts or 42% expert pruning** | no kernels / no evaluated artifact | research only; D gated on E7 routing skew |
 | **Baseline: DeepSeek-V4-Flash-0731 NVFP4, TP2** | qualified on this host; **re-measured with this harness (E8)** | 171–239 tok/s C1 with DSpark K5 (acceptance 40–63 % drives the spread), ~300 tok/s wall-clock aggregate at `max_num_seqs=2`, prefill 7.8K tok/s at 32K → 1.9K at 1M, 6/6 needles at 222K — the number to beat per parameter ([BENCHMARKS](docs/BENCHMARKS.md#e8-baseline-deepseek-v4-flash-0731-nvfp4-tp2-2--rtx-pro-6000-max-q)) |
@@ -99,7 +103,7 @@ Runnable now, no model download, no GPU contention:
 | `evidence_manifest.py write\|show\|verify\|check-evidence` | T3.19f: the per-serve provenance manifest (recipe/overlay SHA, image + container id, resolved knobs, BIOS slot + HSMP clocks, GPU caps, pre-serve memory and Engram page-cache state, content hash). The launcher writes one; the evidence scripts stamp their JSON with its hash and copy it beside the output as `manifest.json`; `ci.sh` checks `evidence/` |
 | `hsmp-clocks.py [--watch 1 --n 30]` | live FCLK / MCLK / DDR-controller GB/s / socket W from the kernel `hsmp_acpi` driver, unprivileged — the BIOS Tier 3 clock check (E27) |
 | `spec-consistency.py [--flush-cache] [--compare <json>]` | T3.9h-b: decode-vs-teacher-forced agreement of a serve's own greedy output (argmax flips > 0.5 nats, max \|Δlogp\|, accept length); the gate for any speculative path, since NLL cannot reject a draft |
-| `export-sglang-series.sh` | T3.24c: re-exports the SGLang overlay branch as `patches/sglang/*.patch` + `SERIES.env` (61 patches on upstream `da64c5cb`; the README there has the apply recipe and a patch → task index); `ci.sh` re-applies the series and checks the tree hash |
+| `export-sglang-series.sh` | T3.24c: exports the [SGLang overlay](patches/sglang/README.md) and its tree hash. `ci.sh` reapplies the series and checks the result. |
 
 Need a GPU window (stop the GLM container first):
 
@@ -112,11 +116,11 @@ Need a GPU window (stop the GLM container first):
 | `bench-dram-contention.py` (inside a torch container, `--gpus all`) | E4b: CPU DRAM reads and both-GPU H2D DMA alone and together; additivity |
 | `kernels/e13/build.sh`, `kernels/e13/run.py` | E13: build the SM120 MXFP4×MXFP4 grouped GEMM (GPU-free, `dsv4-sm120:cuda-devel-https`) and run it at V4.1 expert shapes |
 | `kernels/t341/fp8_gemv_block32.py` (inside the recipe container, overlay mounted, GPU 1) | T3.41: L2-cold sweep of the decode-shape block-32 FP8 GEMV against the E20 Triton winner at M = 1–4; writes the per-(N, K, M) table the overlay reads under `SGLANG_DSV41_FP8_GEMV=1` (opt-in: +1–2 % C1 served, E44) |
-| `download-model.sh` → `preflight.sh` → `serve.sh` → `wait-ready.py` → `verify.py` | the legacy all-GPU chain; `preflight.sh` **fails closed** on 2 GPUs. `stop.sh` removes whichever serve is up (hybrid `dsv41-kt` or legacy); `systemd/dsv41-flash.service.in` runs the qualified hybrid |
+| `download-model.sh` → `preflight.sh` → `serve.sh` → `wait-ready.py` → `verify.py` | the legacy all-GPU chain; `preflight.sh` **fails closed** on 2 GPUs. `stop.sh` removes whichever serve is up (hybrid `dsv41-kt` or legacy); `systemd/dsv41-flash.service.in` runs the TP2 hybrid |
 | `bench-decode.py`, `bench-prefill.py` | the shared benchmark harness (also for the V4-Flash baseline) |
 | `bench-humaneval.py`, `bench-reasoning.py` | E32 / T3.8b soak: HumanEval pass@1 greedy (`--thinking` optional; programs run in a no-network container) and long-reasoning traffic (hard prompts, thinking on, up to 16K tokens, known answers spot-checked) — real coding / reasoning decode for the recorder and the map |
 | `stress-kv-full.py` | E28 fit gate for any VRAM spend: fills every running slot with a ≈ 30K prompt, decodes them together and reports the peak `nvidia-smi` memory per GPU — a single 32K prefill at C1 is not the worst case a config admits |
-| `serve-hybrid.sh`, `serve_config.py` | E19–E21: the 2-GPU + CPU-expert (kt-kernel) hybrid; every knob (`KT_*`, `DSPARK*`, `MEM_FRACTION_STATIC`, `CUDA_GRAPH_BS`, `EXTRA_*`, …) is declared once in the typed registry `serve_config.py` (T3.19e) — table in [docs/CONFIG.md](docs/CONFIG.md); a removed knob, or an undeclared variable in any owned name family (`KT_*` … `CONTEXT_LENGTH*`, the `OWNED_PREFIXES` list), is refused before docker starts; the hybrid reads the environment and `config/profiles/*.env`, never the legacy `.env`; `DRY_RUN=1` / `--print` probe without launching; `PROFILE=<name>` loads `config/profiles/<name>.env` under the environment (`qualified` by default, `developer` for the guard bypasses; T3.24a) and the resolved line names the profile plus every env override |
+| `serve-hybrid.sh`, `serve_config.py` | TP2 hybrid. The [registry](docs/CONFIG.md) checks environment overrides against `config/profiles/*.env` before Docker starts. `--print` shows the resolved settings and command. `qualified` is the default, `adaptive` opts into DSpark and only `developer` permits guard bypasses. The legacy `.env` does not apply. |
 | `step-profile.py`, `gap-context.py` | E20/E21: per-step kernel timeline from a torch-profiler trace (`/start_profile`), and what surrounds each GPU idle gap |
 | `kt-cpu-per-step.sh`, `sched-wait-per-step.py` | E21: kt CPU-seconds per decode step, and per-thread run-queue wait / context switches (`/proc/<tid>/schedstat`) around one bench run |
 | `nll-score.py` | quality metric for approximations (expert deferral, kernels): teacher-forced mean NLL of `scripts/fixtures/nll-corpus.txt`, `--compare` a baseline JSON |
@@ -129,7 +133,7 @@ Need a GPU window (stop the GLM container first):
 
 ## Quick start (what you can do today)
 
-Install the recipe image, overlay and pinned 1214 snapshot first. The two-card server can read the checkpoint directly. Skip to the launch commands if you don't want an extra cache.
+Install the recipe image, [overlay through patch 0067](patches/sglang/README.md#apply) and pinned 1214 snapshot first. The two-card server can read the checkpoint directly. Skip to the launch commands if you don't want an extra cache.
 
 **Recommended for frequent cold code prompts at 262K × 4:** [build the packed Engram cache once](docs/CONFIG.md#packed-engram-on-flash-1214) if you have 195.32 GiB of spare NVMe space. Then set this environment variable in the shell you use to launch and benchmark:
 
@@ -140,11 +144,10 @@ export ENGRAM_PACKED_DIR="$HOME/.cache/dsv41-recipe/engram-1214-v1"
 Both paths use the same launch commands. To switch back to the original checkpoint files, stop the server and run `unset ENGRAM_PACKED_DIR` before relaunching.
 
 ```bash
-bash scripts/serve-hybrid.sh
-python3 scripts/wait-ready.py
+bash scripts/serve-hybrid.sh --wait
 ```
 
-The second command primes the running server. It does not start another container. Use `http://127.0.0.1:8000/v1` and model `dsv41-flash-hybrid`. See [configuration](docs/CONFIG.md) for other cache locations and context sizes.
+`--wait` starts one container, checks a real answer, releases the ordinary shard cache and primes a full prefill chunk plus a tail. When it succeeds, use `http://127.0.0.1:8000/v1` and model `dsv41-flash-hybrid`. Don't run `wait-ready.py` again. See [configuration](docs/CONFIG.md) for the two-step launch, faster loading and other context sizes.
 
 ### Offline feasibility checks
 
@@ -160,11 +163,10 @@ scripts/bench-engram-gather.py --backend nvme --path results/engram-nvme0.bin --
 
 ### Legacy four-card experiment
 
-This separate experiment is not part of the TP2 setup:
+This separate experiment is not part of the TP2 setup. The host table needs about 189 GiB of RAM. It requests [transparent huge pages](docs/TROUBLESHOOTING.md#huge-pages-and-background-compaction), so leave that memory available instead of reserving a static pool.
 
 ```bash
 cp config/example.env .env && $EDITOR .env      # MODEL_DIR on nvme0, GPU_DEVICES=0,1,2,3
-sudo sysctl -w vm.nr_hugepages=97280            # ~190 GiB for the Engram host table
 docker pull lmsysorg/sglang:dev-dsv41           # then pin the digest in .env and PROVENANCE.md
 scripts/download-model.sh                       # 475.24 GiB
 scripts/serve.sh                                # runs preflight.sh first
@@ -194,7 +196,7 @@ Evidence in this repository was gathered on Ubuntu 26.04.1, kernel 7.0.0-31, dri
 
 ## Status
 
-**Where the model lives at the shipped default (T3.30 snapshot, 2026-10-10; full tables with evidence in [docs/BENCHMARKS.md § Deployment snapshot](docs/BENCHMARKS.md#deployment-snapshot-t330-2026-10-10)):**
+**Historical drafts-off layout** (T3.30, 2026-10-10). These sizes describe the 219/165 split. See the [deployment snapshot](docs/BENCHMARKS.md#deployment-snapshot-t330-2026-10-10).
 
 | Tier | Contents | Size |
 |---|---|---|

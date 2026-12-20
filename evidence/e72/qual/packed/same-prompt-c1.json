@@ -1,0 +1,53 @@
+{
+  "label": "",
+  "url": "http://127.0.0.1:8000",
+  "model": "dsv41-flash-hybrid",
+  "concurrency": 1,
+  "max_tokens": 96,
+  "seed": 0,
+  "pass": true,
+  "same_prompt": true,
+  "flush_cache": true,
+  "rows_identical": null,
+  "min_pairwise_row_prefix": null,
+  "references": {
+    "Explain, in three short paragraphs, why the sky appears blue during the day and red at sunset.": {
+      "text": "During the day, sunlight enters Earth's atmosphere and interacts with gas molecules that are much smaller than the wavelengths of visible light. This causes Rayleigh scattering, in which shorter wavelengths\u2014blue and violet\u2014are scattered far more strongly than longer wavelengths like red. Since blue light is scattered in all directions across the sky, it reaches your eyes from everywhere overhead, making the sky appear blue (violet is largely absorbed and our eyes are less sensitive to it).\n\nAt sunset, the Sun sits",
+      "completion_tokens": 96,
+      "ttft_s": 0.19850833102827892,
+      "total_s": 1.6209574380191043,
+      "wall_s": 1.621127623016946,
+      "finish_reason": "length",
+      "gibberish": 0.037037037037037035
+    }
+  },
+  "slots": [
+    {
+      "slot": 0,
+      "prompt": "Explain, in three short paragraphs, why the sky appears blue during the day and red at sunset.",
+      "exact": true,
+      "prefix_chars": 519,
+      "ref_chars": 519,
+      "conc_chars": 519,
+      "gibberish": 0.037037037037037035,
+      "ok": true,
+      "concurrent": {
+        "text": "During the day, sunlight enters Earth's atmosphere and interacts with gas molecules that are much smaller than the wavelengths of visible light. This causes Rayleigh scattering, in which shorter wavelengths\u2014blue and violet\u2014are scattered far more strongly than longer wavelengths like red. Since blue light is scattered in all directions across the sky, it reaches your eyes from everywhere overhead, making the sky appear blue (violet is largely absorbed and our eyes are less sensitive to it).\n\nAt sunset, the Sun sits",
+        "completion_tokens": 96,
+        "ttft_s": 0.1607755389995873,
+        "total_s": 1.5549929909757338,
+        "wall_s": 1.5551635370356962,
+        "finish_reason": "length",
+        "gibberish": 0.037037037037037035
+      }
+    }
+  ],
+  "evidence": {
+    "tool": "verify-batch-consistency.py",
+    "recorded_utc": "2026-12-20T00:21:39Z",
+    "manifest_hash": "510cdb033b00fe4f1669c2f27dfef264c2431fb2bf981bbc196c4089471e7b0b",
+    "manifest_file": "manifest.json",
+    "container_check": "match",
+    "container_id": "7d02de420c72266fbbec446a37d02a6e788731dd5497765703b65c1d78df2873"
+  }
+}

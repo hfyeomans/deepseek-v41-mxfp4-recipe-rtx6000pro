@@ -1,0 +1,44 @@
+--- a/flashinfer/autotuner/autotuner.py
++++ b/flashinfer/autotuner/autotuner.py
+@@ -925,6 +925,10 @@
+     # exit is decided by save_configs at save time (it re-reads the file,
+     # so a heal or replacement by another process is re-evaluated).
+     if cache is not None:
++        import time
++        e72_started = time.perf_counter()
++        tuner._e72_hits = set()
++        tuner._e72_profiles = 0
+         with tuner._lock:
+             tuner._file_configs.clear()
+             tuner._namespaced_records.clear()
+@@ -1001,6 +1005,12 @@
+         # environment is indeterminate.
+         if cache is not None and tune_mode and tuner._dirty:
+             tuner.save_configs(cache)
++        if cache is not None:
++            print('E72cache', json.dumps(dict(
++                file=os.path.basename(cache), seconds=time.perf_counter()-e72_started,
++                loaded=len(tuner._file_configs), profiles=tuner._e72_profiles,
++                hits=sorted(tuner._e72_hits)), separators=(',', ':')), flush=True)
++            del tuner._e72_hits, tuner._e72_profiles
+ 
+ 
+ # Thread-local "currently inside the per-tactic measurement window" flag.
+@@ -1481,6 +1491,8 @@
+                     runner_name, tactic = self._file_configs[file_key]
+                     if runner_name != runners[r_id].__class__.__name__:
+                         continue
++                    if hasattr(self, '_e72_hits'):
++                        self._e72_hits.add(file_key)
+                     log_key = (custom_op, runner_name)
+                     if log_key not in self._logged_file_hits:
+                         self._logged_file_hits.add(log_key)
+@@ -1742,6 +1754,8 @@
+                         inputs=inputs,
+                     )
+                     if not is_cache_hit:
++                        if hasattr(self, '_e72_profiles'):
++                            self._e72_profiles += 1
+                         # Active capture is safe for skipped operations and warm cache hits, but
+                         # input synthesis or profiling would mutate the caller's outer graph.
+                         if torch.cuda.is_current_stream_capturing():

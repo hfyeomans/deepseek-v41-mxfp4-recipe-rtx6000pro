@@ -22,13 +22,19 @@ Those numbers come from launch B alone. It correctly rejected missing facts in 3
 
 <a id="headline--qualified-rungs-of-the-v41-flash-hybrid-generated-2026-10-10"></a>
 
-## Flash-1214 on two GPUs, December 16, 2026
+<a id="flash-1214-on-two-gpus-december-19-2026"></a>
 
-The [262K × 4 qualification](../evidence/e54/README.md#qualified-tp2-default) selected the now-default overlay with patch 0063. In [two cold-start pairs](../evidence/e54/README.md#fresh-prompts-benefit-even-with-the-prefix-cache-flushed), full-page Engram prefetch improved fresh 32K throughput by 29–32% on the standard fixture and 19–22% on repository text. The headline measures fresh prompts **after** stress, with about 40% of each shard resident. The [previous default](../evidence/e52/README.md#launcher-default) used patch 0062.
+## Flash-1214 on two GPUs
 
-The other three runs used 1214 before patch 0062. The 64K × 4 override sets `CONTEXT_LENGTH=65536`. For 512K or 1M, set `CONTEXT_LENGTH` to `524288` or `1048576` and use `MAX_RUNNING_REQUESTS=1 MEM_FRACTION_STATIC=0.962` ([CONFIG](CONFIG.md)). Decode uses short code prompts. Stress and retrieval measure long-context capacity separately.
+**[TP2 freeze, December 20, 2026](../evidence/e72/README.md#tp2-freeze).** The [default profile](CONFIG.md#choose-a-tp2-profile) uses SGLang + KT, 219 GPU / 165 CPU experts per layer, drafts off and the checkpoint Engram reader. The launcher with no overrides delivered **58.59 / 83.34 / 117.17 wall tok/s** at C1/C2/C4. At 16K / 32K it processed **4,489 / 4,602 prompt tok/s** in **3.57 / 6.96 s** to first token. [The generated table](#qualified-contexts) uses this launch and the three context overrides on the same overlay through patch 0067.
 
-[E55's scale-locking trial](../evidence/e55/README.md) saved 0.51–0.54 s on the first 16K prompt after priming but did not consistently improve 32K repository throughput. The [8 GiB row cache](../evidence/e55/README.md#the-8-gib-cache-slowed-fresh-prompts) slowed 23 of 24 fresh prompts and saved about 1% on repeats. The qualified numbers below still use E54.
+The [first checkpoint launch](../evidence/e72/README.md#t77-qualify-both-engram-readers) with serial loading set explicitly delivered 57.83 / 83.51 / 113.51 wall tok/s. Serial loading saved 59–75 s **at startup** in paired trials with packed Engram. We found [no repeatable streaming penalty](../evidence/e72/README.md#did-faster-startup-hurt-streaming) and claim no decode gain. Both readers passed at 262K × 4. The [E61f profile comparison](../evidence/e61/README.md#e61f-independent-coding-agents-at-262k--4) used packed Engram throughout.
+
+Decode uses short code prompts. Prefill uses fresh prompts **after** stress. Stress and retrieval measure long-context capacity separately. See [context overrides](CONFIG.md#settings-you-can-change) for 64K × 4, 512K × 1 or 1M × 1.
+
+### How we chose the settings
+
+In [two E54 cold-start pairs](../evidence/e54/README.md#fresh-prompts-benefit-even-with-the-prefix-cache-flushed), full-page Engram prefetch improved fresh 32K throughput by 29–32% on the standard fixture and 19–22% on repository text. [E55's scale-locking trial](../evidence/e55/README.md) saved 0.51–0.54 s on the first 16K prompt after priming but did not consistently improve 32K repository throughput. The [8 GiB row cache](../evidence/e55/README.md#the-8-gib-cache-slowed-fresh-prompts) slowed 23 of 24 fresh prompts and saved about 1% on repeats.
 
 [Prefetch at admission](../evidence/e55/admission.md) cut median paired TTFT 2–4% behind four decodes and increased it 4–5% on an idle server. The queued measurement includes waiting for a slot. Peer outputs varied between runs, including within the control.
 
@@ -88,7 +94,61 @@ The other three runs used 1214 before patch 0062. The 64K × 4 override sets `CO
 
 [E60d CPU weight reuse](../evidence/e60/README.md#e60d-cpu-reuse-starts-sooner-but-misses-pacing) cut C4 time on fixed routes by 15–17% versus stock. On live requests, C4 TTFT improved **8.46% / 11.75%** but wall throughput changed **−0.94% / +5.08%**. C2 p95 gaps grew **9.42% / 11.37%**. Keep the shipped kernel.
 
-[E61 DSpark K=2](../evidence/e61/README.md) at 64K × 4, 208 GPU experts and 4,096-token chunks: solo mixed wall throughput rose **59.43 → 76.60 / 57.78 → 73.72 tok/s**. The same 16 programs passed sooner in both orders. Visible p95 gaps more than doubled, and four-stream wall throughput fell **108.73 → 79.77 tok/s** in one follow-up pair. Keep drafts off for the shared server.
+**December 19, packed Engram at 262K × 4.** Each row compares a separate candidate with stock. These are experimental results. The headline above uses checkpoint shards.
+
+| Change | Benefit | What still matters |
+|---|---|---|
+| [E60f · CPU unpacking during prefill](../evidence/e60/README.md#e60f-faster-refills-without-changing-the-programs) | Short C4 first-token time fell **8.3–18.8%** in four pairs. HumanEval correct/hour changed **+5.8% / +14.2% / +13.4% / −3.9%** on identical programs, 160/164 passed. | [Hold](../evidence/e60/README.md#the-fourth-pair-started-sooner-and-finished-later). In pair 4, pauses over 500 ms fell 61 → 26, but sustained C4 wall throughput fell 114.57 → 100.69 tok/s at 512 outputs. Only 56/164 requests finished sooner. |
+| [E60e · Stream at 896 rows](../evidence/e60/README.md#the-896-cutoff-saved-a-third-of-a-second-before-all-four-started) | At 896–1,023 rows, solo TTFT fell 20.2% / 19.9%, follower TTFT 17.5% / 18.5%. At 256 outputs, all four started **328 / 332 ms sooner**. | The batch finished **343 ms later / 393 ms sooner**. All 540 natural answers passed. At 512 outputs the unchanged control gained more in one order. Keep 1,024. |
+| [E60g · Decode between four chunks with one peer](../evidence/e60/README.md#e60g-one-peer-gets-more-frequent-updates) | At 32K the peer's longest gap fell from **5.28 to 1.73 s** in both orders. A real departure also helped the survivor. | Two long pauses became four. The new caller waited about 50–60 ms longer. All 12 disconnects stayed pending through prefill. |
+
+**How much can the same recipe vary?** [Stock alone](../evidence/e60/README.md#slow-periods-occur-on-both-images) delivered 2,060 correct programs/hour on steady runs vs 1,890 on alternating runs. In a separate [four-stream replay](../evidence/e60/README.md#e60f3-identical-replies-slowed-during-compaction), 224 replies matched. During heavy Linux memory compaction, intervals between updates rose from about 30.5 to 34.5 ms (+12.3–13.0%). A [two-rank trace](../evidence/e60/README.md#e60f4-gpu-0-waited-longer-for-cpu-experts) attributed 3.57 of 3.82 extra ms to waiting for CPU experts. The [cleanup test](../evidence/e60/README.md#e60f3-delayed-cleanup-stopped-during-prime) stopped before timing. No correction applies to earlier benchmarks.
+
+[E72a · Startup through first use](../evidence/e72/README.md#startup-and-early-serving-are-separate-decisions). With cold ordinary shards and 9.33 GiB of packed Engram cached, serial loading reached the first correct answer in **156.0 vs 215.4 s** for stock and **151.4 vs 226.7 s** in reverse order. Both kept 32 load workers per rank. Serial finished nine four-stream batches 58.2 and 69.0 s sooner from launch. Replay alone ran 0.16% and 3.06% slower. Median gaps within the same compaction state differed by less than 0.4%. Count the startup saving only.
+
+[E72b · Run:ai on local NVMe](../evidence/e72/README.md#runai-reached-the-first-answer-slightly-sooner-at-a-higher-io-cost). Streaming 46 shards while mapping the two Engram shards saved another **2.0 and 4.8 s** to first answer vs native serial, but required **24% and 21% more NVMe reads**. After nine four-stream batches, the lead shrank to 3.2 and 1.2 s. Keep native serial.
+
+[E72c · CPU expert cleanup](../evidence/e72/README.md#e72c-release-each-layer-without-scanning-the-python-heap). Releasing each layer's file handles without forcing a full Python heap scan cut **147.4 → 137.4 s** to first answer. In reverse order, the candidate took 137.0 s. The control took 194.9 s, including a 51.9 s wait for pending jobs **before** cleanup. All 144 replies and all weight digests matched.
+
+[E72c · Loading overlap](../evidence/e72/README.md#e72c-overlapping-cpu-and-gpu-loading-increased-memory-pressure). Building shared CPU experts while both GPUs loaded saved **23.7 and 9.7 s** to first answer. Full memory stalls grew by 1.3 and 1.6 s. In reverse order, the lead shrank to 2.0 s after replay. Keep the stages sequential.
+
+[E72d · Tuning cache](../evidence/e72/README.md#e72d-every-tactic-hit-but-tuning-saved-less-than-half-a-second). Both ranks reused 18/18 tactics with the combined cache. The tuning stage saved **0.20–0.45 s**. Differences of 35–49 s in weight loading came before tuning. Keep SGLang's cache checks.
+
+[E72e · First request](../evidence/e72/README.md#e72e-priming-halves-the-first-user-wait-but-costs-time-at-startup). The synthetic prime cut first-token time on unseen code / prose from **6.82 / 6.44 s to 3.43 / 3.21 s**. It took about 8 s before readiness, so launch through first token after cleanup cost 4.51 / 4.80 s more than skipping the prime. Keep it for persistent serving.
+
+[E72f · Restart](../evidence/e72/README.md#e72f-one-command-through-readiness). With packed Engram, `serve-hybrid.sh --wait` took **137.82 → 176.19 → 135.36 s** for `qualified` → `adaptive` → `qualified`. The next correct answer completed at 138.26 → 176.79 → 135.81 s from launch. Each launch primed once. None met the 120 s target.
+
+[E61 DSpark K=2](../evidence/e61/README.md) at 64K × 4, 208 GPU experts and 4,096-token chunks: solo mixed wall throughput rose **59.43 → 76.60 / 57.78 → 73.72 tok/s**. The same 16 programs passed sooner in both orders. Visible p95 gaps more than doubled, and four-stream wall throughput fell **108.73 → 79.77 tok/s** in one follow-up pair. Reject fixed K=2 for shared use.
+
+[E61a natural stops](../evidence/e61/README.md#e61a-faster-coding-despite-fewer-updates) on 16 more programs, two launch orders: **+44.3% correct programs/hour solo, +20.4% with staggered arrivals**. All passed. K=2 delivered about three tokens per update. Solo p95 rose from 17 to 37 ms, but every program finished sooner. Both modes paused over half a second on all eight leaders as others joined. All four streamed together for only 29–31% of wave time. This does not overturn the fixed-length result.
+
+[E61b, all five draft depths](../evidence/e61/README.md#e61b-why-four-streams-change-the-result), both orders at 64K × 4: K=3 and K=4 raised solo correct programs/hour **1,267 → 1,918 / 1,919**. K=5 led the refilled queue **2,155 → 2,582**, but 31/64 replies paused over 500 ms vs none off. On four fixed-length streams K=5 fell **110.96 → 62.88 wall tok/s**. Drafts off won fixed C2 and C4 at every depth in both orders.
+
+[E61c, same 16 new programs](../evidence/e61/README.md#e61c-coding-wins-without-refill): K=5 raised correct programs/hour **22.4% in groups of four and 15.3% with immediate refill**. All passed in both orders. With refill, median completion fell from 8.38 to 7.18 s, but first-token time rose from 642 to 888 ms and pauses over half a second rose from 33 to 49. No change to the shared default.
+
+[E61c, full HumanEval at 64K × 4](../evidence/e61/README.md#e61c-full-coding-and-responsiveness): correct programs/hour rose **9.7% / 0.6%** with K=5. Across both passes, off → K=5: 318 → 321 correct of 328, median first token 494 → 770 ms, replies with pauses over 500 ms 130 → 251. Both modes passed all tool pairs. The eight reasoning replies took 191 → 211 / 199 → 259 s.
+
+[E61c, 48 mixed requests](../evidence/e61/README.md#e61c-the-crossover-depends-on-concurrency): K=5 gained **29.8% / 25.8% solo** but lost **14.0% / 23.6% at four clients** against matched 64K controls. Separately, the qualified packed 262K × 4 recipe with drafts off delivered 114.71 wall tok/s across all waves and 140.70 at C4. Fresh 16K / 32K TTFT was 3.603 / 6.990 s (4,426 / 4,567 prompt tok/s).
+
+[E61c, why the results differ](../evidence/e61/README.md#e61c-verification-dominates-at-four-clients): at four active clients K=5 kept **2.65 tokens per client per step on fixed traffic vs 5.27 on code**. The built-in MTP took 2.51 / 2.59 ms to propose, the target 134.85 / 138.92 ms to check. In a separate fixed C4 trace, required CPU expert jobs overlapped 84.05 of 84.50 ms of GPU idle time at the handoff. The result copies took 0.24 ms.
+
+[E61d, adaptive verification at 64K × 4](../evidence/e61/README.md#e61d-mixed-throughput-and-pauses): checking fewer drafts cut GPU idle time at the CPU handoff from 8.87 to 4.53 ms per committed token versus fixed K=5 in the C4 trace. Against drafts off, mixed throughput rose **6.3% / 20.5%** and GPU energy per token fell 17.8% / 23.9%. C4 alone changed −5.0% / +15.9%. Both controls had zero gaps over 250 ms, versus 12 / 6 with adaptive verification.
+
+[E61d, four workers refilling independently](../evidence/e61/README.md#e61d-every-program-started-later-and-finished-sooner): all 16 correct programs received their first token later but finished sooner. Median completion fell from 8.46 to 6.79 s. The queue finished in 30.13 instead of 36.98 s (**+22.7% correct/hour**). One pair at 64K × 4, 208 GPU experts in both arms.
+
+[E61e, four simultaneous starts at 262K × 4](../evidence/e61/README.md#e61e-faster-starts-despite-a-wider-finish-spread): on adaptive K=5, one extra scheduler turn cut time until all four received a token **893 → 604 ms / 969 → 603 ms**. Pauses over 250 ms fell from 25 to zero across 12 bursts. The change never triggered on individual refills. It remains outside the launcher.
+
+[E61e, finished rows only](../evidence/e61/README.md#e61e-a-finished-row-guard-helped-starts-but-lost-throughput): the last first token improved **850 → 611 ms / 838 → 671 ms**. Four-client burst throughput fell **2.9% / 7.1%** and individual refills did not improve. Keep the existing scheduler.
+
+[E61f, staggered agents at 262K × 4](../evidence/e61/README.md#e61f-independent-coding-agents-at-262k--4): adaptive verification delivered **680 vs 521** correct programs/hour solo, **982 vs 952** with four agents. Four-agent gains were +0.47% / +5.98% against off and −4.85% / −0.72% against fixed K=5. Sustained C4 fell from **119.59 / 105.16 to 84.62 / 96.43** wall tok/s. Fresh 32K prompts waited an extra 473 / 507 ms for a first token. Keep `adaptive` opt-in.
+
+[E68 Hyperflare TP2 offload](../evidence/e68/README.md) at **temperature 1 only**: fresh 32K TTFT fell from 7.03 to 3.43 s and 7.16 to 3.59 s. Solo wall throughput rose 77% / 61%. At four clients, throughput rose 7.6% / 8.8% but the last client waited 17% / 12% longer to start. The export silently changed all 32 requests at temperature 0 or 0.2 to 1. Keep SGLang + KT for the qualified ladder below.
+
+[E68a.1, four clients replacing finished requests](../evidence/e68/README.md#e68a1-four-clients-replacing-finished-tasks): at temperature 1, Hyperflare delivered **15.0% / 34.9% more correct programs/hour**. One Hyperflare response per run paused over half a second, versus 55 / 63 on KT. KT passed 161 / 158 of 164 tasks and Hyperflare 156 / 160. The quality ranking reversed with seed and launch order. This does not qualify greedy decoding.
+
+[E68a.2, separate Hyperflare export](../evidence/e68/README.md#e68a2-positive-temperatures-work-zero-still-samples): **temperature 0.2 worked**. One launch, three fresh batches per measurement: 98.38 / 123.20 wall tok/s at C1 / C4, 16K / 32K first token in 1.837 / 3.558 s (8,701 / 8,971 prompt tok/s). Median last start at C4: 1.038 s. The server still silently changed zero to 0.2. It had 262K KV tokens **total**, not per client. Keep this separate from the qualified ladder.
+
+### Qualified contexts
 
 <!-- generated: python3 scripts/benchmarks_headline.py markdown -->
 
@@ -96,15 +156,15 @@ Generated by `python3 scripts/benchmarks_headline.py write` from the stamped JSO
 
 | Rung | C1 decode tok/s | C4 decode tok/s | Prefill 16K | Prefill 32K | Needles | Stress | NLL vs baseline | Evidence |
 |---|---|---|---|---|---|---|---|---|
-| **262K × 4 (launcher default)** | 59.9 / 58.0 | 124.4 / 118.7 | 4,524 cold (TTFT 3.6 s; first run 4,464, TTFT 3.6 s) | 4,602 cold (TTFT 7.0 s; first run 4,594, TTFT 7.0 s) | 6/6 at 255,388 tokens, TTFT 60 s, ceiling 262,144 | C4 × 253,428 tokens, wall 241 s, TTFT max 234 s, all finished | Δ -0.00000 ± 0.00000 (z +0.00, 0 of 65,653 moved) vs `e52/a/nll/baseline` | [`evidence/e54/qual`](../evidence/e54/qual/) |
-| **64K × 4 (per-rung override)** | 61.4 / 59.4 | 125.1 / 120.0 | 3,758 cold (TTFT 4.3 s; first run 3,661, TTFT 4.4 s) | 3,904 cold (TTFT 8.2 s; first run 3,884, TTFT 8.2 s) | 6/6 at 63,563 tokens, TTFT 14 s, ceiling 65,536 | C4 × 61,764 tokens, wall 79 s, TTFT max 72 s, all finished | Δ -0.00000 ± 0.00000 (z +0.00, 0 of 65,653 moved) vs `results/e52/a/nll/baseline` | [`evidence/e52/64k-confirm`](../evidence/e52/64k-confirm/) |
-| **512K × 1 (per-rung override)** | 61.3 / 59.2 | — | 4,012 cold (TTFT 4.0 s; first run 3,884, TTFT 4.1 s) | 4,080 cold (TTFT 7.9 s; first run 4,053, TTFT 7.9 s) | 6/6 at 511,145 tokens, TTFT 141 s, ceiling 524,288 | C1 × 508,445 tokens, wall 167 s, TTFT max 163 s, all finished | Δ -0.00000 ± 0.00000 (z +0.00, 0 of 65,653 moved) vs `results/e52/a/nll/baseline` | [`evidence/e52/512k-1`](../evidence/e52/512k-1/) |
-| **1M × 1 (per-rung override)** | 61.1 / 59.1 | — | 4,280 cold (TTFT 3.7 s; first run 4,272, TTFT 3.7 s) | 4,448 cold (TTFT 7.2 s; first run 4,448, TTFT 7.2 s) | 6/6 at 1,022,456 tokens, TTFT 444 s, ceiling 1,048,576 | C1 × 1,019,251 tokens, wall 466 s, TTFT max 461 s, all finished | Δ -0.00000 ± 0.00000 (z +0.00, 0 of 65,653 moved) vs `results/e52/a/nll/baseline` | [`evidence/e52/1m-1`](../evidence/e52/1m-1/) |
+| **262K × 4 (launcher default)** | 60.6 / 58.6 | 122.0 / 117.2 | 4,489 cold (TTFT 3.6 s; first run 4,479, TTFT 3.6 s) | 4,602 cold (TTFT 7.0 s; first run 4,593, TTFT 7.0 s) | 6/6 at 255,388 tokens, TTFT 60 s, ceiling 262,144 | C4 × 253,428 tokens, wall 242 s, TTFT max 236 s, all finished | Δ -0.00000 ± 0.00000 (z +0.00, 0 of 65,653 moved) vs `e52/a/nll/baseline` | [`evidence/e72/qual/default`](../evidence/e72/qual/default/) |
+| **64K × 4 (per-rung override)** | 60.6 / 58.6 | 124.2 / 118.3 | 4,451 cold (TTFT 3.6 s; first run 4,380, TTFT 3.6 s) | 4,569 cold (TTFT 7.0 s; first run 4,559, TTFT 7.0 s) | 6/6 at 63,563 tokens, TTFT 14 s, ceiling 65,536 | C4 × 61,764 tokens, wall 63 s, TTFT max 56 s, all finished | Δ -0.00000 ± 0.00000 (z +0.00, 0 of 65,653 moved) vs `e52/a/nll/baseline` | [`evidence/e72/qual/64k`](../evidence/e72/qual/64k/) |
+| **512K × 1 (per-rung override)** | 59.7 / 57.8 | — | 4,498 cold (TTFT 3.6 s; first run 4,418, TTFT 3.6 s) | 4,580 cold (TTFT 7.0 s; first run 4,583, TTFT 7.0 s) | 6/6 at 511,145 tokens, TTFT 141 s, ceiling 524,288 | C1 × 508,445 tokens, wall 148 s, TTFT max 144 s, all finished | Δ -0.00000 ± 0.00000 (z +0.00, 0 of 65,653 moved) vs `e52/a/nll/baseline` | [`evidence/e72/qual/512k`](../evidence/e72/qual/512k/) |
+| **1M × 1 (per-rung override)** | 60.1 / 58.0 | — | 4,606 cold (TTFT 3.5 s; first run 4,538, TTFT 3.5 s) | 4,639 cold (TTFT 6.9 s; first run 4,634, TTFT 6.9 s) | 6/6 at 1,022,456 tokens, TTFT 443 s, ceiling 1,048,576 | C1 × 1,019,251 tokens, wall 447 s, TTFT max 442 s, all finished | Δ -0.00000 ± 0.00000 (z +0.00, 0 of 65,653 moved) vs `e52/a/nll/baseline` | [`evidence/e72/qual/1m`](../evidence/e72/qual/1m/) |
 
-- **262K × 4 (launcher default)**: 2026-12-16, overlay `6491d339`, image `314749b5a268`, 219 / 165 experts (expert-map-el8-mix-219.json), chunk 8192, D=4, fraction 0.96, lever on, host threads 16-31, cap 300 W — E54 Flash-1214 with full-page prefetch, clean overlay 0063 selected by OVERLAY_DIR.
-- **64K × 4 (per-rung override)**: 2026-12-15, overlay `deec7a6f`, image `314749b5a268`, 219 / 165 experts (expert-map-el8-mix-219.json), chunk 8192, D=4, fraction 0.96, lever on, host threads 16-31, cap 300 W — E52 Flash-1214 before patch 0062, full smoke before cache conditioning.
-- **512K × 1 (per-rung override)**: 2026-12-15, overlay `deec7a6f`, image `314749b5a268`, 219 / 165 experts (expert-map-el8-mix-219.json), chunk 8192, D=4, fraction 0.962, lever on, host threads 16-31, cap 300 W — E52 Flash-1214 before patch 0062, one slot.
-- **1M × 1 (per-rung override)**: 2026-12-15, overlay `deec7a6f`, image `314749b5a268`, 219 / 165 experts (expert-map-el8-mix-219.json), chunk 8192, D=4, fraction 0.962, lever on, host threads 16-31, cap 300 W — E52 Flash-1214 before patch 0062, one slot.
+- **262K × 4 (launcher default)**: 2026-12-20, overlay `f4a1410a`, image `314749b5a268`, 219 / 165 experts (expert-map-el8-mix-219.json), chunk 8192, D=4, fraction 0.96, lever on, host threads 16-31, cap 300 W — E72 Flash-1214, serial shard loading, checkpoint Engram, no overrides.
+- **64K × 4 (per-rung override)**: 2026-12-20, overlay `f4a1410a`, image `314749b5a268`, 219 / 165 experts (expert-map-el8-mix-219.json), chunk 8192, D=4, fraction 0.96, lever on, host threads 16-31, cap 300 W — E72 standard stress; a separate high-fill check reached at least 96.4% in every slot.
+- **512K × 1 (per-rung override)**: 2026-12-20, overlay `f4a1410a`, image `314749b5a268`, 219 / 165 experts (expert-map-el8-mix-219.json), chunk 8192, D=4, fraction 0.962, lever on, host threads 16-31, cap 300 W — E72 Flash-1214, checkpoint Engram, one slot.
+- **1M × 1 (per-rung override)**: 2026-12-20, overlay `f4a1410a`, image `314749b5a268`, 219 / 165 experts (expert-map-el8-mix-219.json), chunk 8192, D=4, fraction 0.962, lever on, host threads 16-31, cap 300 W — E72 Flash-1214, checkpoint Engram, one slot.
 
 <!-- /generated: benchmarks_headline -->
 

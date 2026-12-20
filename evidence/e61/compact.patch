@@ -1,0 +1,91 @@
+diff --git a/python/sglang/srt/layers/attention/deepseek_v4_backend.py b/python/sglang/srt/layers/attention/deepseek_v4_backend.py
+index 66f2e8a23..2aba1b7d2 100644
+--- a/python/sglang/srt/layers/attention/deepseek_v4_backend.py
++++ b/python/sglang/srt/layers/attention/deepseek_v4_backend.py
+@@ -1971,7 +1971,7 @@ class DeepseekV4AttnBackend(
+         if c128_compress_metadata is None and self.has_c128:
+             c128_compress_metadata = create(compress_ratio=128)
+         low = core_attn_metadata.low_ratios
+-        return DSV4Metadata(
++        metadata = DSV4Metadata(
+             core_attn_metadata,
+             indexer_metadata,
+             c1_indexer_metadata=(
+@@ -1987,6 +1987,14 @@ class DeepseekV4AttnBackend(
+             c4_compress_metadata=create(compress_ratio=4) if self.has_c4 else None,
+             c128_compress_metadata=c128_compress_metadata,
+         )
++        if is_ragged and low:
++            # Pair state must use the same token owners as attention. The
++            # fallback repeats each request by the fixed draft width.
++            metadata.low_ratio_req_indices = req_pool_indices_repeated.to(torch.int64)
++            metadata.low_ratio_pos_i64 = core_attn_metadata.positions_casual.to(
++                torch.int64
++            )
++        return metadata
+ 
+     def make_forward_metadata_from_raw_decode(
+         self,
+diff --git a/python/sglang/srt/layers/engram.py b/python/sglang/srt/layers/engram.py
+index 36936dc07..7eaf1268c 100644
+--- a/python/sglang/srt/layers/engram.py
++++ b/python/sglang/srt/layers/engram.py
+@@ -289,6 +289,7 @@ class EngramHasher(nn.Module):
+         req_slots = forward_batch.req_pool_indices.to(torch.int64)
+         bs = req_slots.shape[0]
+         device = input_ids.device
++        positions = forward_batch.positions
+         # Which request each token belongs to and where its run starts; tokens at or
+         # past num_real are graph padding. History rows come from self.history via
+         # req_slots unless the scheduler supplied this extend's predecessors.
+@@ -298,12 +299,26 @@ class EngramHasher(nn.Module):
+             kmode = MODE_DECODE
+             commit_rows, commit_last = req_slots, None
+         elif mode.is_target_verify():
+-            block = int(forward_batch.spec_info.draft_token_num)
+-            assert num_tokens == bs * block, (
+-                "engram target-verify expects one equal block per request, got "
+-                f"{num_tokens} tokens for {bs} requests of {block}"
+-            )
+-            kmode = MODE_VERIFY
++            layout = getattr(forward_batch.spec_info, "ragged_verify_layout", None)
++            if layout is None:
++                block = int(forward_batch.spec_info.draft_token_num)
++                assert num_tokens == bs * block, (
++                    "engram target-verify expects one equal block per request, got "
++                    f"{num_tokens} tokens for {bs} requests of {block}"
++                )
++                kmode = MODE_VERIFY
++            else:
++                # Graph replay refreshes qo_indptr, not extend_start_loc. Its
++                # final offset starts a spare row for any uncovered graph tail.
++                starts = layout.qo_indptr_device
++                assert starts.numel() == bs + 1
++                t = torch.arange(num_tokens, device=device, dtype=starts.dtype)
++                row = torch.searchsorted(starts[1:], t, right=True)
++                req_slots = torch.nn.functional.pad(req_slots, (0, 1), value=self.pad_row)
++                padding = row == bs
++                input_ids = input_ids.masked_fill(padding, 0)
++                positions = positions.masked_fill(padding, -1)
++                kmode = MODE_EXTEND
+             commit_rows = commit_last = None
+         else:
+             assert mode.is_extend(), (
+@@ -322,7 +337,7 @@ class EngramHasher(nn.Module):
+         if input_ids.is_cuda and torch.version.cuda is not None:
+             hash_ids, tokens = engram_hash_ids(
+                 input_ids,
+-                forward_batch.positions,
++                positions,
+                 mode=kmode,
+                 history=history,
+                 token_map=self.token_map,
+@@ -341,7 +356,7 @@ class EngramHasher(nn.Module):
+         else:
+             hash_ids, tokens = self._torch_hash_ids(
+                 input_ids,
+-                forward_batch.positions,
++                positions,
+                 kmode,
+                 history[req_slots] if hist_via_slots else history,
+                 num_real,

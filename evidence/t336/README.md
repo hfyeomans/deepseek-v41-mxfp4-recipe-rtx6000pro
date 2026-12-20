@@ -5,8 +5,8 @@ Registered 2026-10-09 from the RonanLabsAI sidecar assessment (#7): E25 measured
 Go bar: >= +3 % C1 wall. T3.40 (registered 2026-10-10 from the K2 build): rebuild the `avx512_bf16`
 extension with `-march=native` on the same source + patches, gate = NLL bit-identical, then speed.
 
-**Result: both closed, nothing adopted.** No page-size, thread-placement or compiler-flag setting
-moves the CPU tier at one layer or in a served A/B; two placements are large *losses*; the
+**Result: both closed, nothing adopted.** Larger pages saved up to 2.63% on one layer, but the
+served test did not change expert pages. Two placements are large *losses*. The
 `-march=native` build is bit-identical and no faster. Launcher defaults unchanged.
 
 ## Host facts (verified on this box)
@@ -26,8 +26,7 @@ moves the CPU tier at one layer or in a served A/B; two placements are large *lo
   + `MADV_HUGEPAGE`, or `memfd_create(MFD_HUGETLB)` against `vm.nr_hugepages`). The glibc tunable
   therefore reaches only the malloc'd side of the server (kt scratch / activation buffers, torch
   host allocations): `AnonHugePages` 5.4-6.3 GiB during the `b-thp` serve vs 0 on the others.
-  The one-layer matrix (stock allocator, so THP *does* cover the arena there) is the direct test of
-  arena THP, and it is null (below).
+  Only the one-layer matrix tested THP on the arena itself.
 
 ## One-layer matrix (`bench.sh`, `one-layer/`): page size and thread placement
 
@@ -46,9 +45,10 @@ Every token routes its CPU slots to CPU experts (worst case). `one-layer-log.txt
 | T3.40 recipe image r1 / r2 (`../t340/one-layer/`) | 16 | all | 0 | 0.58 / 0.58 | 1.07 / 1.08 | 2.04 / 2.03 | 3.97 / 3.87 | 23.37 / 23.36 | 43.20 / 43.28 |
 | T3.40 native image r1 / r2 | 16 | all | 0 | 0.58 / 0.59 | 1.09 / 1.12 | 2.04 / 2.07 | 3.93 / 3.99 | 23.50 / 23.34 | 43.43 / 43.47 |
 
-- **THP on the arena: null** (<= 1 % at every T, inside the rep-to-rep spread). The tier streams
-  21.7 MiB per expert sequentially; the TLB walk per 4 KiB page is already hidden behind the DRAM
-  stream, and 2 MiB pages change nothing.
+- **THP on the arena:** averaging the two run medians in [the raw files](one-layer/), layer
+  time fell 2.09% at T=2 and 2.63% at T=4 (2.0745 → 2.0200 ms). The other four widths changed
+  by less than 1%. Two runs on one layer cannot establish a serving gain or tell us whether
+  a different allocator would prevent background compaction.
 - **Pinning the 16 workers to the 16 physical cores (`--cpuset-cpus 0-15`) is 10x worse at T=1
   (6-7 ms vs 0.58)** and still +30 % at T=256. kt's workers busy-spin, and with no SMT sibling to
   float to, the dispatch / launch thread (and the harness's own main thread) is starved for a
@@ -88,9 +88,8 @@ and there is simply nothing to buy.
 
 - T3.36 closed: no THP / pinning / CCD setting helps; two of them are the largest CPU-tier losses
   measured in the programme (keep the server unpinned, never `--cpuset-cpus`). The served arena is
-  on 4 KiB shmem pages and stays there; a root-only `shmem_enabled` lever is not worth a request
-  because the one-layer arena-THP test (where THP *did* cover the arena) is null. T1.6 (hugepage
-  reservation) is absorbed and closed with it.
+  on 4 KiB shmem pages and stays there. The small one-layer differences do not justify a host-wide
+  `shmem_enabled` change. T1.6 (hugepage reservation) is absorbed and closed with it.
 - T3.40 closed: `KT_CPU_INSTRUCT=NATIVE` is bit-identical and no faster; the image keeps the
   wheel's flag set (`AVX512`). The build ARG stays in `Dockerfile.dsv41-kt` (one line) so the A/B is
   reproducible; `dsv41-kt:native` is a local tag only. Note for the record: kt-kernel's `setup.py`

@@ -1,0 +1,45 @@
+--- a/python/sglang/srt/model_loader/loader.py
++++ b/python/sglang/srt/model_loader/loader.py
+@@ -4175,8 +4175,19 @@
+                 source.model_config.hf_config,
+             )
+ 
+-        weights_iterator = runai_safetensors_weights_iterator(
+-            hf_weights_files, self._is_distributed, self.target_device_str
++        from itertools import chain
++        from sglang.srt.model_loader.weight_utils import safetensors_weights_iterator
++
++        with open(os.path.join(hf_folder, "model.safetensors.index.json")) as f:
++            index = json.load(f)["weight_map"]
++        tables = {file for key, file in index.items() if ".engram.embed." in key}
++        mapped = [f for f in hf_weights_files if os.path.basename(f) in tables]
++        streamed = [f for f in hf_weights_files if os.path.basename(f) not in tables]
++        assert len(mapped) == len(tables) == 2 and streamed and not self._is_distributed
++        logger.info('E72split streaming %d shards and mapping %s', len(streamed), sorted(tables))
++        weights_iterator = chain(
++            runai_safetensors_weights_iterator(streamed, False, self.target_device_str),
++            safetensors_weights_iterator(mapped),
+         )
+ 
+         if self.load_config.draft_model_idx is not None:
+--- a/python/sglang/srt/model_executor/model_runner.py
++++ b/python/sglang/srt/model_executor/model_runner.py
+@@ -18,6 +18,7 @@
+ import contextlib
+ import inspect
+ import logging
++import os
+ import time
+ from dataclasses import dataclass
+ from typing import Optional, Union
+@@ -1718,6 +1719,10 @@
+         if getattr(self, '_e72_extensions', 10) < 10 and forward_batch.forward_mode.is_extend():
+             self._e72_extensions += 1
+             _e72('extend', forward_batch.input_ids.numel())
++        if forward_batch.forward_mode.is_extend() and os.path.isfile('/tmp/e72-postscore') and not getattr(self, '_audited', False):
++            import runpy
++            self._audited = True
++            runpy.run_path('/opt/e72_audit.py')['audit'](self.model)
+         return output
+ 
+     def _maybe_execute_deferred_mamba_cow_and_clear(

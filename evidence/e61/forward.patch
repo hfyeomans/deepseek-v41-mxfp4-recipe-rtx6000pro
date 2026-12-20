@@ -1,0 +1,22 @@
+diff --git a/python/sglang/srt/speculative/dspark_components/dspark_worker_v2.py b/python/sglang/srt/speculative/dspark_components/dspark_worker_v2.py
+index 770f269e4..60cc9325e 100644
+--- a/python/sglang/srt/speculative/dspark_components/dspark_worker_v2.py
++++ b/python/sglang/srt/speculative/dspark_components/dspark_worker_v2.py
+@@ -846,11 +846,12 @@ class DSparkWorkerV2(BaseSpecWorker):
+             prefix_lens=prefix_lens,
+             draft_tokens=draft_tokens,
+         )
+-        self.model_runner.ngram_embedding_manager.update_after_verify(
+-            verify_ids_2d=verify_ids_2d,
+-            req_pool_indices=batch.req_pool_indices,
+-            commit_lens=accept.commit_lens,
+-        )
++        with torch.profiler.record_function(f'e61.verify.{int(batch.forward_iter)}'):
++            self.model_runner.ngram_embedding_manager.update_after_verify(
++                verify_ids_2d=verify_ids_2d,
++                req_pool_indices=batch.req_pool_indices,
++                commit_lens=accept.commit_lens,
++            )
+         if batch.return_logprob:
+             compute_spec_logprobs(
+                 batch,

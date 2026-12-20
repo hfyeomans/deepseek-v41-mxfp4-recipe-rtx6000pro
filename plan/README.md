@@ -2,9 +2,9 @@
 
 ## Goal
 
-Ship two independently qualified DeepSeek-V4.1-Flash MXFP4 recipes on the existing 9955WX. Qualify 1214, tune the two-card hybrid and compare it with Hyperflare TP2 offload before freezing TP2. Only then test native Hyperflare TP3. Keep the third-card expert worker as a fallback. Use one measurement protocol and separate results. TP2 must work without the third card.
+Ship two independently qualified DeepSeek-V4.1-Flash MXFP4 recipes on the existing 9955WX. [Flash-1214 TP2 is frozen](../evidence/e72/README.md#tp2-freeze) on SGLang + KT at 262K × 4. Next, test native Hyperflare TP3. Keep the third-card expert worker as a fallback. Use one measurement protocol and separate results. TP2 must work without the third card.
 
-**Current plan (2026-12-15):** [P5–P10 and results](ROADMAP.md#active-roadmap), [ordered work](TASKS.md#dual-profile-tasks), [experiment protocols](EXPERIMENTS.md#dual-profile-experiments). P0–P4 below preserve the original assumptions and alternatives; their estimates are not current targets.
+**Current plan (2026-12-20 UTC):** [P5–P10 and results](ROADMAP.md#active-roadmap), [ordered work](TASKS.md#dual-profile-tasks), [experiment protocols](EXPERIMENTS.md#dual-profile-experiments). P0–P4 below preserve the original assumptions and alternatives; their estimates are not current targets.
 
 ## Scope decision (Phase 0 result)
 

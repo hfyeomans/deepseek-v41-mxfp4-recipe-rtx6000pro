@@ -1,0 +1,101 @@
+--- a/python/sglang/srt/model_loader/loader.py
++++ b/python/sglang/srt/model_loader/loader.py
+@@ -1006,7 +1006,34 @@
+                 torch.cuda.synchronize()
+                 torch.cuda.empty_cache()
+         else:
+-            model.load_weights(weights)
++            import runpy
++            from sglang.srt.layers.moe.kt_ep_wrapper import KTEPWrapperMethod
++            from sglang.srt.layers.moe.kt_prefill import LayerwisePrefillCoordinator
++            methods = [q for m in model.modules()
++                       if isinstance(q := getattr(m, 'quant_method', None), KTEPWrapperMethod)]
++            assert [q.kt_config.layer_idx for q in methods] == list(range(40))
++            rank = torch.distributed.get_rank()
++            assert all(q.tp_rank == rank and q.num_cpu_experts == 165 for q in methods)
++            if rank == 0:
++                streamer = LayerwisePrefillCoordinator.for_method(methods[0])
++                assert streamer is not None and not streamer.arenas
++                device = torch.cuda.current_device()
++                torch.cuda.synchronize()
++                def prepare():
++                    with torch.no_grad(), torch.cuda.device(device), torch.cuda.stream(streamer.copy_stream):
++                        for q in methods:
++                            start = time.time()
++                            q.e72_prepare(streamer)
++                            logger.info('E72overlap %d %.9f %.9f %d', q.kt_config.layer_idx,
++                                        start, time.time(), streamer._registered_bytes)
++                runpy.run_path('/opt/e72_join.py')['load_pair'](prepare, lambda: model.load_weights(weights))
++                assert len(streamer.arenas) == 40 and not streamer.layers
++                with open('/proc/self/maps','rb') as f:
++                    mapped = sorted(line.split()[-1] for line in f if b'/blobs/' in line)
++                logger.info('E72joined %.9f %s', time.time(), mapped)
++                assert len(mapped) <= 4
++            else:
++                model.load_weights(weights)
+ 
+         # Used in tests to verify memory savings when using online quantization.
+         if is_cuda_alike():
+--- a/python/sglang/srt/layers/moe/kt_ep_wrapper.py
++++ b/python/sglang/srt/layers/moe/kt_ep_wrapper.py
+@@ -409,28 +409,9 @@
+                 max_deferred=layer_max_deferred,
+             )
+ 
+-    def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
+-        """Process weights after loading from checkpoint.
+-
+-        Args:
+-            layer: The MoE layer module
+-        """
+-        # 1. Process GPU weights
+-        if hasattr(self.gpu_method, "process_weights_after_loading"):
+-            self.gpu_method.process_weights_after_loading(layer)
+-
+-        # 2. Load CPU weights using KT wrapper. With layerwise GPU prefill
+-        # (recipe T3.39 window 2) rank 0 first creates this layer's shared
+-        # weight arena and kt loads straight into it; the streamer is resolved
+-        # on every rank so its constructor-time checks run uniformly.
+-        streamer = (
+-            LayerwisePrefillCoordinator.for_method(self)
+-            if self.gpu_experts_mask is not None
+-            else None
+-        )
++    def e72_prepare(self, streamer):
++        assert self.tp_rank == 0 and self.wrapper is not None and streamer is not None
+         if self.tp_rank == 0 and self.wrapper is not None:
+-            torch.cuda.synchronize()
+-
+             # Get expert location metadata for CPU expert mapping
+             from sglang.srt.eplb.expert_location_dispatch import (
+                 get_global_expert_location_metadata,
+@@ -474,6 +455,17 @@
+                 cpu_checkpoint_ids,
+                 weight_arena=weight_arena,
+             )
++            assert not self.wrapper.loader.file_handle_map
++            streamer._register_pinned(streamer.arenas[self.kt_config.layer_idx])
++
++    def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
++        if hasattr(self.gpu_method, "process_weights_after_loading"):
++            self.gpu_method.process_weights_after_loading(layer)
++        streamer = LayerwisePrefillCoordinator.for_method(self)
++        assert streamer is not None and self.gpu_experts_mask is not None
++        if self.tp_rank == 0:
++            torch.cuda.synchronize()
++            assert streamer.arenas[self.kt_config.layer_idx].registered
+ 
+         # 3. Layerwise GPU prefill: every rank maps rank 0's arena for this
+         # layer (gloo broadcast of the memfd), so this runs on all ranks in
+--- a/python/sglang/srt/layers/moe/kt_prefill.py
++++ b/python/sglang/srt/layers/moe/kt_prefill.py
+@@ -490,7 +490,8 @@
+             arena = _LayerArena(layer_idx, fd, nbytes, owner=False)
+             arena.layout = layout
+             self.arenas[layer_idx] = arena
+-        self._register_pinned(self.arenas[layer_idx])
++            self._register_pinned(arena)
++        assert arena.registered and arena.owner == (self.tp_rank == 0)
+         self.layers[layer_idx] = method
+ 
+     @property

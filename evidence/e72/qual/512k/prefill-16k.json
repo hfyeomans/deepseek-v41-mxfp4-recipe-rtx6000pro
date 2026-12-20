@@ -1,0 +1,86 @@
+{
+  "url": "http://127.0.0.1:8000",
+  "model": "dsv41-flash-hybrid",
+  "runs": 3,
+  "seed": 777,
+  "method": "unique prompts; prompt_tokens/TTFT; TTFT includes tokenization; sizes = cold pass",
+  "sizes": [
+    {
+      "target_tokens": 16384,
+      "median_prompt_tokens": 16063,
+      "median_prefill_tps": 4497.717554402611,
+      "median_ttft_s": 3.572700999036897,
+      "runs": [
+        {
+          "prompt_tokens": 15978,
+          "ttft_s": 3.6165930600254796,
+          "prefill_tps": 4417.970099153879
+        },
+        {
+          "prompt_tokens": 16063,
+          "ttft_s": 3.5662689370219596,
+          "prefill_tps": 4504.147130702244
+        },
+        {
+          "prompt_tokens": 16069,
+          "ttft_s": 3.572700999036897,
+          "prefill_tps": 4497.717554402611
+        }
+      ]
+    }
+  ],
+  "passes": [
+    {
+      "pass": "cold",
+      "seed": 777,
+      "engram_residency_before": [
+        {
+          "shard": "model-00047-of-00048.safetensors",
+          "resident_bytes": 30178463744,
+          "size_bytes": 101535150936,
+          "resident_pct": 29.72
+        },
+        {
+          "shard": "model-00048-of-00048.safetensors",
+          "resident_bytes": 30211219456,
+          "size_bytes": 101537926640,
+          "resident_pct": 29.75
+        }
+      ],
+      "sizes": [
+        {
+          "target_tokens": 16384,
+          "median_prompt_tokens": 16063,
+          "median_prefill_tps": 4497.717554402611,
+          "median_ttft_s": 3.572700999036897,
+          "runs": [
+            {
+              "prompt_tokens": 15978,
+              "ttft_s": 3.6165930600254796,
+              "prefill_tps": 4417.970099153879
+            },
+            {
+              "prompt_tokens": 16063,
+              "ttft_s": 3.5662689370219596,
+              "prefill_tps": 4504.147130702244
+            },
+            {
+              "prompt_tokens": 16069,
+              "ttft_s": 3.572700999036897,
+              "prefill_tps": 4497.717554402611
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "timestamp": "2026-12-19T20:10:17-0500",
+  "evidence": {
+    "tool": "bench-prefill.py",
+    "recorded_utc": "2026-12-20T01:10:17Z",
+    "manifest_hash": "6fbdd750b7d57ca5a98b05b7c83c78da7fda860dc70a4e28a6f98f16dfccefd7",
+    "manifest_file": "manifest.json",
+    "container_check": "match",
+    "container_id": "7c6d1592a3325d538b1a9ae95e653c410b626ff494ea0ee6dbc9f402cdcc1a43"
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "url": "http://127.0.0.1:8000",
+  "checks": [
+    {
+      "name": "models_alias",
+      "pass": true,
+      "model": "dsv41-flash-hybrid",
+      "max_model_len": 1048576
+    },
+    {
+      "name": "context_ceiling",
+      "pass": true,
+      "max_model_len": 1048576,
+      "required": 1048576
+    },
+    {
+      "name": "arithmetic_thinking_off",
+      "pass": true,
+      "reply": "323",
+      "ttft_s": 0.149,
+      "usage": {
+        "prompt_tokens": 17,
+        "total_tokens": 19,
+        "completion_tokens": 2,
+        "prompt_tokens_details": null,
+        "reasoning_tokens": 0
+      }
+    },
+    {
+      "name": "thinking_toggle",
+      "pass": true,
+      "tokens_on": 20,
+      "tokens_off": 2
+    },
+    {
+      "name": "tool_call",
+      "pass": true,
+      "tool_calls": [
+        {
+          "id": "call_2a44597324334182acb4d72e",
+          "index": 0,
+          "type": "function",
+          "function": {
+            "name": "get_weather",
+            "arguments": "{\"city\": \"Lisbon\"}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "multi_needle",
+      "pass": true,
+      "found": 6,
+      "needles": 6,
+      "prompt_tokens": 1022456,
+      "prompt_tokens_min": 996147,
+      "ttft_s": 443.48,
+      "total_s": 444.65,
+      "finish_reason": "stop"
+    }
+  ],
+  "pass": true,
+  "evidence": {
+    "tool": "verify.py",
+    "recorded_utc": "2026-12-20T01:28:57Z",
+    "manifest_hash": "9d00d9538d39793003509fcd960ecae6016d011ab33221148b08c870a6debe53",
+    "manifest_file": "manifest.json",
+    "container_check": "match",
+    "container_id": "ccf6a877c5547045c28353a692e2670604fd745830df8db2d7b87671df64d156"
+  }
+}

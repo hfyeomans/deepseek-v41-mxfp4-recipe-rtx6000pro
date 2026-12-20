@@ -1,0 +1,59 @@
+--- a/python/sglang/srt/layers/moe/kt_ep_wrapper.py
++++ b/python/sglang/srt/layers/moe/kt_ep_wrapper.py
+@@ -9,6 +9,7 @@
+ 
+ import logging
+ import os
++import time
+ import types
+ from dataclasses import dataclass
+ from typing import TYPE_CHECKING, Optional, Tuple
+@@ -415,9 +416,13 @@
+         Args:
+             layer: The MoE layer module
+         """
++        entered = time.time()
+         # 1. Process GPU weights
+         if hasattr(self.gpu_method, "process_weights_after_loading"):
+             self.gpu_method.process_weights_after_loading(layer)
++        gpu_return = time.time()
++        synced = cpu_done = 0
++        mappings = -1
+ 
+         # 2. Load CPU weights using KT wrapper. With layerwise GPU prefill
+         # (recipe T3.39 window 2) rank 0 first creates this layer's shared
+@@ -430,6 +435,7 @@
+         )
+         if self.tp_rank == 0 and self.wrapper is not None:
+             torch.cuda.synchronize()
++            synced = time.time()
+ 
+             # Get expert location metadata for CPU expert mapping
+             from sglang.srt.eplb.expert_location_dispatch import (
+@@ -474,6 +480,14 @@
+                 cpu_checkpoint_ids,
+                 weight_arena=weight_arena,
+             )
++            cpu_done = time.time()
++            assert not self.wrapper.loader.file_handle_map
++            with open('/proc/self/maps', 'rb') as f:
++                entries = [line.split()[-1] for line in f if b'/blobs/' in line]
++            mappings = len(entries)
++            logger.info('E72mapped %d %s', self.kt_config.layer_idx, sorted(entries))
++            if mappings > 6:
++                raise RuntimeError(f'Too many live checkpoint mappings: {mappings}')
+ 
+         # 3. Layerwise GPU prefill: every rank maps rank 0's arena for this
+         # layer (gloo broadcast of the memfd), so this runs on all ranks in
+@@ -481,7 +495,11 @@
+         if self.gpu_experts_mask is not None:
+             self.streamer = streamer
+             if self.streamer is not None:
++                attach = time.time()
+                 self.streamer.attach_layer(self)
++                logger.info('E72layer %d %.9f %.9f %.9f %.9f %.9f %.9f %d',
++                            self.kt_config.layer_idx, entered, gpu_return, synced,
++                            cpu_done, attach, time.time(), mappings)
+             # 4. Executable topology contract (recipe T3.16d, review C9): the
+             # rank-0 ownership and contiguous expert split above are only
+             # correct for this parallel layout; refuse anything else here,

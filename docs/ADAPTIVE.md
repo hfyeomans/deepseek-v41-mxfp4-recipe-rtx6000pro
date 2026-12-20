@@ -1,6 +1,14 @@
 # Adaptive reads, expert placement and recovery on TP2
 
-The [shipped recipe](CONFIG.md#where-the-hybrid-reads-its-knobs-and-where-it-does-not) reads Engram rows for the **next** prompt chunk while processing the current one. It keeps `el8` fixed: 219 GPU and 165 CPU experts per layer.
+The [default profile](CONFIG.md#choose-a-tp2-profile) runs without drafts and keeps `el8` fixed at 219 GPU / 165 CPU experts per layer. `PROFILE=adaptive` trades 15 GPU slots per layer for draft stages and adapts **verification work** per stream. It keeps its 204 / 180 map fixed. Both profiles fetch Engram rows for the next prompt chunk while processing the current one.
+
+[E61f](../evidence/e61/README.md#e61f-independent-coding-agents-at-262k--4) measured a 31% gain in correct programs/hour for one agent, but only 3% for four agents pooled across both orders. Four continuously busy streams slowed down in both orders. Switching profiles requires a restart. The controller cannot reclaim the draft memory and switch maps as agents arrive.
+
+## How much should each stream verify?
+
+[E61d](../evidence/e61/README.md#e61d-the-planner-varied-the-work-and-preserved-the-tested-state) proposes five tokens per stream. Multiplying successive conditional confidences estimates the probability of accepting each prefix. The planner ranks prefixes across requests, then chooses the verification budget with the most expected tokens per second using the [measured cost table](../evidence/e61/compact.json). Each stream keeps its anchor. Compact verification assigns the remaining rows unevenly. Engram and attention must use the same per-token request boundaries, including during graph replay.
+
+With four active streams the verifier checked 14% of proposals on fixed-length prompts and 83% on refilled code in the 64K diagnostic. Fewer checks can save CPU expert work; more accepted tokens can finish a task sooner. The tradeoff is that readers can wait longer between updates. No user-selected workload label drives this decision.
 
 Follow one stream (C1) as three more join (C4), a fifth prompt queues and the server returns to solo use. This connects **separate experiments**, not one measured run. None needs a workload preset.
 

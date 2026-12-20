@@ -1,5 +1,81 @@
 # Launcher configuration registry
 
+## Choose a TP2 profile
+
+Start with **`qualified`** for shared use, long prompts or the context ladder. Try **`adaptive`** for one coding agent if finishing sooner matters more than seeing the first token quickly. `PROFILE` selects a startup configuration, not a per-request mode. Neither profile moves experts while serving or switches to TP3.
+
+| `PROFILE` | Experts per layer, GPU / CPU | What runs | When to use it |
+|---|---:|---|---|
+| [`qualified`](../config/profiles/qualified.env) (default) | 219 / 165 | Ordinary decode, no drafts | Best sustained four-stream throughput and 16K/32K prefill in both [E61f comparisons](../evidence/e61/README.md#e61f-independent-coding-agents-at-262k--4). |
+| [`adaptive`](../config/profiles/adaptive.env) | 204 / 180 | Built-in DSpark proposes five tokens. [The verifier chooses how many to check per stream](ADAPTIVE.md#how-much-should-each-stream-verify). | Optional, 1214 at 262K × 4 only. Delivered 680 vs 521 correct programs/hour solo with packed Engram. Slower sustained four-stream decode. |
+| [`developer`](../config/profiles/developer.env) | 219 / 165 initially | Same starting values as `qualified`, with diagnostics and explicit guard bypasses available | Isolated experiments. Selecting it alone turns on no probes or bypasses. |
+
+**Choose the reader separately.** Both profiles read the original checkpoint unless you set `ENGRAM_PACKED_DIR`. All six E61f launches used [packed Engram](#packed-engram-on-flash-1214). Keep the reader fixed when comparing profiles. The [qualified headline](BENCHMARKS.md#flash-1214-on-two-gpus) uses the original reader.
+
+### Preview, switch and verify
+
+From the repo root, preview without starting a container. `DRY_RUN=1` prints the resolved settings. `--print` also shows the complete Docker command.
+
+```bash
+DRY_RUN=1 bash scripts/serve-hybrid.sh
+PROFILE=adaptive bash scripts/serve-hybrid.sh --print
+```
+
+After current requests finish, run `bash scripts/stop.sh` **with the old settings**. It removes the serving container and interrupts any remaining requests. Then choose one profile and use the same shell for launch, readiness and benchmarks:
+
+```bash
+export PROFILE=adaptive    # or: export PROFILE=qualified
+bash scripts/serve-hybrid.sh --wait
+```
+
+Both profiles use `http://127.0.0.1:8000/v1` and `dsv41-flash-hybrid` unless overridden. With systemd, change `Environment=PROFILE=...` in the [unit drop-in](../systemd/dsv41-flash.service.in) and restart the service instead. The unit uses `--wait` once. It refuses a conflicting serve rather than stopping it on startup.
+
+`--wait` returns success after the configured model answers, the launcher requests release of the ordinary shard pages and a full chunk plus a tail completes. A failed startup removes only the container this launch created. Clients should wait for the command to succeed: the HTTP port can open earlier. To launch in the background instead, run `bash scripts/serve-hybrid.sh` and then `python3 scripts/wait-ready.py` in the same environment. That standalone check treats a failed prime as a warning unless you add `--strict`.
+
+**What is running now?** A preview describes the next launch. To check the current server, match the container name and ID in the last launch record to a running container, then read `profile=`, `overrides=[...]` and the resolved values. If the IDs differ, the record describes a different server.
+
+```bash
+python3 scripts/evidence_manifest.py show
+docker ps --format '{{.Names}} {{.ID}}'
+```
+
+### Adaptive TP2 and rollback
+
+Install the [current overlay](../patches/sglang/README.md#apply) for both profiles. `adaptive` needs patches 0065 and 0066. Patch 0067 releases each layer's file handles without a full Python heap scan. No image rebuild or extra model download is needed.
+
+For `adaptive`, expect `profile=adaptive`, `dspark=1`, `dspark_k=5` and `verify=compact`. The server log should show `DSpark ragged-verify scheduler enabled (mode=compact` and `sps_table=/tmp/compact.json`. The launcher mounts the [cost table](../evidence/e61/compact.json) read-only.
+
+To roll back, stop the server, run `unset PROFILE`, clear any experimental overrides and relaunch. Changing profiles does **not** clear other exported variables. Expect `profile=qualified`, `gpu=219 cpu=165` and `dspark=0`. **`dspark_k=5` alone does not enable drafts.** Don't toggle `DSPARK` to switch profiles: the map, count, draft flag and table must change together. The launcher rejects incompatible adaptive settings rather than falling back silently.
+
+### Settings you can change
+
+Settings below apply at the next start unless marked per request. A successful preview checks configuration, not capacity or performance. For a complete list of types, defaults and constraints, see the [registry table](#all-launcher-settings).
+
+| Goal | Setting | Limits and verification |
+|---|---|---|
+| Four agents or one long session | `CONTEXT_LENGTH`, `MAX_RUNNING_REQUESTS`, `MEM_FRACTION_STATIC` | Use the combinations below. Input and output share each slot. Leave `MAX_TOTAL_TOKENS` unset to size the pool automatically. |
+| Choose two cards | `TP_GPU_IDS=0,1` | Use two distinct, ascending host indices. `0,2` selects a different pair, not three GPUs. Recheck bandwidth and fit on a new pair. |
+| Faster startup on local NVMe | `SERIAL_SHARD_LOAD=1` (default) | [E72a](../evidence/e72/README.md) saved 59–75 s on TP2 with packed Engram. Tensor copies still run in parallel. Set `SERIAL_SHARD_LOAD=0` to restore SGLang's buffered reader or supply your own `--model-loader-extra-config`. |
+| Faster cold prompts | [`ENGRAM_PACKED_DIR`](#packed-engram-on-flash-1214) | Optional on either 1214 profile. Build once on NVMe. Unset to read the checkpoint. Both fetch one chunk ahead. |
+| Point to local files | `HF_MODEL_DIR`, `OVERLAY_DIR`, `KERNEL_CACHE_DIR` | Use the Hub repo directory, overlay checkout root and persistent kernel cache respectively. Keep `SNAPSHOT` paired with the [checkpoint](#using-a-cached-checkpoint). |
+| Change the endpoint | `PORT=8000`, `BIND_ADDRESS=127.0.0.1`, `API_KEY_FILE`, `SERVED_MODEL_NAME` | Keep loopback for local use. For network access provide a key file. Update clients to match. |
+| Control thinking | Per request: `reasoning_effort`; server fallback: `REASONING_EFFORT=high` | Thinking is off unless requested. Known request tiers override the fallback. This is independent of DSpark. |
+| Tune CPU workers | `KT_CPUINFER=16`, `HOST_THREAD_CPUS=auto`, `KT_MAX_DEFERRED=4` | Both profiles use one worker per physical core on the 9955WX. Changing deferral can change answers. |
+| Tune prefill | `CHUNKED_PREFILL_SIZE=8192`, `KT_GPU_PREFILL_MIN_TOKENS=1024` | The chunk caps work per pass. The cutoff decides whether the GPUs also run the host experts in that pass. Treat changes as experiments. |
+
+For example, a fresh 9,215-token prompt alone takes two passes. The GPUs stream the host experts for the first 8,192 tokens. The last 1,023 fall just below the cutoff, so the CPU handles those experts. [Lowering the cutoff to 896](../evidence/e60/README.md#which-pacing-decisions-deserve-another-test) changes only the second pass in this example. It doesn't change how many experts stay on each device.
+
+**Context ladder** for `qualified` in a clean shell. Prefix `bash scripts/serve-hybrid.sh` with the overrides in one row, or export them for the session. On `adaptive`, keep the default 262K × 4 allocation, chunk, memory fraction, token pool and graph sizes even for a single agent.
+
+| Per-request limit × slots | Overrides from the default |
+|---|---|
+| 65,536 × 4 | `CONTEXT_LENGTH=65536` |
+| 262,144 × 4 | None |
+| 524,288 × 1 | `CONTEXT_LENGTH=524288 MAX_RUNNING_REQUESTS=1 MEM_FRACTION_STATIC=0.962` |
+| 1,048,576 × 1 | `CONTEXT_LENGTH=1048576 MAX_RUNNING_REQUESTS=1 MEM_FRACTION_STATIC=0.962` |
+
+## Configuration rules
+
 Every knob `scripts/serve-hybrid.sh` honours is declared once in
 [`scripts/serve_config.py`](../scripts/serve_config.py) (T3.19e): type, default, where the value
 goes (`server-arg` → an `sglang.launch_server` flag, `container-env` → always passed with `-e`,
@@ -37,7 +113,7 @@ values to release cached pages from the correct shards. The last two variables s
 1017 numerical references if you run `release-smoke.sh`.
 
 ```bash
-unset ENGRAM_PACKED_DIR
+unset PROFILE ENGRAM_PACKED_DIR
 export HF_MODEL_DIR=/models_engrams/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash-1017
 export SNAPSHOT=1bae0e1088993b9b82de08f59de5be5a34e42170
 export BASELINE_CORPUS="$PWD/evidence/t1017/nll/baseline"
@@ -66,8 +142,7 @@ For each launch, use the same environment for the server, readiness and benchmar
 
 ```bash
 export ENGRAM_PACKED_DIR="$HOME/.cache/dsv41-recipe/engram-1214-v1"
-bash scripts/serve-hybrid.sh
-python3 scripts/wait-ready.py
+bash scripts/serve-hybrid.sh --wait
 ```
 
 The builder checks both source hashes and reads back both outputs before publishing the directory. Launch checks the layout and local file identities without hashing hundreds of GiB again. To audit all bytes, run `python3 scripts/packed_engram.py verify "$ENGRAM_PACKED_DIR"`. A missing or stale cache stops launch. Build into a new directory or **stop the server, run `unset ENGRAM_PACKED_DIR` and relaunch** to read the original files.
@@ -83,6 +158,8 @@ so an env override is still an experiment on top of a named profile. The `resolv
 with `profile=<name> overrides=[KNOB ...]` (the knobs the environment set, in registry order;
 `DRY_RUN` is never listed) and the launch manifest records both (`PROFILE`, `PROFILE_OVERRIDES`),
 so every evidence file names the profile it was measured on and what was changed on top of it.
+
+To save local settings, copy `config/profiles/qualified.env` outside the checkout, edit the **existing** values and set `export PROFILE="$HOME/my-tp2.env"` to the copy's path. Preview it before launch. The file is data: use literal paths, not shell commands or `$HOME` inside it. A custom file inherits missing settings from the registry, not another profile. Recheck your copy after upgrades. `overrides=[]` means no environment overrides, not that the file matches the shipped recipe.
 
 - A profile is `KNOB=value` lines (`#` comments, optional quotes, `{repo}` = the recipe root).
   Every key must be a non-removed registry knob under its canonical name; a mistyped value, an
@@ -103,12 +180,10 @@ so every evidence file names the profile it was measured on and what was changed
   `KT_REJECT_NAN_ROWS` (C10) owns NaN handling in a release serve.
 - The guards judge the resolved values, so a profile at 226 / 4096 is held to the same E34d /
   T3.29 refusals as the environment.
-- Shipped: `qualified.env` (the serve shape every headline number was measured on) and
-  `developer.env` (the same shape; the only one allowed to carry the knobs above, all commented
-  out). **The registry stays the single source of truth**: `python3 scripts/serve_config.py
-  check-profiles` (in `ci.sh`) fails when a shipped profile names a value other than the
-  registry default, so `PROFILE=qualified` and an empty environment always mean the same serve.
-  To change the deployment, change the registry default *and* the profile, with the evidence.
+- `python3 scripts/serve_config.py check-profiles` checks the shipped profiles against the
+  registry. `qualified.env` and `developer.env` use the drafts-off base. `adaptive.env`
+  changes four settings together: GPU expert count, map, DSpark and the verification table.
+  The generated defaults below describe a launch with no overrides.
 - A value that is a path (`KT_EXPERT_MAP`) is written as `{repo}/config/...` in the shipped
   profiles; `PROFILE=<path>` (anything containing a `/`) loads a file outside `config/profiles/`.
 - Not the legacy `scripts/serve.sh` / `load-env.sh` `PROFILE` (`4gpu-sglang` / `2gpu-attempt`,
@@ -127,7 +202,7 @@ a systemd drop-in (`systemd/dsv41-flash.service.in` shows the `Environment=` for
 `stop.sh`, `wait-ready.py` and `release-smoke.sh` resolve the same environment through
 `python3 scripts/serve_config.py endpoint` (`URL= MODEL= CONTAINER=`), so the probe and the stop
 address the container the launcher started; the legacy chain passes `--url` / `--container`
-explicitly. After `/health` answers, `wait-ready.py` drops the page cache of the 46 non-Engram shards
+explicitly. After a chat completion, `wait-ready.py` requests eviction of the 46 non-Engram shards
 (`--keep-shard-cache` opts out) and sends one chunk + 1,000-token prime prefill (`--no-prime`), see
 T3.10 / E40; `KERNEL_CACHE_DIR` below persists the kernel caches across serves (clear with
 `docker run --rm -v ~/.cache/dsv41-recipe/kernel-cache:/c alpine sh -c 'rm -rf /c/*'`, the
@@ -145,10 +220,12 @@ Select the matching experimental `OVERLAY_DIR` first. Row cache and admission ne
 `RUNTIME_EXPERT_MASK_DIR` only changes where that logger writes. A source check catches
 missing readers, not inactive runtime paths. Verify hits or emitted records before timing.
 
+## All launcher settings
+
 <!-- generated: python3 scripts/serve_config.py markdown -->
 | knob | type | default | sink | doc | evidence |
 |---|---|---|---|---|---|
-| `PROFILE` | str | `qualified` | launcher | Profile file to load under the environment: a name -> config/profiles/<name>.env, or a path. Registry default < profile < environment. `qualified` = the serve shape every headline number was measured on (a CI test keeps it equal to the registry defaults, so the two cannot drift); `developer` = the same shape and the only profile allowed to carry EXTRA_* / ALLOW_* knobs. Not the legacy serve.sh PROFILE (4gpu-sglang / 2gpu-attempt). | config/profiles/ |
+| `PROFILE` | str | `qualified` | launcher | Profile file to load under the environment: a name -> config/profiles/<name>.env, or a path. `qualified` = drafts off and context ladder. `adaptive` = Flash-1214 TP2 compact DSpark at 262K x 4. `developer` = qualified settings with permission for diagnostics, EXTRA_* and unsafe knobs. | config/profiles/ |
 | `PROFILE_OVERRIDES` | str | `""` | launcher | Derived, not settable: the knobs the environment set on top of the profile, in registry order (what the `resolved:` line prints as overrides=[...] and the launch manifest records). |  |
 | `IMAGE` | str | `dsv41-kt:recipe` | launcher | Image built by config/Dockerfile.dsv41-kt (dev-dsv41 + pruned kt-kernel). |  |
 | `TP_GPU_IDS` | str | `0,1` | launcher | Two ascending host nvidia-smi indices (e.g. 0,2). Docker exposes only this pair to TP2. Check PCI bus IDs after a hardware change. Release smoke takes the pair from the launch manifest. | evidence/e49/ |
@@ -159,20 +236,22 @@ missing readers, not inactive runtime paths. Verify hits or emitted records befo
 | `PORT` | int | `8000` | launcher | Host port mapped to the container's 30000. |  |
 | `HF_MODEL_DIR` | str | `derived` | launcher | Hub model directory under ~/.cache/huggingface/hub, mounted read-only at /hfm. Set both HF_MODEL_DIR and SNAPSHOT to use another checkpoint. |  |
 | `SNAPSHOT` | str | `8108c1f477ea07125394e8be834696f6f9b13cfe` | launcher | Checkpoint snapshot under HF_MODEL_DIR/snapshots. | PROVENANCE.md, evidence/e52/ |
+| `SERIAL_SHARD_LOAD` | flag | `1` | server-arg | Open checkpoint shards in sequence while keeping parallel tensor copies. Zero uses SGLang's buffered reader. | evidence/e72/ |
 | `OVERLAY_DIR` | str | `derived` | launcher | SGLang overlay checkout; its python/sglang is bind-mounted over the image's. |  |
 | `KERNEL_CACHE_DIR` | str | `derived` | launcher | Host directory bind-mounted at the container's /root/.cache/sglang (Triton, DeepGEMM, FlashInfer autotune and the CUDA JIT caches). Before 2026-10-11 the cache died with the container, so every serve re-compiled the first prefill's Triton kernels on the first user request (+14 s on a 16K prompt, T3.47 / E40). Keyed by kernel source hash, so an overlay or image change is a miss, not a stale hit. Empty = ephemeral, as before. | evidence/t310/ |
 | `MANIFEST_DIR` | str | `derived` | launcher | Where each launch writes its evidence manifest (scripts/evidence_manifest.py); current.json is the one the evidence scripts stamp with. |  |
 | `BIOS_SLOT` | str | `3` | launcher | BIOS profile the operator booted, as declared (not read from firmware): 3 = FCLK 2100 / VSOC 1.05 V / VDDG 950 mV / EXPO 6400 (BIOS guide T3-F1v, Boot 12). The manifest records it beside the HSMP-measured FCLK/MCLK so a mismatch is visible. | docs/BIOS-OPTIMIZATION-GUIDE.md |
-| `KT_NUM_GPU_EXPERTS` | int | `219` | server-arg | Routed experts per layer resident on the GPUs (contiguous IDs 0..N-1 of 384; the rest run on the CPU through kt-kernel). ~0.33 GB per expert per rank. 208 -> 226 at T3.6g once the KV pool was capped; 230 rejected (E29: needs chunk 2048 + fraction 0.975, fails the NLL gate); 226 -> 219 on 2026-10-08 (E34d-ii + T3.28) to afford CHUNKED_PREFILL_SIZE=8192: prefill +38/+47 % at 16K/32K, C1 wall -1.9 %, pooled NLL +0.00075 +- 0.00098. 226/158 + 4096 is the measured fallback. | evidence/t328/README.md, evidence/t36g-placement/, evidence/t36g2-placement-r2/ |
-| `KT_EXPERT_MAP` | str | `derived` | server-arg | Per-layer expert placement map (T3.8b): host path of a JSON file naming, per MoE layer, the 219 checkpoint experts that take the GPU slots; the overlay permutes each layer's experts at load so that hot set gets ids 0..218 and the rest run on the CPU (a routing-exact permutation, no VRAM; overlay kt_remap.py). Bind-mounted at /expert-map.json and passed as --kt-expert-map. Default since 2026-10-10 (owner flip after T3.8b): the el8 mix map config/expert-map-el8-mix-219.json, 12-15 % of routes on the CPU tier on real traffic, C1 +37 % / C4 +120 % over checkpoint order. KT_EXPERT_MAP="" = checkpoint order (experts 0..218 on GPU; T3.8 measured 42-46 % CPU share), the pre-T3.8b profile. | evidence/t38/, evidence/t38b/ |
-| `KT_CPUINFER` | int | `16` | server-arg | kt-kernel worker threads; one per physical core. E26 A1 on the 16-core 9955WX: 14 and 16 are a plateau, 24 costs -12 %, 30 collapses to 5 tok/s (workers beyond the core count float on SMT siblings and starve the two TP-rank launch threads). Never above the physical cores (warned at resolve time). T3.39: 14 read +9 % on 16K prefill while the FlashInfer workspace stall held the layer period at 90 ms (window 1); on the fixed overlay 99128a7e the soak reads 14 at -11 to -25 % prefill (the core-bound kt export is now exposed), decode within noise. 16 stays. | evidence/e26-single-user/, evidence/t339/ |
+| `KT_NUM_GPU_EXPERTS` | int | `219` | server-arg | Adaptive K=5 uses 204 GPU / 180 CPU to fit the draft stages. Qualified uses 219 / 165. Routed experts per layer resident on the GPUs (contiguous IDs 0..N-1 of 384; the rest run on the CPU through kt-kernel). ~0.33 GB per expert per rank. 208 -> 226 at T3.6g once the KV pool was capped; 230 rejected (E29: needs chunk 2048 + fraction 0.975, fails the NLL gate); 226 -> 219 on 2026-10-08 (E34d-ii + T3.28) to afford CHUNKED_PREFILL_SIZE=8192: prefill +38/+47 % at 16K/32K, C1 wall -1.9 %, pooled NLL +0.00075 +- 0.00098. 226/158 + 4096 is the measured fallback. | evidence/t328/README.md, evidence/t36g-placement/, evidence/t36g2-placement-r2/ |
+| `KT_EXPERT_MAP` | str | `derived` | server-arg | Per-layer EL8 map mounted at /expert-map.json. The loader puts the selected experts first without changing routing. Adaptive uses the 204 map; qualified uses the 219 map. Empty selects checkpoint order on the drafts-off base. | evidence/t38b/, evidence/e61/ |
+| `KT_CPUINFER` | int | `16` | server-arg | kt-kernel worker threads; one per physical core. E26 A1 on the 16-core 9955WX: 14 and 16 are a plateau, 24 costs -12 %, 30 collapses to 5 tok/s (workers beyond the core count float on SMT siblings and starve the two TP-rank launch threads). T3.39: 14 workers gained 9% on 16K prefill before the FlashInfer workspace fix, then lost 11–25% on 99128a7e. Both tests predate shared weight arenas. Keep 16 here. | evidence/e26-single-user/, evidence/t339/ |
 | `HOST_THREAD_CPUS` | str | `auto` | launcher | T3.52 / E44: cpulist (taskset syntax, e.g. `16-31`) the server process tree starts on (`docker run --entrypoint taskset -c <list> python3 ...`). kt-kernel pins its KT_CPUINFER workers to the first logical CPU of each physical core regardless of the inherited mask, while every other thread (the TP0 scheduler, the busy-spinning TP1 main thread, tokenizer, HTTP) floats on every CPU and stalls the CPU-tier fork-join whenever it lands on a worker's core: C4 reads 106 or 123 on the same serve. `auto` = the SMT siblings of the workers' cores from the host's sysfs topology (16-31 on the 9955WX; no-op with a warning on a host without SMT). A list that overlaps a worker CPU is refused (the forced collision read C4 33.8). Empty = floating threads, the pre-T3.52 behaviour. Qualified 2026-10-12 with `auto` (`evidence/t352/`) and flipped to the default the same day on owner approval: every release gate green, C4 126.7 / 123.0 with no 106 mode, C1 60.7 / 60.3, NLL bit-identical, decode numerics unchanged; paired A/B/A/B on the same serve puts prefill at -0.7…-1.9 % pinned (the Engram gather, scheduler and tokenizer share 16 logical CPUs instead of 32). | evidence/t341/serve-stock/, evidence/t352/ |
 | `KT_MAX_DEFERRED` | int | `4` | server-arg | Expert deferral D (E21): each token's D lowest-scored routed experts are computed during the next layer and added one layer late. D=4: +22 % C1 over D=0, NLL within gate (T3.28: +0.00066 +- 0.00103 on the forced CPU path). D=5 fails the NLL gate (+0.00287, T3.15) and greedy consistency; D=6 loses 0.23 nats. 0 disables. | evidence/e21-deferral/, evidence/t315-d5/, evidence/t328/ |
-| `KT_GPU_PREFILL_MIN_TOKENS` | int | `1024` | container-env | Layerwise GPU prefill (E22): chunks with at least this many tokens stream each layer's CPU experts to the GPUs (kt export -> pinned buffer -> H2D -> FlashInfer MoE). 0 keeps every chunk on the CPU path. Streamed prefill is NLL-neutral vs the CPU path (T3.28: -0.00025 +- 0.00104). | evidence/e22-gpu-prefill/, evidence/t328/ |
+| `KT_GPU_PREFILL_MIN_TOKENS` | int | `1024` | container-env | Minimum uncached rows in a prefill batch for GPU streaming. Each GPU copies weights directly from shared pinned host memory, one layer at a time. Below the cutoff, kt-kernel runs the host experts on the CPU. Set 0 to disable streaming. This does not change expert placement for decode. | evidence/t339/window2/, evidence/e60/ |
 | `KT_GPU_PREFILL_LOG` | flag | `0` | container-env | Log per-chunk streamed-prefill timing. |  |
 | `KT_NAN_PROBE_MIN_TOKENS` | int | `0` | diagnostic-env | Per-layer non-finite check on forwards of >= N MoE tokens (E22d/E24 diagnosis; 0 = off). Was 1 in the E24 qualification serves; a diagnostic since T3.24b now that KT_REJECT_NAN_ROWS (C10) owns rejection. | evidence/e24-nan/ |
-| `DSPARK` | flag | `0` | server-arg | DSPARK=1 adds the three MTP draft stages (--speculative-algorithm DSPARK), about 3.85 GB per rank. At 64K with 208 GPU experts, K=2 sped up solo coding but increased streaming gaps and slowed four clients. | evidence/e23-spec-decode/, evidence/e61/ |
+| `DSPARK` | flag | `0` | server-arg | Enable the model's MTP draft stages (3.85 GiB per rank). Use PROFILE=adaptive for compact verification. DSPARK=1 alone selects fixed verification and does not make room for the drafts. | evidence/e23-spec-decode/, evidence/e61/ |
 | `DSPARK_K` | int | `5` | server-arg | DSPARK block size; tested 1..5 (E23 R0-R3). | evidence/e23-spec-decode/ |
+| `DSPARK_SPS_TABLE` | str | `""` | server-arg | Frozen TP2 cost table for compact verification. Adaptive uses evidence/e61/compact.json. Absent on qualified and developer. | evidence/e61/ |
 | `NGRAM` | flag | `0` | server-arg | NGRAM=1 turns on SGLang n-gram speculation (--speculative-algorithm NGRAM: drafts come from a suffix cache of the request's own tokens, no draft model, no extra weights). E23 R6: pays only where the output copies spans of the prompt; a verify of N rows routes N rows' worth of CPU experts. Exclusive with DSPARK. NOT RECOMMENDED (T3.9h-b / E43): on DSV4 it runs the chain-only verify (patch 0059) and wins +60-76 % C1 on copy workloads but loses 26 % on review and 63 % at C4, and under rejected draft rows the decode state is wrong (teacher-forced probe: one emitted token at -20.5 nats, 8 flips > 0.5 nats on review; spec-off reads 0 / 1). Reproduces with the target runner eager, so it is a verify-path state defect, not a CUDA-graph one; open as T3.9h-c. | evidence/e23-spec-decode/r6-ngram/, evidence/t39hb/ |
 | `NGRAM_DRAFT_TOKENS` | int | `5` | server-arg | --speculative-num-draft-tokens for NGRAM (verify window incl. the root; SGLang's default is 12, which would route 12 rows of CPU experts per step; 5 matches DSpark's K=4 window). | evidence/e23-spec-decode/r6-ngram/ |
 | `NGRAM_BREADTH` | int | `1` | server-arg | --speculative-ngram-max-bfs-breadth for NGRAM (1 = one chain per step; SGLang's default 10 builds a tree, more verify rows). | evidence/e23-spec-decode/r6-ngram/ |

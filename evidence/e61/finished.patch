@@ -1,0 +1,15 @@
+--- a/python/sglang/srt/managers/scheduler.py
++++ b/python/sglang/srt/managers/scheduler.py
+@@ -3428,9 +3428,10 @@
+                 or any(len(r.origin_input_ids) > 128 for r in self.waiting_queue)):
+             return False
+         # Let the normal decode path retire the previous wave. Never free KV here.
+-        self.e61e_held = self.e61e_enabled
++        finished = running_batch.reqs[0].finished()
++        self.e61e_held = self.e61e_enabled and finished
+         logger.info('E61e four queued: finished=%s drain=%s',
+-                    running_batch.reqs[0].finished(), self.e61e_held)
++                    finished, self.e61e_held)
+         return self.e61e_held
+ 
+     @scheduler_nvtx_method("scheduler.get_next_batch_to_run")

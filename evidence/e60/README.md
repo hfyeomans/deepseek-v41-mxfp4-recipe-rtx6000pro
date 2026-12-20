@@ -4,6 +4,315 @@
 
 [E55g](../e55/adaptive/README.md#a-free-slot-exposed-a-multi-second-pause) saw a typical longest pause of 5.27 seconds when a 32K prompt arrived alongside one active stream. The p95 gap was only 16.5 ms. Measure both: one long interruption can disappear from p95.
 
+## December 19: three independent TP2 comparisons
+
+**Keep stock CPU unpacking, the 1,024-row cutoff and the default scheduler.** Ordered unpacking shortened first-token waits in four pairs, but [the fourth pair lost sustained throughput](#the-fourth-pair-started-sooner-and-finished-later). The 896 cutoff changes the arithmetic for a narrow range of prompts. The scheduling test only helps when a prompt spans four chunks and one other client is decoding. We tested each change separately.
+
+Each initial comparison used four fresh servers in control → candidate → candidate → control order. We repeated that order for E60f. All pairs below report control → candidate. All used Flash-1214 on GPUs 0/1 at 300 W, packed Engram, EL8 219/165, D4, 16 workers, 262,144 × 4, chunks of 8,192 and drafts off. The recipe was `a79fd89`, the base overlay `396feb892`. The initial 12 launches and four E60f repeats matched the 65,653 control scores exactly and passed the C2–4 [prefix check](../../scripts/verify-batch-consistency.py). That check does not require identical replies. No sampled thermal slowdowns. The [promotion checks](../../plan/EXPERIMENTS.md#dual-profile-experiments) still apply.
+
+### E60f: faster refills without changing the programs
+
+Use the [standalone extension](#reproduce-the-standalone-comparison) at the original 1,024 cutoff. The [patch](prefill.patch) expands packed MXFP4 weights into BF16 in the order the dot product needs, only when KT receives **more than four rows**. Ordinary C1–4 decode keeps the original path. Do not assume this separates prefill from speculative verification or larger batches.
+
+| [Four launches](e60f.jsonl) | Pair 1 | Pair 2 |
+|---|---:|---:|
+| Short C4 first token, median of 64 requests | 645 → 523 ms | 650 → 546 ms |
+| Short C4 first token, leader / followers | 627 / 647 → 522 / 523 ms | 630 / 651 → 547 / 546 ms |
+| Median finish of 16 short batches | 1.143 → 0.986 s | 1.150 → 1.033 s |
+| C1 / C2 / C4 wall tok/s, 512 outputs | 60.73 / 94.24 / 111.34 → 60.21 / 95.50 / 115.02 | 59.43 / 83.96 / 100.81 → 61.24 / 94.34 / 116.04 |
+| Fresh 16K / 32K first token | 3.588 / 6.972 → 3.441 / 6.825 s | 3.589 / 7.001 → 3.589 / 6.960 s |
+| HumanEval C4 generation, including failures | 279.61 → 264.33 s | 306.01 → 267.89 s |
+| Correct programs per generation hour | 2,060 → 2,179 | 1,882 → 2,150 |
+| Tasks with earlier first token / earlier finish, out of 164 | 164 / 164 | 164 / 163 |
+| Median saving per task, first token / finish | 71 / 339 ms | 121 / 873 ms |
+| Gaps over 500 ms / replies affected | 61 / 53 → 5 / 5 | 95 / 68 → 5 / 5 |
+| Gaps over 250 ms / full seconds across streams | 473 / 186.95 → 464 / 154.60 | 473 / 204.59 → 464 / 153.73 |
+| Mean remaining wait for a coding update | 50.0 → 39.3 ms | 55.1 → 39.1 ms |
+
+**The same work finished sooner.** Match `coding/samples.jsonl` by `task_id`. For each task, compare the time from sending the request to its first token and separately to its finish. All 164 replies and scored programs matched byte for byte, including misses 32, 50, 132 and 145. Each launch generated 30,354 tokens and passed 160/164. The only slower completion cost 1.7 ms. These are repeated measurements of the same tasks sharing a queue, not 328 independent trials.
+
+**Refills still interrupt other clients.** All 166 gaps over 500 ms overlapped another client's send-to-first-token interval. None began after all clients had started in the fixed batches with no arrivals. At 250 ms the count fell just 1.9%, but the combined time in those gaps fell 17.3% / 24.9%. The change mostly shortened pauses. Sum full durations across `coding-stream.jsonl` for this measure. Pauses can overlap across streams, so these seconds do not measure elapsed time saved.
+
+**The size of the throughput gain depends on the control.** Stock alone took longer on 150/164 tasks in pair 2 than in pair 1. In the [earlier E60b test](#e60b-qualification-against-the-shipped-image) the same extension delivered the first token sooner on 163 tasks in one order and 164 in the other. Only 58 and 159 tasks respectively finished sooner. The first-token improvement has been more consistent than the completion gain.
+
+All four servers started with 238 GiB available. Startup swap-outs in 4 KiB pages were 1,013 → 3,526 and 45,752 → 6,223. No timed swap-outs. Of the second control's 52,560 timed page-ins, 49,979 fell **inside long prefill**, vs 432 inside coding (first to last one-second sample wholly within each stage). Host counters cannot identify which process read those pages.
+
+Use the same held-out short prompts as E60b, one leader then three followers after 25 ms. The median **of batch medians** was 647 → 523 / 651 → 546 ms. For fixed traffic, flush before each of three batches per width and output limit (256, 512), using offsets 0/4/8 and seeds 6060/6160/6260. Report the median batch rate. Use three fresh prompts per prefill target, seed 6060, then flush before greedy four-worker HumanEval. In the records, `prefill` lists [seconds, prompt tok/s] at 16K then 32K. Memory counters list [startup, timed] deltas from the nearest one-second samples to first short send stage and coding end. Gap thresholds list [count, excess ms].
+
+#### The gain repeated without heavy paging
+
+In the [third pair](e60f-repeat.jsonl), stock read back **458** pages during timing, fewer than the candidate's **820**. During coding alone the counts were 117 and 341. Both started with 238 GiB available and neither swapped out during timing. Stock still needed 303.88 s to generate the same 164 programs vs 268.07 s with ordered unpacking. Heavy paging on the second control cannot explain this repeat.
+
+| Third pair, packed reader | Stock | Ordered |
+|---|---:|---:|
+| Short C4 first token, median | 650 ms | 542 ms |
+| C1 / C2 / C4 wall tok/s, 512 outputs | 58.79 / 90.82 / 100.74 | 60.90 / 93.80 / 115.31 |
+| Fresh 16K / 32K first token | 3.656 / 7.017 s | 3.587 / 6.968 s |
+| Fresh 16K / 32K prefill tok/s | 4,371 / 4,544 | 4,437 / 4,582 |
+| Correct programs/hour, 160/164 on both | 1,895 | 2,149 |
+| Gaps over 500 ms / replies affected | 73 / 56 | 11 / 11 |
+| Full seconds in gaps over 250 ms across streams | 203.65 | 155.17 |
+
+[Pairing each task](e60f-paired.jsonl) shows all 164 started and finished sooner, saving a median 116 ms to first token and 751 ms to completion. All 84 half-second gaps overlapped a peer waiting for its first token. None occurred in steady fixed batches. The offline Hyperflare cache check overlapped part of `ordered3`'s C4 **256**-output test. The 512-output test and coding ran afterward. Keep the 256 result flagged.
+
+**Where it helps.** Across all eight launches the 112 short and boundary responses matched by hash. At 927 uncached rows, just below the GPU cutoff, solo TTFT fell from 2,321 → 1,467 / 2,413 → 1,487 / 2,375 → 1,451 / 2,258 → 1,443 ms. At 1,097–1,098 rows, already on GPU, each pair differed by less than 6 ms. Measure 896 against this faster CPU path if we adopt it.
+
+#### The fourth pair started sooner and finished later
+
+**Hold E60f.** With [the candidate launched first](e60f-repeat.jsonl), 161 of 164 tasks reached their first token sooner but only 56 finished sooner, measured from each request's own submission. The median task saved 42 ms to first token and lost 382 ms to completion. Both runs generated the same 30,354 tokens, replies and programs, with the same 160 passes. The slowest regression on a single task was 1.40 s.
+
+| Fourth pair, packed reader | Stock | Ordered |
+|---|---:|---:|
+| Short C4 first token, median | 588 ms | 539 ms |
+| Fresh 16K / 32K first token | 3.592 / 6.973 s | 3.462 / 6.861 s |
+| Fresh 16K / 32K prefill tok/s | 4,431 / 4,577 | 4,618 / 4,653 |
+| C1 / C2 / C4 wall tok/s, 512 outputs | 60.85 / 93.68 / 114.57 | 59.10 / 88.38 / 100.69 |
+| Coding gaps over 500 ms / replies affected | 61 / 53 | 26 / 24 |
+| Correct programs per generation hour | 2,061 | 1,981 |
+
+**Where the 11.25 s went.** [Count elapsed time once](refill_clock.py), even if several callers are waiting. The first row takes priority. For the gap check, count only complete intervals between text updates when all four streams have started and none has sent its last text. This excludes late usage messages.
+
+| [Generation clock](e60f-clock.jsonl) | Stock | Ordered | Change |
+|---|---:|---:|---:|
+| At least one request awaiting a first token | 75.88 s | 68.32 s | −7.56 s |
+| Four open requests, all started | 200.46 s | 218.90 s | +18.44 s |
+| Remaining time, including drain | 3.16 s | 3.53 s | +0.37 s |
+| Total generation | 279.50 s | 290.75 s | +11.25 s |
+
+The mean gap entirely inside four visible streams grew from 27.61 to 30.14 ms. Across all eight launches, all 337 coding pauses over 500 ms overlapped a peer waiting to start. None appeared after everyone started in the fixed controls. Fewer long pauses can coexist with slower ordinary updates. Recompute from the repository root with `python3 evidence/e60/refill_clock.py results/e60f/{original,ordered}{1..4}`.
+
+**Why the pooled gain is insufficient.** The [four pairs](e60f-paired.jsonl) together delivered 1,971 → 2,112 correct programs/hour, but the fourth lost 3.9%. C2 and C4 both lost more than 5% at **both** output lengths. All 18 fixed batches matched admissions, prompt hashes and seeds in that pair. All six C4 batches reached the last first token sooner (median saving 120 ms), then needed a median 1.34 s longer to finish. Coding page-ins were 463 → 445 with no timed swap-outs. Both images had fast and slow launches. These tests identify when the loss occurred, not its cause.
+
+Offset 8 wraps to offset 0 in the eight-prompt fixture. The middle batch was slowest in all 16 comparisons per width (eight servers × two lengths). Its median deficit against the mean of the outer rates was 6.2% / 20.7% / 16.3% at C1/C2/C4. Prompt group, seed and position changed together. [E60f.1](../../plan/EXPERIMENTS.md#e60f1-can-scheduler-placement-explain-the-throughput-swings) crosses the inputs and varies scheduler placement within each server. The ordered lookup does not run during ordinary C1–4 decode. Require repeatable performance before running the full safety checks on both readers.
+
+#### Slow periods occur on both images
+
+**The stock server can lose about 8% of its coding throughput against itself.** We matched 27,344 gaps between text updates across the eight E60f launches and both earlier [E61f drafts-off controls](../e61/README.md#e61f-independent-coding-agents-at-262k--4). The earlier controls used the same image, overlay, recipe, boot and resolved settings as E60f stock. All ten launches produced the same 164 answers and passed the same 160 tests.
+
+Four launches alternated between ordinary streaming and **13.3–14.3% longer gaps** (median in slow periods). On `ordered4` the two complete slow stretches lasted 64 seconds each, separated by 32 seconds near the median. On `original4` no two-second window exceeded the median by even 1%. The effect was already present in `agent-off-b`, before this CPU experiment.
+
+| [Observed pattern](e60f-periods.jsonl) | Stock launches | Ordered launches | Correct programs/hour, stock → ordered |
+|---|---|---|---:|
+| No slow periods | original1, original4, agent-off-a | ordered1, ordered2, ordered3 | 2,060 → 2,159 |
+| Recurring slow periods | original2, original3, agent-off-b | ordered4 | 1,890 → 1,981 |
+
+Ordered unpacking looks about **4.8% faster within each group**. We grouped runs by their observed speed *after* measuring them, with just one alternating ordered run. This cannot establish cause, remove the fourth pair, or qualify a default. It does tell us to test for a change in speed within each launch before crediting a scheduler setting. Neither GPU reported thermal slowdown during the eight E60f runs. We lack simultaneous CPU clock and memory-bandwidth data for those runs.
+
+**GPU clocks did not fall during the slow stretches.** In the three alternating E60f runs, mean GPU 0 utilization fell 4.2–7.0 percentage points while GPU 1 stayed above 93% on average. The two cards drew 16–27 W less combined. Mean compute clocks rose 4–10 MHz on both cards and memory clocks held at 13,365 MHz. This fits an upstream wait, but these samples cannot tell whether CPU computation, scheduling, memory or synchronization caused it. High utilization on the peer does not tell us how much useful work it did.
+
+For the [GPU comparison](e60f-period-power.jsonl), align each half-second `coding.csv` sample to `coding.start` in the host time zone. Keep only two-second bins whose preceding and following bins have the same classification. The entire time outside generation between `coding.start` and `coding.end` was ≤1.01 s. Shifting the origin by that much cannot change any retained sample's classification. Report means over all retained samples per GPU, including low utilization, in device order 0, 1. The samples cover the whole interval, including prefills, and are not kernel timings.
+
+**Reproduce:** `python3 evidence/e60/refill_clock.py --periods results/e60f/{original,ordered}{1..4} results/e61/agent-off-{a,b}`. Join a stream to its task by the unique, unrounded first-token time. Require identical text, update count and completion length. Match by task and gap index, retaining only whole gaps within four visible streams in every run. For each launch group gaps by start time in two-second windows with more than 20 observations. Compare their summed duration with the median sum for those **same gaps** across launches. Each bin stores `[start seconds, count, percent above median]`. A 7% marker separates the stretches. Using 5% or 10% selects the same four launches. Compute each group's rate from total passes divided by total generation hours. The windows share work and are not independent trials.
+
+#### E60f.3: large free blocks separated the ten coding runs
+
+**The four runs with slow periods had the four lowest counts of large free blocks.** Their median counts ranged from 478 to 2,179, versus 2,843 to 6,121 in the other six. Total free RAM did not separate them. For example, `original2` had 57.67 GiB free and 478 large blocks, while `original1` had 57.58 GiB free and 2,843. All ten recorded zero new direct compaction stalls during coding. That counter does not measure background work.
+
+The [same host logs](free-blocks.jsonl) cover the four decisions below. Each cell pairs the stage's median free block count with a rate in wall tok/s. Compare **within a row**. Work, output length and placement differ across rows. These are observations from the original launches, not reruns with a fix.
+
+| Decision and workload | Fewer blocks: count / rate | More blocks: count / rate |
+|---|---:|---:|
+| E60f ordered, fixed C4 512 outputs, pair 4 vs pair 3 | 2,166 / 100.69 | 4,342 / 115.31 |
+| E60e 896, two-stream control, first vs second launch | 1,048 / 66.86 | 4,281 / 76.23 |
+| E61d adaptive, E61f fixed-length C4, A vs B | 0 / 84.62 | 3,144 / 96.43 |
+| E61f drafts off, same C4, B vs A | 635 / 105.16 | 6,126 / 119.59 |
+| E58j early placement, C4 before restore, live17 vs live14 | 2,585 / 155.62 | 3,148 / 167.95 |
+| E58j previous placement, same C4, live15 vs live16 | 1,778 / 149.08 | 4,085 / 163.67 |
+
+**The controls can benefit too.** In [E58j](../e58/README.md#earlier-placement-cut-cpu-traffic-in-both-live-comparisons), early placement won the first pair and the previous controller won the second. Both times the winner had more large blocks. In [E61f](../e61/README.md#e61f-independent-coding-agents-at-262k--4), drafts off won sustained C4 even in the pair where it had fewer large blocks. Fixed K=5 had 4,817 and 5,115 blocks yet delivered only 59.27 and 60.01 tok/s. Do not use a block threshold to select a recipe. For placement, still measure [the fifth caller's wait and cache reuse](../e58/README.md#e58l4-the-pages-came-back-but-the-fifth-caller-waited).
+
+**What to test next.** Linux can spend CPU time moving pages together to make large free blocks. On [Linux 7.2.6](https://github.com/gregkh/linux/blob/v7.2.6/mm/compaction.c#L3236-L3254), an unsuccessful proactive pass can defer the next attempt for 32 seconds (500 ms × 64). This fits the quiet intervals in `ordered4`. It does not explain a 64-second busy interval or prove that the daemon ran. Historical logs combined the 2 and 4 MiB blocks, so we cannot reconstruct the [exact fragmentation score](https://github.com/gregkh/linux/blob/v7.2.6/mm/vmstat.c#L1130-L1141). [Measure the daemon directly](../../plan/EXPERIMENTS.md#tp2-slowdown-checks-before-freeze) before considering a fix. Do not filter launches or change host settings based on this association.
+
+**Reproduce:** `python3 evidence/e60/fragmentation.py` joins 32 stage windows across 22 launches to one-second `host-memory.csv` samples between the first and last GPU timestamps. `blocks` counts free blocks of order ≥9 in the Normal zone. At 4 KiB per page, each holds at least 2 MiB. `share_floor_pct` is the median of 2 MiB × count divided by system free RAM, as a percentage. The stage includes all widths for fixed tests and prefill for E60e controls. Repeated stages share launches. We identified this pattern after looking at speeds, so the comparison needs new observations.
+
+#### E60f.1–3: compaction tracked slower decode across scheduler placements
+
+**Keep automatic scheduler placement.** Across [four launches](e60f-placements.jsonl) we kept 160 batches with one uncached leader followed by the rest together, and recorded six different admissions separately. We crossed two prompt groups, two seeds, two widths and five scheduler placements per launch. No fixed placement saved 5% on both images in both orders. The best C4 saving on either stock launch was 3.59%. On the ordered image, putting the owner on CPU 27 and its peer on 21 saved 8.56% in one launch and **cost** 1.99% in the next.
+
+**What followed the slow periods:** within each launch, match prompt hashes, seeds, width and admission. Time the interval from the latest first text to the earliest last text. Classify a batch as busy if `kcompactd0` consumed ≥80% of one logical CPU in every overlapping sample interval, quiet if ≤5% throughout. Keep mixed intervals separate. Compare median durations only in groups with both states. Each of eight comparable groups per width took longer when busy. These trials varied scheduler placement and sampled at temperature 0.2. **No busy/quiet pair matched every reply**, so different expert routes remain a confound.
+
+| [Same input, busy vs quiet](e60f-placements.jsonl) | C2 | C4 |
+|---|---:|---:|
+| Busy / quiet / mixed batches | 22 / 53 / 5 | 21 / 52 / 7 |
+| Median change in time streaming together | +10.99% | +15.51% |
+| Range across comparable groups | +7.82 to +15.06% | +11.57 to +19.21% |
+| Median paired change in DDR GB/s | −1.23% | −15.44% |
+| Estimated socket traffic per text update | +8.47% | −0.21% |
+
+**The workers were running.** [Host samples](e60f-host.jsonl) put the 16 KT threads on CPUs 0–15 throughout, with no observed moves. Both schedulers and the sampled helpers used 16–31, the other hardware threads of those same cores. All 217 daemon observations inside busy C4 batches also landed on 16–31. Across comparable groups, summed KT time runnable but waiting rose from 0.043 to 0.055 ms per second at C4. Scheduler wait fell from 0.272 to 0.188 ms/s. Neither approaches the extra elapsed time. A running worker can still spin, wait on memory, or compete with a sibling for execution resources.
+
+Fabric and memory clocks held at 2,100 and 3,200 MHz. C4 worker frequency changed +0.20%, GPU clocks +0.29% / +0.20%. GPU 0 utilization fell from 43.6% to 39.5%, while GPU 1 stayed above 95% in the group medians. No thermal slowdown, new direct compaction stalls or swap-outs during these stages. Swap-ins did occur. For each batch, take deltas between the first and last internal one-second host samples. Divide mean HSMP GB/s by visible updates per second over that interval. Report the median of per-group percentage changes. This is sampled socket traffic, not a byte counter on the model. It does not rule out memory latency or a single busy channel.
+
+**Why proactive compaction fits.** All four stages recorded large daemon scan counts with zero [demand wakes](https://github.com/gregkh/linux/blob/v7.2.6/mm/compaction.c#L3085-L3109). The [proactive path](https://github.com/gregkh/linux/blob/v7.2.6/mm/compaction.c#L2924-L2955) posts scan counts after the zone pass. Use thread runtime to time the work. At the host setting of 20, a [weighted node score above 90](https://github.com/gregkh/linux/blob/v7.2.6/mm/compaction.c#L2230-L2279) can start a pass when reclaim is idle. A pass targets a zone score ≤80 but can stop early. `ordered2` fell from 98 to 91 and stayed there. Three further busy periods lasted about 69 s each, separated by about 32 s. The [backoff](https://github.com/gregkh/linux/blob/v7.2.6/mm/compaction.c#L3236-L3254) explains the pause, not the length of the scan. The stage recorded 113,102,397 failed page migrations and 3,192,047 successful ones system-wide. Failures can count repeat attempts. These counters cannot name the pages.
+
+**Why test cleanup timing?** [Startup cleanup](../../scripts/wait-ready.py) discards cached copies of ordinary weights. During the largest rise in free RAM before measurement, the estimated node score went 74 → 93, 92 → 97, 47 → 98 and 67 → 93 (nearest samples four seconds on either side). One launch was already above 90. [Delaying cleanup](#e60f3-delayed-cleanup-stopped-during-prime) hit pressure during prime. [Keeping the cache indefinitely](../t310/README.md) previously cost Engram space and prefill speed. [Releasing files during iteration](../e55/restart.md) added 21–54 s without freeing much.
+
+**Reproduce:** `python3 evidence/e60/compaction.py <samples.jsonl> results/e60f/locality-{original1,ordered1,ordered2,original2}`. Use the [placement protocol](../../plan/EXPERIMENTS.md#e60f1-can-scheduler-placement-explain-the-throughput-swings). The local sampler records Unix and monotonic seconds (`t`, `boot_s`), Normal-zone buddy counts by order (`normal`), `proactiveness`, `/proc/vmstat` counters (`vm`), and `threads.kcompactd0` as CPU number followed by `/proc/<pid>/schedstat`. Zone weights in the reader are specific to this host. The [readout](compaction.py) flags missing coverage rather than treating it as quiet.
+
+#### E60f.3: identical replies slowed during compaction
+
+**The extra wait survived the text control.** Four [stock launches](e60f-replay.jsonl) reproduced 224/224 replies. In all three launches with both states, updates slowed at all 15 measured positions during heavy compaction. All 253 busy blocks exceeded their own quiet median by at least 5%. None of 580 quiet blocks did. Seven blocks mixed the two states. These observations share four launches and one set of prompts.
+
+| Untraced C4 | Quiet → busy, ms/update | Paired change | Onset | Recovery | Slow/busy | Slow/quiet |
+|---|---:|---:|---:|---:|---:|---:|
+| Stock 1 | 30.63 → 34.40 | +12.32% | +13.31% | Between batches | 38/38 | 0/171 |
+| Stock 2 | 30.46 → 34.44 | +12.99% | +12.67% | +12.37% | 60/60 | 0/148 |
+| Stock 3 | 30.62 → 34.69 | +13.01% | +13.51% | +12.17% | 155/155 | 0/51 |
+| Stock 4 | 30.53 → no scan | — | — | — | — | 0/210 |
+
+**Read the edges as busy relative to quiet.** In stock 2 and 3, decode slowed when the daemon became busy and sped up when it stopped, within requests. Stock 1's scan ended between batches 4 and 5. Stock 4 stayed quiet. The repeat pair therefore met the [two-launch rule](../../plan/EXPERIMENTS.md#tp2-slowdown-checks-before-freeze) for one intervention. Only stock 3 recorded a demand wake (one), so we cannot label every busy period proactive.
+
+**No evidence of a clock drop or a queue of CPU workers.** In all four launches the 16 workers together waited under 0.13 ms/s to run in the group averages, and their frequency held near 5.08 GHz. Neither scheduler process incurred major page faults in the sampled steady intervals. GPU 0 utilization fell from 51% to 46% while GPU 1 stayed near 97%. Neither card throttled. There were no swap-outs or direct compaction stalls during replay. Full memory pressure totaled 73, 690, 433 and 9,142 µs respectively. The quiet launch actually had the most.
+
+Socket traffic fell from 83.4 to 82.1, 82.6 to 77.0 and 84.4 to 72.4 GB/s. Estimated MB per visible update changed **+10.1%, +5.3% and −3.6%**. HSMP samples the whole socket, including page migration. Divide mean sampled GB/s by mean updates/s in complete one-second intervals within the replay windows. More bytes per update are not necessary for the slowdown. These counters cannot separate shared-core interference from memory latency.
+
+**What the loader pinned.** In the [repeat pair](e60f-pages.jsonl) the two containers each used about 137 GiB of shared memory. We matched the 40 CPU weight regions across both ranks on stock 3: 135.96 GiB of unique pages, registered directly with CUDA. In both runs the system recorded only 12 logical pins and 12 releases during replay. The container used no transparent huge pages in either replay. `kcompactd0` used 213.87 vs 0.003 CPU seconds. `khugepaged` used under 0.01 s in both. See [which controls reach these allocations](../../plan/RESEARCH.md#which-memory-controls-reach-tp2). Page counters use the container's `memory.stat` and host `/proc/vmstat` at one-second intervals. `decode` includes only complete intervals inside the measured blocks. Counts of failed migrations can include retries and cannot identify the pages involved.
+
+**Excluded before timing:** a separate precheck (`replay-repeat-original1-split`) admitted the short four-way greedy fixture as 2 + 2 instead of 1 + 3. Its token IDs differed at 424/512 positions. The other three cases matched. This launch stopped before replay. Do not use the matched results to claim that answers are invariant to batch shape.
+
+**Reproduce:** use the unchanged E60e 895-row prose case 0, greedy, seeds 6050–6053. Flush before each batch, send one 48-token leader then three followers 25 ms later. Require a single uncached 299 + 298 + 298 admission, 512 visible updates per reply and the four reference hashes from `stock5`. Run `python3 evidence/e60/compaction.py <samples.jsonl> results/e60f/replay-original{1,2}` and use `replay-repeat-original{1,2}` with the second sample file. In `blocks`, each row is the zero-based gap offset, Unix start and end in seconds, daemon state and mean ms per update over 32 gaps per stream. First take medians at each position within a launch. Report the median of position-wise ratios separately from the two median times. The [protocol](../../plan/EXPERIMENTS.md#tp2-slowdown-checks-before-freeze) defines excluded edges and transition windows.
+
+#### E60f.4: GPU 0 waited longer for CPU experts
+
+**The exposed CPU wait accounts for 3.57 of the extra 3.82 ms per step (93%).** The [first trace](e60f-ranks.jsonl) caught 960 quiet samples and no heavy scan. The second caught 674 quiet, 279 busy and seven mixed samples. It yielded 265 positions with both states. At every matched position GPU 0 waited longer on average for CPU results during compaction. This locates the delay in the serving path. It cannot separate slower CPU computation from delays in dispatch, memory access or synchronization.
+
+| Second trace, mean ms per matched step | Quiet | Busy | Added |
+|---|---:|---:|---:|
+| GPU 0 graph span | 30.616 | 34.439 | 3.823 |
+| Waiting for CPU expert work | 12.459 | 16.027 | 3.567 |
+| Copying CPU results to GPU 0 | 0.262 | 0.263 | 0.001 |
+| GPU 0 resident experts | 5.899 | 5.900 | 0.002 |
+| GPU 0 gaps at Engram breaks | 1.005 | 1.211 | 0.206 |
+| GPU 1 graph span, concurrent with GPU 0 | 30.619 | 34.442 | 3.823 |
+
+The wait increased across all 40 layers. The largest mean increase, layer 17, added 0.202 ms (5.7% of the extra CPU wait). GPU 1's own CPU wait stayed at 0.018 ms. Its `other_gpu` bucket grew by 3.625 ms, consistent with [waiting for GPU 0](#e60d-where-the-second-gpu-waits). That bucket includes attention, dense compute and reductions. It does not isolate communication. Never sum the two ranks' spans.
+
+**Tracing cost:** client gaps in trace 2 were 31.00 → 34.94 ms (+12.50%). Compared at like positions to each untraced launch with coverage, tracing ran 1.41–1.94% slower when quiet and 0.73–1.68% slower when busy. Use the untraced controls for performance. Trace 1's quiet CPU wait was 12.39 ms. Neither trace counts toward the onset and recovery requirement.
+
+**Reproduce:** use the same replay with `PROFILE=developer KT_TIMELINE=1 KT_TIMELINE_SAMPLE=7 KT_TIMELINE_MAX_RECORDS=1280`. Run `python3 evidence/e60/rank_wait.py <samples.jsonl> results/e60f/replay-trace2` with both rank files under `raw/`. Pair the same graph key and replay number across ranks. Keep sampled steps at indices 16–495 while all four clients are decoding. Require a single daemon state from the earlier launch to the later synchronization. Match graph key and step position across batches, average within each state and position, then weight positions equally. For the layer check, apply the same subtraction to each rank 0 `layers[].cpu_wait` before summing. Trace 2 recorded 512 ticks in each of the first 13 batches and 506 in the last. All measured positions were present.
+
+#### E60f.3: delayed cleanup stopped during prime
+
+**Keep releasing the 46 ordinary checkpoint shards before the 9,205-token prime.** The [one local test](e60f-release.jsonl) aimed to release those cached pages after batch one. The pressure guard intervened during prime, before any timed batch. We stopped there. There is no reverse pair and no estimate of the effect on decode.
+
+| From server readiness | Normal cleanup | Planned delay |
+|---|---:|---:|
+| Time until cleanup started | <1 ms | 1.167 s |
+| Ordinary files resident before → after cleanup | 83.77 → 0 GiB | 82.03 → 0 GiB |
+| Container pages scanned by background reclaim around cleanup | 0 | 593,565 |
+| Host pages swapped out during cleanup | 0 | 174 (696 KiB) |
+| Completed four-stream batches | 14/14 | 0/14 |
+
+The control averaged 30.39 ms per update across 210 quiet blocks. The delayed run had already accumulated **56.434 ms of full host memory pressure** before cleanup started, with no swap-outs yet. The host still reported 86 GiB available, including reclaimable cache. Background reclaim and compaction are different operations. Neither host pressure nor swap counters identify the process affected. The two Engram shard residency counts stayed unchanged across each cleanup.
+
+**Audit:** `event` records host snapshots at readiness, cleanup start and end, including `/proc/pressure/memory` full totals in µs. The guard sampled every 100 ms and stopped on swap-out, direct reclaim, <32 GiB available, or ≥20 ms cumulative full pressure after a roughly one-second interval with ≥10 ms. It also enforced a 115 s deadline. `before` and `after` are `fincore` resident bytes surrounding `drop_stale_shard_cache`. For reclaim, subtract the first from the last container `pgscan_kswapd` in `pressure_window` (five one-second samples starting just before readiness). The [protocol](../../plan/EXPERIMENTS.md#tp2-slowdown-checks-before-freeze) allowed no further intervention.
+
+#### The fragmentation score flagged later compaction
+
+**All 15 stages above the kernel's threshold saw heavy compaction within 120 seconds. None of the six below it did.** In five of those 15, the daemon was quiet throughout the preceding ten seconds. Sampling its current activity alone would have missed the risk. This is a retrospective check on one machine. It flags daemon activity, not the size of a slowdown or which recipe wins.
+
+The [21 records](e60f-watermark.jsonl) cover four placement tests, seven replays including both traces and the normal cleanup control, two cutoff confirmations, four overlap checks and four peer transitions. Each had a complete stage and preceding sampler coverage. The earlier `stock5` and `low5` lacked that coverage. Exclude aborted stages, including delayed cleanup. Two stages had demand wakes, so the score cannot establish why every scan started.
+
+**Readout:** take the median [weighted node score](compaction.py) in the ten seconds before the first GPU CSV timestamp, after warmup. At proactiveness 20 the Linux high watermark is 90. Observed medians were 91–99 or 82–89. No sample landed on 90. `first_busy_s` starts the first complete interval using ≥80% of one CPU for `kcompactd0` within the stage (0.001–60.138 s, or null). `busy_s` totals such intervals across the whole stage. All stages lasted at least 136 s. [Check prospectively in E72a](../../plan/EXPERIMENTS.md#startup-through-first-use) without delaying requests or filtering slow launches.
+
+#### E60f.5: keep the qualified control
+
+The 12.3–13.0% longer intervals remain unresolved. Do not subtract that range from earlier comparisons: the original runs lack the same position-matched compaction measurements. Reopen these decisions only if a fix repeats on stock without tracing in both launch orders.
+
+| Candidate | What the evidence still supports |
+|---|---|
+| [E60f ordered unpacking](#the-fourth-pair-started-sooner-and-finished-later) | Faster first tokens in four pairs, but pair four lost 12.1% sustained C4 throughput. Keep stock. |
+| [E60e cutoff](#the-stock-control-also-slowed-down) | Keep 1,024. In one 512-output order the unchanged control improved more than the affected batches. All 540 planned natural answers passed. |
+| [E61d adaptive verification](../e61/README.md#e61f-independent-coding-agents-at-262k--4) | Keep K=5 opt-in for solo coding. Even the best adaptive C4 median trailed the slower drafts-off control by 8.3%. Fresh 32K prompts also started later. |
+| [E58j expert placement](../e58/README.md#earlier-placement-cut-cpu-traffic-in-both-live-comparisons) | Retain static EL8. A change in which controller wins on speed cannot resolve cache misses after a queued fifth caller. |
+
+### E60e: 896 rows improved first tokens on the affected path
+
+Compare 1,024 → 896 on stock KT. [Both orders](e60e.jsonl) tested code and prose, ten inputs per family, 895/896/960/1,023/1,024 uncached rows, C1 and one leader followed by three requests, 16 and 256 output tokens. That is 400 batches per launch. At C4 the row count is the **sum of the three followers**, excluding the 48-token leader. Match each input and output limit, take the median follower TTFT per batch, then the median paired percentage change. Keep 895 and 1,024 as controls.
+
+| 896–1,023 rows unless marked | Pair 1 | Pair 2 |
+|---|---:|---:|
+| Solo / follower TTFT | −20.2% / −17.5% | −19.9% / −18.5% |
+| Solo / four-client batch duration, 256 outputs | −4.64% / +3.79% | −4.85% / −4.51% |
+| Unchanged C4 batch duration, 256 outputs | +5.12% | −0.13% |
+| Time for 12 affected coding tasks | 59.77 → 54.38 s | 58.25 → 53.93 s |
+| Separate C2 control, wall tok/s | 76.06 → 66.86 | 76.31 → 76.23 |
+
+All four launches passed 19/20 padded HumanEval tasks (80–99), missing 93. The affected answers used 2,468 → 2,435 output tokens. [Scoring 68,748 predictions](e60e-quality.json) across 12 source documents gave ΔNLL −0.00259 nats/token and absolute cluster z 1.74. The change passed the loss check but did change scores. We excluded the partial run that miscounted literal control markers and verified all 520 chat lengths against the checkpoint encoder. Removing batches starting during the first candidate's CPU test window (04:34:33–04:36:53 UTC) moved the affected TTFT gains by less than 0.1 percentage point.
+
+#### The stock control also slowed down
+
+**The slower two-stream result does not require the 896 cutoff.** The original 66.86 tok/s at 896 preceded the CPU test window. In the [first stock repeat](e60e-controls.jsonl), two streams delivered **65.84 / 67.08 wall tok/s** before / after the long batches at 1,024. Both earlier stock launches exceeded 76. The image, overlay, boot, recipe and resolved stock settings matched. All 65,653 reference scores matched. This repeat rules out the cutoff as a necessary cause, but it does not tell us what caused the variation or whether 896 protects longer replies.
+
+**Speed recovered within the same 896 launch.** In `low5`, the three early two-stream batches delivered 65.89–67.68 wall tok/s. After the long batches, the two with the same admission pattern delivered 75.48 and 75.27. The third admitted the requests separately. All 65,653 scores matched again.
+
+The first 512-output comparison (`stock5` → `low5`) also reversed the earlier four-stream slowdown. At 895 rows, both servers used the same CPU path and all 24 replies matched. The median time from the last first token to completion **fell 10.36%** across those six paired batches. At 960 rows, where the cutoff changed the path, it fell 7.65% and none of the 24 replies matched. The unchanged control moved more than the candidate. Do not credit this gain to the cutoff or pool it with the 256-output results.
+
+**Both [512-output orders](e60e-long.jsonl) finished sooner at 960 rows.** With 896 instead of 1,024, time until all four started fell 25.04% / 19.66%, and total batch time fell 8.92% / 3.99%. The unchanged 895-row control finished 10.53% / 0.16% sooner. Each cell has six batches. The second order supports a cutoff benefit. The first cannot isolate it. In the [second stock run](e60e-controls.jsonl), both early joined C2 batches delivered 67–70 tok/s. All three late batches exceeded 75. The other early batch split admission. None of the four stock-KT launches changed any of the 65,653 control scores.
+
+**Count inputs, not page reservations.** `bench-decode.py --fixture-offset 3 --seed 6050 --concurrency 1,2,4 --runs 3 --warmup 1` uses 49, 45, 43 and 50 tokens, verified by matching prompt hashes to request usage in `fixed.json`. The scheduler rounds each uncached request up to a 256-token page for `#new-token`. A joined C2 logs 512 but processes **94** rows. Joined C4 logs 1,024 but processes **187**. Neither crosses 896. The KT wrapper checks the input tensor's row count. Use [dispatch traces](short.py) for path confirmation.
+
+All 12 initial measured C2 batches and all six in `stock5` admitted both requests together. Three of four initial warmups and both repeat warmups split them. In the isolated `stock3` retest, all three attempts split. Exclude that incomplete launch. Record the warmup separately and compare like admissions: two prefills have separate startup costs even if they reserve the same total space.
+
+#### The 896 cutoff saved a third of a second before all four started
+
+**The longer finish in pair 1 also appeared on the unchanged path.** Compare the same inputs at 256 forced output tokens per request. Count from the first send to the last first token, then from there to the final response. Report the median of the paired differences for each interval separately. The medians need not sum.
+
+| 1,024 → 896 cutoff | First order | Reverse order |
+|---|---:|---:|
+| Solo, affected: time to finish | −266 ms, 55/60 faster | −280 ms, 57/60 faster |
+| C4, affected: time until all four started | −328 ms | −332 ms |
+| C4, affected: time remaining | +654 ms (+9.46%) | −15 ms (−0.19%) |
+| C4, unchanged 1,024 rows: time remaining | +615 ms (+9.41%) | −15 ms (−0.21%) |
+| C4, affected: total batch duration | +343 ms, 22/60 faster | −393 ms, 53/60 faster |
+
+All 80 replies in the 1,024-row C4 control matched byte for byte in both orders. The slowdown can occur without changing either the execution path or the text. The groups have different prompts and run at different times, so subtracting the control from the affected batches would not give a measured speedup.
+
+**Changed text is a reason to check answers.** In each order at 256 outputs, 0/300 replies matched across cutoffs in affected batches (60 solo, 60 leaders, 180 followers). Repeating the same cutoff matched 300/300 on both paths. At 16 outputs, 126/300 matched across cutoffs. These requests forced generation even after a natural stop. On the separate coding test, only three of the 12 affected programs changed. #83 used equivalent counting formulas and #96 skipped two entries already marked nonprime. Both versions of #93 shifted vowels without swapping their case, failing the same check.
+
+**All [540 planned answers](e60e-overlap.jsonl) stopped naturally and matched byte for byte across servers.** Each server handled 15 solo lookups and 30 groups of a counting request plus three lookups. Each group tested one of five boundaries, before or after the counter started streaming. The three followers always started before the counter finished. Both ranks streamed weights on 9/45 batches at 1,024 and 36/45 at 896, exactly as expected. All four launches reproduced the 65,653 control scores.
+
+The first attempt (`stock7path`) stopped after three successive split admissions. All 75 answers were correct. Exclude that partial launch. In the four complete launches we retried only missed admissions, moving the active arrival 7 ms later per retry. The 26 extra batches added 104 correct answers. Minimum sampled free VRAM was 270 / 295 MiB. Repository checks ran during part of `low9path`. This test checks request isolation and stops, not timing, open-ended quality or long-context capacity.
+
+**Reproduce:** `PYTHONPATH=scripts python3 evidence/e60/cutoff_pairs.py timing` reads the four raw launches under `results/e60e` and regenerates the [pair summaries](e60e-responses.jsonl). `same_first` counts solo requests or leaders. `last_pct`, `post_pct` and `wall_pct` measure time until everyone starts, time left and total duration. Run `long` separately for the 512-output controls. The [overlap check](overlap_answers.py) tests natural replies and dispatch on both ranks before any promotion. See [the protocol](../../plan/EXPERIMENTS.md#recheck-earlier-pacing-decisions).
+
+### E60g: one peer gets more frequent updates
+
+Apply [single.patch](single.patch) to the base overlay (`fc258ede2` after patching). Compare `--prefill-decode-interval 0` with `1` on that overlay only. The stock option alone does **not** provide this policy. The patch counts uncached rows once and rechecks live peers at each boundary. It allows a single decode between chunks only for four chunks, one live peer and an unmixed full preceding chunk.
+
+Across [120 arrivals](e60g.jsonl), both ranks agreed on all 456 chunk records per rank. At 28K and 32K with one peer, the candidate inserted one decode at each of 36 eligible fixed boundaries across two launches. It inserted none at 16K, 24K or 36K, or in the fixed zero-, two-, three- and four-peer controls. At saturation the arrival had to wait for a slot. Each fixed cell used three trials per launch.
+
+| 32K arrival, one streaming peer | Pair 1 | Pair 2 |
+|---|---:|---:|
+| Median longest gap | 5.279 → 1.725 s | 5.284 → 1.725 s |
+| Whole gaps over 1 s, count / total | 2 / 6.842 → 4 / 6.719 s | 2 / 6.849 → 4 / 6.722 s |
+| Mean remaining wait at a random instant, median trial | 1.713 → 0.640 s | 1.711 → 0.640 s |
+| Median trial p95 gap | 22.9 → 27.4 ms | 22.3 → 36.5 ms |
+| New caller's first token | 6.922 → 6.978 s | 6.927 → 6.979 s |
+
+**The peer gets updates sooner but spends nearly as long waiting overall.** The queued joiner waited behind all four chunks. Both candidate cancellations showed one intervening decode, then none at the next two boundaries. Replacement requests completed. The intended departure test missed its target: even the earliest peer finished 364–420 ms **after** the new first token. A two-peer batch has no intervening decode, so shorter outputs alone cannot reliably force a mid-prefill departure. Exercise a real transition before qualification. Fixed prompt hashes matched, but some greedy outputs differed even between stock runs. Check known answers under overlap. No timed VRAM samples were recorded for E60g. This policy cannot trigger on the [single-chunk coding interruptions](../e61/README.md#e61f-independent-coding-agents-at-262k--4).
+
+**[The departure repeat](e60g-transition.jsonl) separated finishing from disconnecting.** Each of four fresh launches observed one transition from two peers to one by the first boundary. Both ranks agreed. Stock inserted zero turns and the survivor waited up to 5.237 / 5.224 s. The candidate inserted three turns and reduced that to 1.727 / 1.726 s. In all 12 mid-prefill disconnects the abort remained pending at all three boundaries. Both ranks still counted two peers and neither mode yielded. The candidate's median longest gap stayed above 5.2 s in that case.
+
+All 44 trials passed the six-record lookup, the survivor's ordered sequence and four replacement requests. Minimum sampled free VRAM was 286 / 273 MiB. This diagnostic covers a real finish and the limits of cancellation. It does not justify treating a pending abort as a free slot or adopting a new default. The full shared-load checks remain necessary.
+
+## Which pacing decisions deserve another test?
+
+**Why we reopened 896 and prefill-only CPU unpacking.** The numbers below recompute waits from the original streams. The [fresh launches above](#december-19-three-independent-tp2-comparisons) test whether those gains survive longer answers.
+
+| Original control → candidate, ms | Pair 1 | Pair 2 |
+|---|---:|---:|
+| [896 rows, solo prose](#e60d-natural-prompts-896-starts-faster-but-misses-pacing), longest gap | 25.61 → 25.91 | 25.58 → 25.69 |
+| Same prompts, mean wait for the next update | 8.47 → 8.73 | 8.37 → 8.76 |
+| 896–1,023 rows, four clients, longest gap | 202.10 → 160.60 | 196.05 → 161.12 |
+| Active peer during 8,192 + 1,023 arrival, median total time in gaps over 1 s | 4,395 → 2,977 | 4,391 → 2,978 |
+| [CPU unpacking](#e60b-qualification-against-the-shipped-image), short C4 p99 gap | 80.34 → 61.67 | 70.75 → 63.35 |
+| Same short C4 prompts, mean wait for the next update | 16.85 → 16.01 | 16.05 → 16.26 |
+
+At 896, the apparent 32–38% solo prose p95 penalty cost **less than 0.4 ms** at a random instant while streaming. Three of 45 gaps exceeded 25 ms in either candidate run, versus two and one on stock. At four clients, 18/1,080 gaps exceeded 100 ms on each launch, none exceeded 250 ms. But the 16-token replies cannot tell us whether a program finishes correctly. With prefill-only unpacking, short C4 gaps over 75 ms fell from 13 and 4 to zero in 960 events per launch. The inconsistent sustained speeds and startup pressure still matter.
+
+For the first three rows, filter `results/e60d/natural/{stock,low}{1,2}/natural.json` by size, family and width, pooling `requests[].gaps_ms` within each launch. For the fourth, sum whole `peer.gaps_ms` values over 1,000 per 9,215-token trial in `tails.json`, then take the median. For the last two, use only `case=short, width=4` in `results/e60b/qualify/{original,ordered}{1,2}/short.json`. Use nearest-rank percentiles and [E61a's time-weighted wait](../e61/README.md#reproduce-the-join-test). Long-decode summaries retained p95 but not the full gap sequences. The retest must collect those sequences.
+
 ## A shorter worst pause came with more frequent delays
 
 December 17, 2026. Fresh launches in order: [off 1](off1/prefill.json), [on 1](on1/prefill.json), [on 2](on2/prefill.json), [off 2](off2/prefill.json). Each cell shows off → on. Each row per launch takes the median over three prompt sets × fresh, warm edit and evicted edit. These are **two launch pairs**, not 18 independent launches. For each arrival the client pools the streams' gaps from start to finish, including peer startup. TTFT is for the incoming prompt.

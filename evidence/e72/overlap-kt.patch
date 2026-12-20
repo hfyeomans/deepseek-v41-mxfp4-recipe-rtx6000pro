@@ -1,0 +1,17 @@
+--- a/kt_kernel/utils/amx.py
++++ b/kt_kernel/utils/amx.py
+@@ -1016,7 +1016,13 @@
+         t4 = time.time()
+ 
+         self.cpu_infer.submit(self.moe.load_weights_task(physical_to_logical_map_cpu.data_ptr()))
+-        self.cpu_infer.sync()
++        try:
++            stream = torch.cuda.current_stream()
++            self.cpu_infer.sync_with_cuda_stream(stream.cuda_stream)
++            stream.synchronize()
++        finally:
++            # Keep KT's authoritative fence before any source views are freed.
++            self.cpu_infer.sync()
+         t5 = time.time()
+ 
+         del self.gate_weights
