@@ -1,0 +1,55 @@
+Subject: [EXPERIMENT] Allow the same warp router for short and long prefill (after direct.patch)
+
+--- a/flashinfer/experimental/b12x/moe/_shared/routing.py
++++ b/flashinfer/experimental/b12x/moe/_shared/routing.py
+@@ -1436,12 +1436,12 @@
+     def __getattr__(self, name):
+         return getattr(self._triton_kernel, name)
+
+-    def warmup(self, *args, **kwargs):
++    def warmup(self, *args, prefer_warp=False, **kwargs):
+         grid = kwargs.get("grid")
+         num_tokens = int(grid[0]) if isinstance(grid, (tuple, list)) and grid else 0
+         if (
+             len(args) >= 16
+-            and num_tokens >= _CUTE_ROUTE_MIN_TOKENS
++            and (prefer_warp or num_tokens >= _CUTE_ROUTE_MIN_TOKENS)
+             and int(args[15]) == _CUTE_ROUTE_EXPERTS
+             and int(kwargs.get("TOP_K", 0)) == _CUTE_ROUTE_TOP_K
+             and args[0] in (torch.bfloat16, torch.float32)
+--- a/flashinfer/experimental/b12x/moe/fused_moe/_preparation.py
++++ b/flashinfer/experimental/b12x/moe/fused_moe/_preparation.py
+@@ -86,6 +86,7 @@
+     topk_row_stride: int | None = None
+     ids_row_stride: int | None = None
+     weights_row_stride: int | None = None
++    prefer_warp: bool = False
+
+     def query(self):
+         from ._tuning import MoeRouteQuery
+@@ -106,6 +107,7 @@
+             topk_row_stride=self.topk_row_stride or self.top_k,
+             ids_row_stride=self.ids_row_stride or self.top_k,
+             weights_row_stride=self.weights_row_stride or self.top_k,
++            prefer_warp=self.prefer_warp,
+         )
+
+
+@@ -3852,6 +3854,7 @@
+             HAS_CORRECTION_BIAS=query.has_correction_bias,
+             HAS_IMAGE_BIAS=query.has_image_correction_bias,
+             HAS_VALID_TOKENS=query.has_valid_tokens,
++            prefer_warp=query.prefer_warp,
+             USE_PDL=use_pdl,
+             num_warps=4 if block_e <= 512 else 8,
+             grid=(query.num_tokens,),
+--- a/flashinfer/experimental/b12x/moe/fused_moe/_tuning.py
++++ b/flashinfer/experimental/b12x/moe/fused_moe/_tuning.py
+@@ -2804,6 +2804,7 @@
+     ids_row_stride: int
+     weights_row_stride: int
+     has_valid_tokens: bool = False
++    prefer_warp: bool = False
+
+
+ @dataclass(frozen=True, kw_only=True)

@@ -1,0 +1,96 @@
+Subject: [PATCH] Pass request identity through the staged DSpark gather
+
+For hyperflare-recipes 5baddad9 with hyperflare-inference f8be69c0.
+Match PreparedPackedSpeculativeRound's fused gather. The packer needs
+slots, prefix limits and submission flags. Both kernels must use the
+same byte offsets so a disagreement rejects the cohort on every rank.
+
+diff --git a/hyperflare_recipes/recipes/deepseek41/staged.py b/hyperflare_recipes/recipes/deepseek41/staged.py
+--- a/hyperflare_recipes/recipes/deepseek41/staged.py
++++ b/hyperflare_recipes/recipes/deepseek41/staged.py
+@@ -2299,5 +2299,8 @@ class _PackedProposalStage:
+         self.broadcast = packed.broadcast
+         self.send_shape = getattr(packed, "send_shape", None)
++        self.slot_offset = getattr(packed, "slot_offset", 0)
++        self.pl_offset = getattr(packed, "pl_offset", 0)
+         self.sv_offset = getattr(packed, "sv_offset", 0)
++        self.sub_offset = getattr(packed, "sub_offset", 0)
+         self.row_bytes = getattr(packed, "row_bytes", 0)
+         self.layout = layout
+@@ -2365,13 +2368,19 @@ class _PackedProposalStage:
+             torch.library.wrap_triton(_pack_confidence_and_valid_kernel)[(1,)](
+                 confidence,
+                 proposal.active,
++                slots,
++                prefix_lim,
++                submitted,
+                 send,
+                 confidence.stride(0),
+                 B=batch,
+                 D=depth,
++                SLOT_OFFSET=self.slot_offset,
++                PL_OFFSET=self.pl_offset,
+                 SV_OFFSET=self.sv_offset,
++                SUB_OFFSET=self.sub_offset,
+                 BLOCK_B=triton.next_power_of_2(batch),
+                 num_warps=4,
+             )
+             received = self.gather(send.view(torch.bfloat16)).view(torch.uint8)
+             masked_conf = torch.empty((batch, depth), dtype=torch.float32, device=slots.device)
+@@ -2387,7 +2396,10 @@ class _PackedProposalStage:
+                 D=depth,
+                 CAP=cap,
+                 OUT_D=out_d,
++                SLOT_OFFSET=self.slot_offset,
++                PL_OFFSET=self.pl_offset,
+                 SV_OFFSET=self.sv_offset,
++                SUB_OFFSET=self.sub_offset,
+                 ROW_BYTES=self.row_bytes,
+                 WORLD=self.world,
+                 BLOCK_CAP=block_cap,
+diff --git a/tests/recipes/test_deepseek41_dspark_cuda.py b/tests/recipes/test_deepseek41_dspark_cuda.py
+--- a/tests/recipes/test_deepseek41_dspark_cuda.py
++++ b/tests/recipes/test_deepseek41_dspark_cuda.py
+@@ -28,6 +28,42 @@
+                               reason="requires an explicitly assigned CUDA device")
+
+
++def test_staged_proposal_rejects_disagreement_on_live_requests():
++    from hyperflare_recipes.recipes.deepseek41.staged import _PackedProposalStage, _snapshot_proposal_layout
++    from .test_deepseek41_staged import _FakePackedProposalSource, _FakePackedRound, _make_fake_spec_owner
++
++    with torch.device("cuda:0"):
++        owner = _make_fake_spec_owner(max_batch=3)
++        owner.inputs.row_slot_ids[:4] = torch.tensor([2, 0, 3, 1])
++        source = _FakePackedProposalSource(owner, 4, 6, draft_uses_cute=False)
++        packed = _FakePackedRound(source, None)
++        packed.prefix_limits[:4] = torch.tensor([6, 2, 3, 5])
++        packed.fused_gather = packed.fuse_decode_prologue = True
++        packed.send_shape, packed.row_bytes = (5, 32), 32
++        packed.slot_offset, packed.pl_offset = 80, 112
++        packed.sv_offset, packed.sub_offset = 128, 136
++
++        def gather(payload):
++            peer = payload.clone()
++            data = peer.view(torch.uint8).flatten()
++            assert data[80:112].view(torch.int64).tolist() == [2, 0, 3, 1]
++            assert data[112:128].view(torch.int32).tolist() == [6, 2, 3, 5]
++            assert data[136:140].tolist() == [1, 1, 1, 0]
++            if offset is not None:
++                data[offset] ^= 1
++            return torch.cat((payload, payload, peer), dim=1)
++
++        packed.gather = gather
++        stage = _PackedProposalStage(packed, _snapshot_proposal_layout(source))
++        # Mismatch a live slot, live prefix, submission flag, then an unused slot and prefix.
++        for offset in (None, 88, 120, 139, 104, 124):
++            _, submitted, confidence, valid, *_ = stage()
++            assert submitted.tolist() == [True, True, True, False]
++            assert valid[:3].tolist() == [offset in (None, 104, 124)] * 3
++            torch.testing.assert_close(confidence[:3], torch.full((3, 5), 0.9))
++            assert not confidence[3].any()
++
++
+ @torch.no_grad()
+ @pytest.mark.parametrize("functional", [False, True])
+ @pytest.mark.parametrize("rank", [None, 0, 1, 2, 3])

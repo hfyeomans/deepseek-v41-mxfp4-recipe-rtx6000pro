@@ -1,0 +1,54 @@
+Subject: [EXPERIMENT] Rank exact MXFP4 cutoff ties by logical position
+
+For the E69a diagnostic export only, local-inference-lab/flashinfer 4d616af2.
+Limits the change to the buffered final radix pass for ordered MXFP4
+cross-CTA merges. Does not change hierarchical selection or overflow.
+
+--- a/flashinfer/experimental/b12x/attention/dsa_indexer/fused_indexer.py
++++ b/flashinfer/experimental/b12x/attention/dsa_indexer/fused_indexer.py
+@@ -2105,4 +2105,5 @@
+     lr: Int32,
+     threads: cutlass.Constexpr[int] = 1024,
++    logical_ties: cutlass.Constexpr[bool] = False,
+ ):
+     """Exact radix top-k of vin[0:n_total] -> vout[0:topk_static] (single source).
+@@ -2295,9 +2296,28 @@
+                         else:
+                             if Int32(bin) == sub_threshold:
+                                 if cutlass.const_expr(round_idx == 3):
+-                                    old_rem = _smem_xadd(lr, Int32(0), Int32(-1))
+-                                    if old_rem > Int32(0):
+-                                        s_out[topk_static - old_rem] = c_idx
++                                    if cutlass.const_expr(logical_ties):
++                                        # CTAs pack in arrival order. Break exact cutoff ties
++                                        # by logical position, never by packed offset.
++                                        position = Int32(vin_g[c_idx])
++                                        earlier = Int32(0)
++                                        j_tie = Int32(0)
++                                        while j_tie < num_input:
++                                            other = Int32(s_cand1[j_tie])
++                                            other_key = _convert_to_uint32(Float32(vin_v[other]))
++                                            if other_key == key32:
++                                                other_pos = Int32(vin_g[other])
++                                                if (other_pos < position) | (
++                                                    (other_pos == position) & (other < c_idx)
++                                                ):
++                                                    earlier += Int32(1)
++                                            j_tie += Int32(1)
++                                        if earlier < topk:
++                                            s_out[topk_static - topk + earlier] = c_idx
++                                    else:
++                                        old_rem = _smem_xadd(lr, Int32(0), Int32(-1))
++                                        if old_rem > Int32(0):
++                                            s_out[topk_static - old_rem] = c_idx
+                                 else:
+                                     cand_pos = (
+                                         _smem_xadd(ni0, Int32(0), Int32(1))
+@@ -6052,6 +6072,7 @@
+                                         ni1,
+                                         lr,
+                                         threads=self.radix_threads,
++                                        logical_ties=self.mxfp4 and self.ordered_output,
+                                     )
+                                     cute.arch.sync_threads()
+                                     i = Int32(tx)

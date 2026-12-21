@@ -1,0 +1,90 @@
+Subject: Reject temperatures that exhaust FP32 score scaling headroom
+
+Apply after 0003. Keep historical metadata valid. Check effective requests
+before scheduling, including defaults. Reserve half the FP32 exponent range
+for the reciprocal. The signed target-only zero path remains greedy.
+
+diff --git a/helios/src/model.rs b/helios/src/model.rs
+--- a/helios/src/model.rs
++++ b/helios/src/model.rs
+@@ -220,7 +220,7 @@
+
+ impl SamplingRanges {
+     pub fn validate(&self, defaults: &SamplingParameters) -> Result<()> {
+-        defaults.validate()?;
++        defaults.validate_domain()?;
+         if defaults.temperature == 0. {
+             return Err("greedy decoding requires an explicit request".into());
+         }
+@@ -246,8 +246,8 @@
+             presence_penalty,
+             frequency_penalty
+         );
+-        min.validate()?;
+-        max.validate()?;
++        min.validate_domain()?;
++        max.validate_domain()?;
+         Ok(())
+     }
+ }
+@@ -264,6 +264,19 @@
+         ]
+     }
+     pub fn validate(&self) -> Result<()> {
++        // Scores are divided before the maximum is subtracted. Reserve half
++        // the FP32 exponent range for the adjusted logits, half for 1/T.
++        if self.temperature > 0. && self.temperature < f32::MIN_POSITIVE.sqrt() {
++            return Err(crate::Error::admission(
++                crate::AdmissionError::Invalid,
++                "positive temperature is too small for FP32 score scaling (minimum 2^-63)",
++            ));
++        }
++        self.validate_domain()
++    }
++
++    // Loading a core with a tiny lower bound does not select that temperature.
++    fn validate_domain(&self) -> Result<()> {
+         if self.values().iter().any(|value| !value.is_finite())
+             || self.temperature < 0.
+             || !(0. < self.top_p && self.top_p <= 1.)
+diff --git a/helios/src/server/request.rs b/helios/src/server/request.rs
+--- a/helios/src/server/request.rs
++++ b/helios/src/server/request.rs
+@@ -1361,6 +1361,37 @@
+     }
+
+     #[test]
++    fn reject_tiny_positive_temperatures_before_score_scaling() {
++        let defaults = SamplingParameters::default();
++        let ranges = SamplingRanges {
++            temperature: Some(SamplingRange { min: 0., max: 1. }),
++            ..SamplingRanges::default()
++        };
++        let sample = |t: f32| {
++            let body = serde_json::json!({"temperature":t});
++            sampling_parameters(body.as_object().unwrap(), &defaults, &ranges)
++        };
++        let floor = 2.0_f32.powi(-63);
++        for t in [1.2e-38, floor.next_down()] {
++            assert!(sample(t).is_err());
++        }
++        for t in [0., floor, 0.2, 1.] {
++            assert_eq!(sample(t).unwrap().temperature, t);
++        }
++        // A legacy range may have a very small lower bound. Validate the
++        // requested value without refusing the core or its ordinary defaults.
++        let legacy = SamplingRanges {
++            temperature: Some(SamplingRange { min: f32::MIN_POSITIVE, max: 1. }),
++            ..SamplingRanges::default()
++        };
++        let empty = serde_json::Map::new();
++        let effective = sampling_parameters(&empty, &defaults, &legacy).unwrap();
++        assert_eq!(effective.temperature, defaults.temperature);
++        let tiny = serde_json::json!({"temperature":1.2e-38});
++        assert!(sampling_parameters(tiny.as_object().unwrap(), &defaults, &legacy).is_err());
++    }
++
++    #[test]
+     fn sampling_clamps_at_inclusive_model_bounds_before_validation_and_narrowing() {
+         let defaults = SamplingParameters::default();
+         let ranges = SamplingRanges {

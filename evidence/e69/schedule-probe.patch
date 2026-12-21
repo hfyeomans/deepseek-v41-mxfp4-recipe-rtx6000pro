@@ -1,0 +1,45 @@
+Subject: [DIAGNOSTIC ONLY] Replay a prefill schedule with one uncached request in slot zero
+
+--- a/helios/src/scheduler/policy.rs
++++ b/helios/src/scheduler/policy.rs
+@@ -4556,6 +4556,24 @@
+                 candidate.rate = ValueRate::new(candidate.duration_ns, new_value, age_price);
+             }
+         }
++        if candidate.kind.is_prefill() && std::path::Path::new("/probe/widths").exists() {
++            assert_eq!((candidate.batch,candidate.mask,candidate.packed_token_capacity), (1,1,0));
++            let r = self.slots[0].request.as_ref().unwrap();
++            let widths: Vec<(usize,usize)> = serde_json::from_slice(&std::fs::read("/probe/widths").unwrap()).unwrap();
++            let cursor = Self::prefill_cursor(r);
++            let capacity = widths.iter().find(|x| x.0==cursor).unwrap().1;
++            let cut = self.checkpoint_cut(r);
++            let work = self.prefill_work_through(r, capacity, cut);
++            let kind = self.resolve_prefill_kind(r, capacity, work, cut);
++            assert!(work > 0 && self.prefill_catalog(kind).contains(&capacity));
++            candidate.kind = kind;
++            candidate.capacity = capacity;
++            candidate.work = work;
++            candidate.feedback = !kind.pipelines();
++            candidate.cold_seed_prefill = false;
++            candidate.duration_ns = self.costs.prefill_entry(kind,capacity).unwrap().map_or(0, |p| p.predict(work, r.scheduled_consumed));
++            origin = if candidate.duration_ns == 0 {PlanOrigin::Discovery} else {PlanOrigin::Ordinary};
++        }
+         let plan = self.materialize(candidate, log_scale, origin);
+         // A winning operation that requires an empty queue drains the queue instead
+         // of yielding to lower-value work that would keep its execution window occupied.
+--- a/helios/src/server/runtime.rs
++++ b/helios/src/server/runtime.rs
+@@ -5950,6 +5950,13 @@
+             return Err("executor refused a reserved scheduler submission".into());
+         }
+         observe_submission(self.metrics, &self.scheduler, step, executor.outstanding())?;
++        if step.kind.is_prefill() {
++            for lane in &step.lanes {
++                eprintln!("E69A {} {} {} {} {} {} {}", fence.0, executor.manifest().graphs[graph].name,
++                          step.token_capacity, lane.request.slot, lane.request.generation,
++                          lane.start_position, lane.tokens);
++            }
++        }
+         if step.kind.is_text_forward()
+             || matches!(step.kind, GraphKind::Vision | GraphKind::AudioEncode)
+         {

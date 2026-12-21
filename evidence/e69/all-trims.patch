@@ -1,0 +1,62 @@
+--- a/flashinfer/experimental/b12x/attention/dsa_indexer/_mxfp4_preparation.py
++++ b/flashinfer/experimental/b12x/attention/dsa_indexer/_mxfp4_preparation.py
+@@ -1121,7 +1121,8 @@
+     pointers = tuple(
+         make_ptr(d, 256, cute.AddressSpace.gmem, assumed_align=1) for d in dtypes
+     )
+-    base_key = (query.num_q_heads, query.page_size, ctas, q_tile, bool(use_pdl))
++    # Local and merge trims must agree on the tie order before discarding IDs.
++    base_key = (query.num_q_heads, query.page_size, ctas, q_tile, bool(use_pdl), "logical_cutoff_v2")
+     local_spec_key = (
+         *base_key,
+         int(min_keys_per_cta),
+@@ -1140,7 +1141,6 @@
+         bool(ballot_emit),
+         bool(prefilter),
+         ("w26_p1", int(obj.p1_splits_active)),
+-        "e69a_logical_cutoff_v1",
+     )
+     local = b12x_compile(
+         obj.local,
+--- a/flashinfer/experimental/b12x/attention/dsa_indexer/hierarchical_fused.py
++++ b/flashinfer/experimental/b12x/attention/dsa_indexer/hierarchical_fused.py
+@@ -2887,6 +2887,7 @@
+                                             threads=self.threads,
+                                             hist_u16=True,
+                                             slots_u16=True,
++                                            tie_ids=carry_idx,
+                                         )
+                                         if tx == Int32(0):
+                                             _smem_st_i32(
+@@ -3010,6 +3011,7 @@
+                                         threads=self.threads,
+                                         hist_u16=True,
+                                         slots_u16=True,
++                                        tie_ids=carry_idx,
+                                     )
+                                     if tx == Int32(0):
+                                         _smem_st_i32(
+@@ -3049,6 +3051,7 @@
+                             threads=self.threads,
+                             hist_u16=True,
+                             slots_u16=True,
++                            tie_ids=carry_idx,
+                         )
+                     if cutlass.const_expr(self.ctas > 1):
+                         pbase = (
+@@ -3201,6 +3204,7 @@
+                                     out_slots,
+                                     scalars,
+                                     threads=1024,
++                                    tie_ids=carry_idx,
+                                 )
+                                 if tx == Int32(0):
+                                     _smem_st_i32(scalars_addr, Int32(4), on)
+@@ -3246,6 +3250,7 @@
+                                 out_slots,
+                                 scalars,
+                                 threads=1024,
++                                tie_ids=carry_idx,
+                             )
+                             if tx == Int32(0):
+                                 _smem_st_i32(scalars_addr, Int32(4), on)

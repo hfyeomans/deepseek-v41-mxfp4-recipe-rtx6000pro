@@ -9,6 +9,8 @@ for f in "$ROOT"/evidence/*.json; do python3 -m json.tool "$f" >/dev/null; done
 python3 "$ROOT/scripts/test-checkpoint-budget.py"
 python3 "$ROOT/scripts/test-feasibility-calc.py"
 python3 "$ROOT/scripts/test-openai-client.py"
+python3 "$ROOT/scripts/tests/test_humaneval.py"
+python3 "$ROOT/scripts/tests/test_gsm8k.py"
 python3 "$ROOT/scripts/tests/test_wait_ready.py"
 python3 "$ROOT/scripts/tests/test_disconnect_abort.py"
 python3 "$ROOT/scripts/tests/test_packed_engram.py"

@@ -176,6 +176,95 @@ def test_explicit_tp_pair() -> None:
         assert p.returncode == 2 and "TP_GPU_IDS" in p.stderr, (bad, p.stderr)
 
 
+def test_explicit_recipe_preview() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        key = Path(tmp) / "key file"
+        key.write_text("keep-this-key-out-of-docker\n")
+        env = dict(HOME=tmp, API_KEY_FILE=str(key), PORT="8721", SERVED_MODEL_NAME="local")
+        old = launcher(["--print"], **env)
+        for recipe, engine, ids in [("tp2", "sglang", "0,1"), ("tp3", "hyperflare", "0,1,2")]:
+            result = launcher([recipe, "--wait", "--print"], **env)
+            assert result.returncode == 0, result
+            summary, command = result.stdout.splitlines()
+            assert all(field in summary for field in (f"engine={engine}", f"tp_gpu_ids={ids} ", "slots=4",
+                       "8108c1f477ea07125394e8be834696f6f9b13cfe", "http://127.0.0.1:8721", "local")), summary
+            assert key.read_text().strip() not in result.stdout + result.stderr
+            args = shlex.split(command)
+            assert args[args.index("--gpus") + 1] == f'"device={ids}"'
+            assert f"{key}:/run/secrets/api-key:ro" in args
+            if recipe == "tp2":
+                assert command == old.stdout.splitlines()[1] and "context=262144" in summary
+            else:
+                assert "context=1048576" in summary and "sglang" not in command
+                assert "--offline" in args and "--verify-weights" in args and "--no-advertise" in args
+                assert "--dangerously-approve-key" not in args and "--pull" in args
+                for flag, value in {"--pull": "never", "--port": "8721", "--host": "127.0.0.1",
+                                    "--api-key-file": "/run/secrets/api-key", "--served-model-name": "local",
+                                    "--max-concurrency": "4", "--kv-cache-limit": "1114112", "--kv-cache-extend": "off",
+                                    "--embedding-table-storage": "hybrid", "--embedding-table-cache-size": "112G"}.items():
+                    assert args[args.index(flag) + 1] == value, command
+        assert list(Path(tmp).iterdir()) == [key], "preview must not install or start anything"
+
+
+def test_tp3_does_not_fall_back_or_accept_tp2_settings() -> None:
+    for choice in (["tp4"], ["tp3", "tp2"], ["tp3", "tp3"]):
+        assert launcher([*choice, "--print"]).returncode == 2
+    for name, value in (("TP_GPU_IDS", "0,1"), ("PROFILE", "adaptive"), ("SNAPSHOT", "other"),
+                        ("EXTRA_SERVER_ARGS", "--no-verify"), ("KT_MAX_DEFERRED", "3"), ("DSPARK", "1"),
+                        ("CONTEXT_LENGTH", "262144"), ("ENGRAM_PACKED_DIR", "/missing"), ("TP3_DIRR", "/wrong"),
+                        ("BIND_ADDRESS", "0.0.0.0"), ("PORT", "70000"), ("API_KEY_FILE", "/missing")):
+        p = launcher(["tp3", "--print"], **{name: value})
+        assert p.returncode == 2 and name in p.stderr, (name, p)
+    with tempfile.TemporaryDirectory() as tmp:
+        result = launcher(["tp3"], HOME=tmp, PORT="8789")
+        assert result.returncode and "install" in result.stderr and not list(Path(tmp).iterdir()), result
+
+
+def test_tp3_install_requires_the_signed_resident_target_and_unchanged_files() -> None:
+    import json
+    import tp3
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        cfg = sc.resolve({"HOME": tmp}, recipe="tp3")
+        src = root / "model.safetensors"
+        data = root / "weights/layer.safetensors"
+        data.parent.mkdir()
+        for f in (src, data, root / "flare", root / "approved.toml", root / "seccomp.json"):
+            f.write_bytes(b"demo")
+            f.chmod(0o555 if f.name == "flare" else 0o444)
+        meta = {"model": {"model_id": "deepseek-ai/DeepSeek-V4.1-Flash-1214", "max_active": 4,
+                          "prefill_chunk_size": 3840, "max_sequence_tokens": 1048576},
+                "preparation": {"checkpoint_revision": "8108c1f477ea07125394e8be834696f6f9b13cfe"},
+                "core": {"core_id": "a" * 64, "signatures_verified": True, "tensor_parallel": 3,
+                         "companions": [{"name": "weights/layer.safetensors", "bytes": 4}]},
+                "speculation": {"widths": []}, "sampling_defaults": {"ranges": {"temperature": {"min": 0, "max": 1}}},
+                "ranks": [{"rank": i, "architecture": [12, 0], "async_transfers": [], "external_extents": [],
+                           "device_pools": []} for i in range(3)]}
+        for section, key, wrong in [("core", "signatures_verified", False), ("speculation", "widths", [5]),
+                                    ("preparation", "checkpoint_revision", "other"), ("model", "max_active", 1)]:
+            change = json.loads(json.dumps(meta))
+            change[section][key] = wrong
+            try:
+                tp3.validate(change, cfg)
+            except ValueError:
+                continue
+            raise AssertionError(f"accepted wrong {key}")
+        tp3.validate(meta, cfg)
+        target = Path(cfg["TP3_DIR"])
+        tp3.stage(target, src, root / "flare", root / "approved.toml", root / "seccomp.json", "sha256:" + "b" * 64, meta)
+        assert (target / "model/weights/layer.safetensors").samefile(data)
+        assert tp3.installation(target)["core_id"] == "a" * 64
+        for path in ("flare", "model/weights/layer.safetensors"):
+            file = target / path
+            file.rename(file.with_suffix(".old"))
+            file.write_bytes(b"bad!" if path == "flare" else b"short")
+            fail = launcher(["tp3"], HOME=tmp)
+            assert fail.returncode and path in fail.stderr, fail
+            file.unlink()
+            file.with_suffix(".old").rename(file)
+
+
 def test_hub_shared_blobs_are_visible_only_for_selected_snapshot() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         hub = Path(tmp) / "test hub"
@@ -278,6 +367,12 @@ def test_bind_and_key() -> None:
         # the client reads the same file to the same key
         import openai_client
         assert openai_client.read_api_key(str(one)) == "sk-test-token"
+        # A stale overlay can accept file authentication but print the resolved credential.
+        (Path(tmp) / "python/sglang/srt").mkdir(parents=True)
+        old = launcher(["tp2", "--print"], OVERLAY_DIR=tmp, API_KEY_FILE=str(one))
+        assert old.returncode == 2 and "0068" in old.stderr and "0069" in old.stderr, old.stderr
+        assert "sk-test-token" not in old.stdout + old.stderr
+        assert launcher(["tp2", "--print"], OVERLAY_DIR=tmp).returncode == 0
 
 
 def test_endpoint_defaults() -> None:

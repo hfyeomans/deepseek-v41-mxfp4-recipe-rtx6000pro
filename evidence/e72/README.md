@@ -1,5 +1,7 @@
 # E72: startup through first use
 
+For Hyperflare on three GPUs, see [TP3 verification and warmup](tp3.md). The serial loader and long prime below apply to SGLang on two GPUs.
+
 **Serial loading saved 59.4 and 75.3 seconds through the first correct answer in opposite launch orders.** Both loaders used 32 load workers per rank. Serial describes how SGLang opens the shards. It did not eliminate the four-stream slowdown during Linux memory compaction. Both TP2 profiles now use serial loading. Set `SERIAL_SHARD_LOAD=0` to restore the buffered reader.
 
 ## TP2 freeze

@@ -1,0 +1,18 @@
+Subject: [PATCH] Allow up to 16 workers for stored payload verification
+
+For the experimental TP3 build of hyperflare-inference f8be69c0 only.
+This changes the cap for every model using this binary. The available
+CPU count and the number of payloads still bound the worker count.
+
+diff --git a/helios/src/core/reader.rs b/helios/src/core/reader.rs
+--- a/helios/src/core/reader.rs
++++ b/helios/src/core/reader.rs
+@@ -387,7 +387,7 @@
+     }
+ }
+
+-const MAX_VERIFY_WORKERS: usize = 8;
++const MAX_VERIFY_WORKERS: usize = 16;
+
+ fn verification_workers(payloads: usize) -> usize {
+     std::thread::available_parallelism()

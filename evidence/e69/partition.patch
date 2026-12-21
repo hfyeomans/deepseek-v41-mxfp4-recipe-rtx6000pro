@@ -1,0 +1,131 @@
+Subject: [EXPERIMENT] Resolve ties when merging dense attention partitions
+
+Diagnostic for local-inference-lab/flashinfer 4d616af2 after ordered.patch,
+hierarchical.patch, dense.patch and late.patch. Reuse the dense selector's
+staged ties with the merge's full-width logical IDs. This does not change
+local scoring, the fast two-way merge or the separate split reduction.
+
+--- a/flashinfer/experimental/b12x/attention/dsa_indexer/mxfp4.py
++++ b/flashinfer/experimental/b12x/attention/dsa_indexer/mxfp4.py
+@@ -2600,8 +2600,11 @@
+
+
+ @cute.jit
+-def _carry_id(lo, hi, index: Int64) -> Uint32:
+-    return (Uint32(hi[index]) << Uint32(16)) | (Uint32(lo[index]) >> Uint32(16))
++def _carry_id(lo, hi, ids, index: Int64) -> Uint32:
++    if cutlass.const_expr(ids is not None):
++        return Uint32(ids[index])
++    else:
++        return (Uint32(hi[index]) << Uint32(16)) | (Uint32(lo[index]) >> Uint32(16))
+
+
+ @cute.jit
+@@ -2813,14 +2816,15 @@
+             record_total=False,
+             hist_u16=hist_u16,
+         )
+-        if cutlass.const_expr(carry_hi is not None):
++        stage_ties = cutlass.const_expr(carry_hi is not None or (tie_ids is not None and slots_u16))
++        if cutlass.const_expr(stage_ties):
+             if tx == Int32(0):
+                 _smem_st_i32(scalars_addr, Int32(3), Int32(0))
+         cute.arch.sync_threads()
+
+         pivot_lo = _smem_ld_i32(scalars_addr, Int32(1))
+         cutoff_key = (Uint32(pivot_hi) << Uint32(8)) | Uint32(pivot_lo)
+-        if cutlass.const_expr(carry_hi is not None):
++        if cutlass.const_expr(stage_ties):
+             tied = Int32(hist[pivot_lo])
+             keep = _smem_ld_i32(scalars_addr, Int32(2))
+         # Round 2 warp-aggregated emit (lo > pivot_lo and exact tie count).
+@@ -2860,7 +2864,7 @@
+                         out_slots[pos] = Uint16(i)
+                     else:
+                         out_slots[pos] = i
+-            if cutlass.const_expr(tie_ids is not None):
++            if cutlass.const_expr(tie_ids is not None and not slots_u16):
+                 # Layer 20 merges a bounded carry in arrival order. Keep the
+                 # smallest logical positions at the final BF16 cutoff instead.
+                 if acc_eq:
+@@ -2876,7 +2880,7 @@
+                         j += Int32(1)
+                     if rem_slot > Int32(0):
+                         out_slots[Int32(topk) - rem_slot] = i
+-            elif cutlass.const_expr(carry_hi is not None):
++            elif cutlass.const_expr(stage_ties):
+                 # The histogram's upper banks are free after the low-byte pivot.
+                 # Arrival order can group ties but must not choose the winners.
+                 if acc_eq:
+@@ -2888,14 +2892,14 @@
+                             hist[Int32(256) + slot] = Uint16(i)
+                     else:
+                         # More tied IDs than staging slots: rank against the carry.
+-                        pos_id = _carry_id(vals_u16, carry_hi, base_offset + Int64(i))
++                        pos_id = _carry_id(vals_u16, carry_hi, tie_ids, base_offset + Int64(i))
+                         rank = Int32(0)
+                         j = Int32(0)
+                         while j < n_total:
+                             p = base_offset + Int64(j)
+                             score = Uint32(vals_u16[p]) & Uint32(0xFFFF)
+                             if _bf16_bits_to_ordered(score) == cutoff_key:
+-                                if _carry_id(vals_u16, carry_hi, p) < pos_id:
++                                if _carry_id(vals_u16, carry_hi, tie_ids, p) < pos_id:
+                                     rank += Int32(1)
+                             j += Int32(1)
+                         if rank < keep:
+@@ -2916,16 +2920,16 @@
+                             out_slots[Int32(topk) - rem_slot] = i
+             base += Int32(threads)
+         cute.arch.sync_threads()
+-        if cutlass.const_expr(carry_hi is not None):
++        if cutlass.const_expr(stage_ties):
+             if (tied > keep) & (tied <= Int32(512)):
+                 if tx < tied:
+                     src = Int32(hist[Int32(256) + tx])
+-                    pos_id = _carry_id(vals_u16, carry_hi, base_offset + Int64(src))
++                    pos_id = _carry_id(vals_u16, carry_hi, tie_ids, base_offset + Int64(src))
+                     rank = Int32(0)
+                     j = Int32(0)
+                     while j < tied:
+                         other = Int32(hist[Int32(256) + j])
+-                        if _carry_id(vals_u16, carry_hi, base_offset + Int64(other)) < pos_id:
++                        if _carry_id(vals_u16, carry_hi, tie_ids, base_offset + Int64(other)) < pos_id:
+                             rank += Int32(1)
+                         j += Int32(1)
+                     if rank < keep:
+@@ -7089,6 +7093,7 @@
+                                 threads=1024,
+                                 hist_u16=True,
+                                 slots_u16=True,
++                                tie_ids=carry_idx,
+                             )
+                             if tx == Int32(0):
+                                 _smem_st_i32(scalars_addr, Int32(4), on)
+@@ -7134,6 +7139,7 @@
+                             threads=1024,
+                             hist_u16=True,
+                             slots_u16=True,
++                            tie_ids=carry_idx,
+                         )
+                         if tx == Int32(0):
+                             _smem_st_i32(scalars_addr, Int32(4), on)
+@@ -7192,6 +7198,7 @@
+                 threads=1024,
+                 hist_u16=True,
+                 slots_u16=True,
++                tie_ids=carry_idx,
+             )
+         return on
+
+--- a/flashinfer/experimental/b12x/attention/dsa_indexer/_mxfp4_preparation.py
++++ b/flashinfer/experimental/b12x/attention/dsa_indexer/_mxfp4_preparation.py
+@@ -1046,7 +1046,7 @@
+             Int32(query.max_q_rows),
+             current_cuda_stream(),
+             compile_spec=KernelCompileSpec.from_key(
+-                "attention.indexer.mxfp4_multiquery_merge", 14, merge_spec_key
++                "attention.indexer.mxfp4_multiquery_merge", 15, (*merge_spec_key, "logical_partitions_v2")
+             ),
+         )
+     return local, merge

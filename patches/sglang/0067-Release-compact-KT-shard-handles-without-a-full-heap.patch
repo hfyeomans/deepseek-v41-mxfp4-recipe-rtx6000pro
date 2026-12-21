@@ -1,7 +1,7 @@
 From f4a1410a8520387c44f0836256b40e709f4ac20b Mon Sep 17 00:00:00 2001
 From: hank <hank@localhost>
 Date: Sat, 19 Dec 2026 17:33:47 -0500
-Subject: [PATCH 67/67] Release compact KT shard handles without a full heap
+Subject: [PATCH 67/69] Release compact KT shard handles without a full heap
  scan per layer
 
 KT copies the weights synchronously. Dropping the last tensor view releases its mapping. Preserve the final native collection and the graph capture collection. In E72c only the two Engram shards remained mapped after each of 160 layer loads.

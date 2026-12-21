@@ -39,7 +39,8 @@ class WaitReadyTest(unittest.TestCase):
             step("models", url, timeout)
             return {"data": [{"id": model} for model in models]}
 
-        def chat(url, model, messages, *, max_tokens, timeout):
+        def chat(url, model, messages, *, max_tokens, timeout, extra=None):
+            self.extra = extra
             step("chat", url, model, max_tokens, timeout, len(messages[0]["content"].split()))
             result = next(responses)
             if isinstance(result, Exception):
@@ -67,6 +68,16 @@ class WaitReadyTest(unittest.TestCase):
         self.out, self.err = out.getvalue(), err.getvalue()
         self.steps = [e[0] for e in self.events]
         return status
+
+    def test_tp3_requires_a_correct_stream_without_tp2_cache_work(self):
+        self.assertEqual(self.probe("--recipe", "tp3", "--strict", replies=[reply(" READY\n")]), 0)
+        self.assertEqual(self.extra, {"chat_template_kwargs": {"enable_thinking": False}})
+        self.assertEqual(self.steps, ["models", "chat"])
+        self.assertIn("ready:", self.out)
+        for bad in [reply("other"), reply("READY", finish="length"), reply("READY", finish=None)]:
+            self.assertNotEqual(self.probe("--recipe", "tp3", "--strict", replies=[bad], running=False), 0)
+            self.assertNotIn("ready:", self.out)
+            self.assertNotIn("drop", self.steps)
 
     def test_strict_overrides_and_remaining_budget(self):
         url = "http://override"

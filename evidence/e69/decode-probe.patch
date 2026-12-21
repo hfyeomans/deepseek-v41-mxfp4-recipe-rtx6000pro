@@ -1,0 +1,19 @@
+Subject: [DIAGNOSTIC ONLY] Record actual prefill and decode submissions (after inference 0003)
+
+--- a/helios/src/server/runtime.rs
++++ b/helios/src/server/runtime.rs
+@@ -5950,6 +5950,14 @@
+             return Err("executor refused a reserved scheduler submission".into());
+         }
+         observe_submission(self.metrics, &self.scheduler, step, executor.outstanding())?;
++        if step.kind.is_prefill() || step.kind == GraphKind::Decode {
++            let tag = if step.kind.is_prefill() { "E69A" } else { "E69D" };
++            for lane in &step.lanes {
++                eprintln!("{tag} {} {} {} {} {} {} {}", fence.0, executor.manifest().graphs[graph].name,
++                          step.token_capacity, lane.request.slot, lane.request.generation,
++                          lane.start_position, lane.tokens);
++            }
++        }
+         if step.kind.is_text_forward()
+             || matches!(step.kind, GraphKind::Vision | GraphKind::AudioEncode)
+         {

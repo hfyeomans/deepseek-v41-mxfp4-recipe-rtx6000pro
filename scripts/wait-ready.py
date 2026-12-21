@@ -140,6 +140,8 @@ def warn_pool_cap(container: str) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--recipe", choices=("tp2", "tp3"), default="tp2",
+                    help="TP3 checks a short exact stream; only TP2 needs shard cleanup and a long prime")
     ap.add_argument("--url", default=None, help="default: the port serve_config.py resolves from this environment")
     ap.add_argument("--model", default=None, help="default: SERVED_MODEL_NAME in strict mode, otherwise first from /v1/models")
     ap.add_argument("--strict", action="store_true", help="require the configured model, shard cleanup and a successful "
@@ -162,7 +164,7 @@ def main() -> int:
     cfg: dict = {}
     if args.url is None or args.container is None or not args.keep_shard_cache:
         try:
-            cfg = serve_config.resolve(dict(os.environ))
+            cfg = serve_config.resolve(dict(os.environ), recipe=args.recipe)
             ep = dict(line.split("=", 1) for line in serve_config.endpoint_lines(cfg))
         except serve_config.ConfigError as exc:
             if args.strict or args.url is None or args.container is None:
@@ -207,8 +209,12 @@ def wait(args: argparse.Namespace, cfg: dict, deadline: float) -> int:
             model = args.model or models[0]["id"]
             if args.strict and not any(m["id"] == model for m in models):
                 raise ValueError(f"model {model!r} not listed at {args.url}")
+            extra = {"chat_template_kwargs": {"enable_thinking": False}} if args.recipe == "tp3" else None
             r = chat_stream(args.url, model, [{"role": "user", "content": "Reply with the single word READY."}],
-                            max_tokens=8, timeout=min(120, remaining(deadline)))
+                            max_tokens=8, timeout=min(120, remaining(deadline)), extra=extra)
+            if args.recipe == "tp3" and (r.text.strip() != "READY" or r.finish_reason != "stop"):
+                print(f"FAIL expected a complete READY reply, got {r.text!r} ({r.finish_reason})", file=sys.stderr)
+                return 1
             if args.strict:
                 require_completion(r)
             if r.text.strip():
@@ -234,6 +240,9 @@ def wait(args: argparse.Namespace, cfg: dict, deadline: float) -> int:
     # Keep these one-shot steps outside the retry loop, even if the prime fails.
     remaining(deadline)
     ready = f"ready: model={model} ttft={r.ttft_s:.2f}s reply={r.text.strip()!r}"
+    if args.recipe == "tp3":
+        print(ready)
+        return 0
     if not args.strict:
         print(ready)
     warn_pool_cap(args.container)

@@ -175,7 +175,12 @@ def pressure() -> dict:
 
 def engram_residency(cfg: dict) -> list[dict]:
     """Measure the files actually used for row gathers, including pre-E55f manifests."""
-    if cfg.get("ENGRAM_PACKED_DIR"):
+    if "TP3_DIR" in cfg:
+        directory = Path(cfg["TP3_DIR"]) / "model/deployments/gb202-tp3"
+        paths = sorted(directory.glob("engram-*-shard-*.safetensors"))
+        if not paths:
+            raise FileNotFoundError(f"no Engram tables in {directory}")
+    elif cfg.get("ENGRAM_PACKED_DIR"):
         paths = [Path(_untilde(cfg["ENGRAM_PACKED_DIR"])) / (s + ".packed") for s in ENGRAM_SHARDS]
     else:
         snap = Path(_untilde(cfg["HF_MODEL_DIR"])) / "snapshots" / cfg["SNAPSHOT"]
@@ -200,7 +205,7 @@ DEFAULT_COLLECTORS: dict[str, Callable[..., Any]] = {
 }
 
 
-def collect(env: dict[str, str], *, container: str | None = None, collectors: dict | None = None,
+def collect(env: dict[str, str], *, container: str | None = None, collectors: dict | None = None, recipe: str = "tp2",
             now: Callable[[], float] = time.time, recipe_dir: Path | None = None) -> dict:
     """Build an unhashed manifest from the environment the launcher ran with. Never raises for a
     collector failure: the field is null and `errors` names it."""
@@ -214,15 +219,20 @@ def collect(env: dict[str, str], *, container: str | None = None, collectors: di
             errors.append(f"{name}: {type(e).__name__}: {str(e).strip()[:200]}")
             return None
 
-    resolved = serve_config.resolve(env)
+    resolved = serve_config.resolve(env, recipe=recipe)
     selected = resolved["TP_GPU_IDS"].split(",")
-    config = {k.name: resolved[k.name] for k in serve_config.REGISTRY if not k.removed and k.sink != serve_config.GUARD}
-    recipe = recipe_dir or HERE.parent
+    if recipe == "tp3":
+        import tp3
+        bundle = tp3.installation(Path(resolved["TP3_DIR"]), preview=True)
+        resolved["IMAGE"] = bundle["image"]
+        config = {k: v for k, v in resolved.items() if k != "DRY_RUN"}
+    else:
+        config = {k.name: resolved[k.name] for k in serve_config.REGISTRY if not k.removed and k.sink != serve_config.GUARD}
     m = {
         "schema": SCHEMA,
         "written_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now())),
-        "recipe": attempt("recipe", lambda: git_state_with(c, recipe)),
-        "overlay": attempt("overlay", lambda: git_state_with(c, Path(resolved["OVERLAY_DIR"]))),
+        "recipe": attempt("recipe", lambda: git_state_with(c, recipe_dir or HERE.parent)),
+        "overlay": None if recipe == "tp3" else attempt("overlay", lambda: git_state_with(c, Path(resolved["OVERLAY_DIR"]))),
         "image": {"tag": resolved["IMAGE"], "id": attempt("image", lambda: c["docker_image_id"](resolved["IMAGE"]))},
         "container": attempt("container", lambda: c["docker_container"](container)) if container else None,
         "config": config,
@@ -239,6 +249,8 @@ def collect(env: dict[str, str], *, container: str | None = None, collectors: di
         },
         "errors": errors,
     }
+    if recipe == "tp3":
+        m["hyperflare"] = bundle
     return _tilde(m, env.get("HOME"))  # one pass over everything: no collector may leak an account name
 
 
@@ -440,10 +452,14 @@ def summary(m: dict) -> str:
     eng = (m.get("box") or {}).get("engram_residency") or []
     mi = (m.get("box") or {}).get("meminfo") or {}
     hs = (m.get("bios") or {}).get("hsmp") or {}
+    if "hyperflare" in m:
+        bundle = m["hyperflare"]
+        engine = f"core {bundle['core_id'][:12]}  flare {bundle['sha256']['flare'][:12]}"
+    else:
+        engine = f"overlay {ov.get('short')}{'+dirty' if ov.get('dirty') else ''} ({ov.get('branch')})"
     lines = [
         f"manifest {m.get('content_hash', '')[:12]} written {m.get('written_utc')}",
-        f"recipe {rec.get('short')}{'+dirty' if rec.get('dirty') else ''}  overlay {ov.get('short')}"
-        f"{'+dirty' if ov.get('dirty') else ''} ({ov.get('branch')})  image {(m.get('image') or {}).get('tag')} "
+        f"recipe {rec.get('short')}{'+dirty' if rec.get('dirty') else ''}  {engine}  image {(m.get('image') or {}).get('tag')} "
         f"{((m.get('image') or {}).get('id') or '')[:19]}",
         f"container {ct.get('name')} {str(ct.get('id') or '')[:12]}",
         m.get("resolved_line", ""),
@@ -451,7 +467,7 @@ def summary(m: dict) -> str:
         f"gpus {[g.get('power_limit_w') for g in (m.get('gpus') or [])]} W  kernel {m.get('kernel')}",
         f"box: free {mi.get('MemFree', 0) // 1048576} GB avail {mi.get('MemAvailable', 0) // 1048576} GB "
         f"inactive(file) {mi.get('Inactive(file)', 0) // 1048576} GB swap used {mi.get('SwapUsed', 0) // 1024} MB; "
-        f"engram resident " + ", ".join(f"{e['shard'][6:11]} {e['resident_pct']} %" for e in eng),
+        f"engram resident " + ", ".join(f"{e['shard'].removesuffix('.safetensors') if 'hyperflare' in m else e['shard'][6:11]} {e['resident_pct']} %" for e in eng),
     ]
     if m.get("errors"):
         lines.append("errors: " + "; ".join(m["errors"]))
@@ -464,17 +480,19 @@ def main(argv: list[str]) -> int:
         return 0
     cmd, rest = argv[0], argv[1:]
     if cmd == "write":
-        container, out_dir = None, None
+        container, out_dir, recipe = None, None, "tp2"
         it = iter(rest)
         for a in it:
             if a == "--container":
                 container = next(it)
+            elif a == "--recipe":
+                recipe = next(it)
             elif a == "--out-dir":
                 out_dir = Path(next(it))
             else:
                 print(f"unknown argument {a}", file=sys.stderr)
                 return 2
-        m = collect(dict(os.environ), container=container)
+        m = collect(dict(os.environ), container=container, recipe=recipe)
         path = write(m, out_dir or manifest_dir(), container)
         print(_tilde(str(path), os.environ.get("HOME")))  # launch.txt is captured into evidence; no account name
         for e in m["errors"]:

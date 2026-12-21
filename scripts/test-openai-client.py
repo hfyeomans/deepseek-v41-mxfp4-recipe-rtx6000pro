@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import runpy
+import socket
+import struct
 import sys
 import threading
 import time
@@ -85,6 +87,29 @@ def test_decode_gaps_exclude_ttft_and_usage():
     assert row["p95_stream_gap_ms"] == 500
 
 
+def test_tp3_first_packet_is_neither_first_read_nor_first_text():
+    # The kernel received headers before the client ran. The first event only sets the role.
+    times = [ms * 1_000_000 for ms in (1000, 1009, 1009, 1025, 1038, 1040)]
+    with patch("http.client.HTTPConnection") as http, patch("time.perf_counter_ns", side_effect=times), \
+            patch("time.time_ns", side_effect=[12_000_000_000, 12_009_000_000]):
+        bench = runpy.run_path(str(Path(__file__).with_name("bench-tp3-stream.py")))
+        conn = http.return_value
+        cmsg = (socket.SOL_SOCKET, bench["SO_TIMESTAMPNS_NEW"], struct.pack("=qq", 12, 2_000_000))
+        conn.sock.recvmsg.return_value = (b"H", [cmsg], 0, None)
+        response = conn.getresponse.return_value.__enter__.return_value
+        response.status = 200
+        response.headers.get_content_type.return_value = "text/event-stream"
+        response.__iter__.return_value = [
+            b'data: {"choices":[{"delta":{"role":"assistant","content":""}}]}\n',
+            b'data: {"choices":[{"delta":{"content":"yes"},"finish_reason":"length"}],'
+            b'"usage":{"completion_tokens":1,"prompt_tokens":12}}\n',
+            b'data: [DONE]\n',
+        ]
+        row, = bench["wave"](["Ready?"], 1, 0, "test", 0)
+    assert [row[k] for k in ("packet_ms", "http_ms", "sse_ms", "ttft_ms")] == [2, 9, 25, 38]
+    assert not row["first_event_has_content"] and row["updates"] == 1
+
+
 def test_api_key_file_sets_bearer_on_every_request():
     """T3.35: a serve launched with API_KEY_FILE answers 401 to bare calls, so the evidence
     scripts must send the file's token (whitespace-stripped); a literal API_KEY wins over the
@@ -126,6 +151,7 @@ def test_decode_tps_uses_usage_and_excludes_ttft():
 
 if __name__ == "__main__":
     for fn in (test_stream_parsing_and_request_shape, test_api_key_file_sets_bearer_on_every_request,
-               test_decode_tps_uses_usage_and_excludes_ttft, test_decode_gaps_exclude_ttft_and_usage):
+               test_decode_tps_uses_usage_and_excludes_ttft, test_decode_gaps_exclude_ttft_and_usage,
+               test_tp3_first_packet_is_neither_first_read_nor_first_text):
         fn()
         print(f"ok {fn.__name__}")

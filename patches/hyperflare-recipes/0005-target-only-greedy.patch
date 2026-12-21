@@ -1,0 +1,26 @@
+Subject: [EXPERIMENT] Sign a 0 to 1 range for non-speculative Flash-1214
+
+For hyperflare-recipes 5baddad9 after 0001 through 0003, with the greedy
+runtime patch. Do not use with a stock exporter or a speculative core.
+
+diff --git a/hyperflare_recipes/recipes/deepseek41/recipe.py b/hyperflare_recipes/recipes/deepseek41/recipe.py
+--- a/hyperflare_recipes/recipes/deepseek41/recipe.py
++++ b/hyperflare_recipes/recipes/deepseek41/recipe.py
+@@ -413,6 +413,8 @@
+
+     def validate(self, context: ParameterContext) -> None:
+         super().validate(context)
++        if self.speculation is not None:
++            raise UsageError("the greedy experiment requires --no-mtp")
+         if _is_exl3_checkpoint(context.checkpoint):
+             # Reject multi-GPU selections that include any SM103 device. Single-GPU probes from
+             # Ignition automatic selection are disqualified via adjust_headroom_bytes so mixed
+@@ -926,7 +928,7 @@
+     # Repetition-penalty bounds enable measured use over prompt + output, matching vLLM/HF semantics.
+     sampling_defaults=SamplingDefaults(
+         temperature=1., top_p=1., top_k=-1,
+-        ranges={"repetition_penalty": SamplingRange(1., 1.1)},
++        ranges={"temperature": SamplingRange(0., 1.), "repetition_penalty": SamplingRange(1., 1.1)},
+     ),
+     checkpoints=(
+         Checkpoint(

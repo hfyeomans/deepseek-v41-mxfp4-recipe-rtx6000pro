@@ -2,9 +2,9 @@
 
 ## Goal
 
-Ship two independently qualified DeepSeek-V4.1-Flash MXFP4 recipes on the existing 9955WX. [Flash-1214 TP2 is frozen](../evidence/e72/README.md#tp2-freeze) on SGLang + KT at 262K × 4. [Native Hyperflare TP3 is in testing](../evidence/e69/README.md). Keep the third-card expert worker as a fallback. Use one measurement protocol and separate results. TP2 must work without the third card.
+Ship two independently qualified Flash-1214 MXFP4 recipes on the 9955WX. [TP2](../evidence/e72/README.md#tp2-freeze) stays frozen on SGLang + KT at 262K × 4. [Native Hyperflare TP3](../evidence/e71/README.md) keeps all routed experts on the GPUs, supports true greedy decoding and repeated every greedy coding program across two passes. The [third-card worker](../evidence/e62/README.md) failed its output check and is not part of TP3. [Switch by restarting](../docs/CONFIG.md#switch-between-two-and-three-gpus) without changing clients. TP2 must work without the third card or a Hyperflare install.
 
-**Current plan (2026-12-20 UTC):** [P5–P10 and results](ROADMAP.md#active-roadmap), [ordered work](TASKS.md#dual-profile-tasks), [experiment protocols](EXPERIMENTS.md#dual-profile-experiments). P0–P4 below preserve the original assumptions and alternatives; their estimates are not current targets.
+**Current plan (2026-12-21 UTC):** [P5–P10 and results](ROADMAP.md#active-roadmap), [ordered work](TASKS.md#dual-profile-tasks), [experiment protocols](EXPERIMENTS.md#dual-profile-experiments). P0–P4 below preserve the original assumptions and alternatives; their estimates are not current targets.
 
 ## Scope decision (Phase 0 result)
 

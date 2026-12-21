@@ -1,0 +1,206 @@
+Subject: [PATCH] Reject unsupported sampling settings before HTTP generation
+
+For the experimental TP3 build of hyperflare-inference f8be69c0 only.
+Use the loaded core's own clamp decision, including FP32 rounding, before
+enqueueing any choices. Prepared requests that never sample have no clamps.
+This changes the HTTP contract for every model served by this binary.
+
+diff --git a/helios/src/server/request/clamps.rs b/helios/src/server/request/clamps.rs
+--- a/helios/src/server/request/clamps.rs
++++ b/helios/src/server/request/clamps.rs
+@@ -62,7 +62,13 @@ impl SamplingClamps {
+     pub(in crate::server) fn insert(&mut self, parameter: SamplingParameter) {
+         self.0 |= 1 << parameter as u8;
+     }
++
++    pub(in crate::server) fn first(self) -> Option<SamplingParameter> {
++        SamplingParameter::ALL
++            .into_iter()
++            .find(|&parameter| self.contains(parameter))
++    }
+
+     fn contains(self, parameter: SamplingParameter) -> bool {
+         self.0 & (1 << parameter as u8) != 0
+     }
+diff --git a/helios/src/server/http.rs b/helios/src/server/http.rs
+--- a/helios/src/server/http.rs
++++ b/helios/src/server/http.rs
+@@ -460,6 +460,15 @@
+                 capture_prefix && base_index == 0,
+             )
+             .map_err(preparation_error)?;
++            if let Some(parameter) = first.sampling_clamps.first() {
++                return Err(PreparationError::Http(
++                    StatusCode::BAD_REQUEST,
++                    format!(
++                        "{} is outside the loaded model's sampling range; see /v1/models",
++                        parameter.name()
++                    ),
++                ));
++            }
+             let base_seed = first.prompt.sampling.seed;
+             let clones: Vec<_> = (1..choices)
+                 .map(|choice_offset| {
+diff --git a/helios/src/server/runtime/phase_tests.rs b/helios/src/server/runtime/phase_tests.rs
+--- a/helios/src/server/runtime/phase_tests.rs
++++ b/helios/src/server/runtime/phase_tests.rs
+@@ -18247,7 +18247,7 @@
+ }
+
+ #[tokio::test]
+-async fn http_sampling_clamps_record_only_after_admission_and_once_per_request() {
++async fn http_rejects_unsupported_sampling_before_enqueue_without_clamping() {
+     use super::super::http;
+     use axum::{Extension, extract::State, http::StatusCode};
+
+@@ -18278,8 +18278,30 @@
+         .collect()
+     };
+
+-    // 1. Post-preparation generate_for_output rejection (worker unavailable -> HTTP 503)
+-    // must NOT increment flare_sampling_parameter_clamped_total.
++    // A closed worker makes accidental queue submissions visible as 503s.
++    for stream in [false, true] {
++        for parameter in ["temperature", "top_k"] {
++            let (sender, receiver) = mpsc::sync_channel(4);
++            let state = http_state_for(Fixture::new(), sender, None, &[]);
++            drop(receiver);
++            let ingress = Arc::new(state.ingress_slots.clone().acquire_owned().await.unwrap());
++            let mut body = serde_json::json!({"prompt":"a", "max_tokens":2, "n":2, "stream":stream});
++            body[parameter] = serde_json::json!(if parameter == "temperature" { 0 } else { 1 });
++            let req = axum::http::Request::builder()
++                .method("POST")
++                .uri("/v1/completions")
++                .header("content-type", "application/json")
++                .body(axum::body::Body::from(body.to_string()))
++                .unwrap();
++            let resp = http::generate(State(state.clone()), Extension(ingress), req).await;
++            assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
++            let bytes = axum::body::to_bytes(resp.into_body(), 65536).await.unwrap();
++            assert!(std::str::from_utf8(&bytes).unwrap().contains(parameter));
++            assert_eq!(clamp_counts(&state), vec![0; 7]);
++        }
++    }
++
++    // 1. Supported requests still surface worker failures.
+     {
+         let (sender, receiver) = mpsc::sync_channel(4);
+         let state = http_state_for(Fixture::new(), sender, None, &[]);
+@@ -18290,8 +18312,6 @@
+             "prompt": "a",
+             "max_tokens": 2,
+             "stream": false,
+-            "temperature": 0.0,
+-            "top_k": 1,
+         });
+         let req = axum::http::Request::builder()
+             .method("POST")
+@@ -18314,8 +18334,6 @@
+                 "prompt": "a",
+                 "max_tokens": 2,
+                 "stream": false,
+-                "temperature": 0.0,
+-                "top_k": 1,
+             }),
+             &[],
+         )
+@@ -18326,8 +18344,7 @@
+         assert_eq!(clamp_counts(&state), vec![0; 7]);
+     }
+
+-    // 3. Admitted multi-choice request (n = 2) records each clamped parameter ONCE,
+-    // and zero-limit completions (max_tokens: 0) leave counters unchanged.
++    // 3. Supported multi-choice and zero-limit requests do not clamp.
+     {
+         let (response, incoming, state) = http_generation_request_observed(
+             "/v1/completions",
+@@ -18337,8 +18354,6 @@
+                 "max_tokens": 2,
+                 "n": 2,
+                 "stream": false,
+-                "temperature": 0.0,
+-                "top_k": 1,
+             }),
+             &[],
+         )
+@@ -18358,7 +18373,7 @@
+         }
+         let resp = response.await.unwrap();
+         assert_eq!(resp.status(), StatusCode::OK);
+-        assert_eq!(clamp_counts(&state), vec![1, 0, 1, 0, 0, 0, 0]);
++        assert_eq!(clamp_counts(&state), vec![0; 7]);
+
+         // Follow-up zero-limit completion on the same server leaves counters untouched.
+         let ingress = Arc::new(state.ingress_slots.clone().acquire_owned().await.unwrap());
+@@ -18378,7 +18393,7 @@
+             .unwrap();
+         let zero_resp = http::generate(State(state.clone()), Extension(ingress), zero_req).await;
+         assert_eq!(zero_resp.status(), StatusCode::OK);
+-        assert_eq!(clamp_counts(&state), vec![1, 0, 1, 0, 0, 0, 0]);
++        assert_eq!(clamp_counts(&state), vec![0; 7]);
+     }
+
+     // 4. Streaming SSE (Completions and Chat) post-enqueue reject_admission must NOT
+@@ -18392,8 +18407,6 @@
+                 "prompt": "a",
+                 "max_tokens": 2,
+                 "stream": true,
+-                "temperature": 0.0,
+-                "top_k": 1,
+             }),
+         ),
+         (
+@@ -18403,8 +18416,6 @@
+                 "messages": [{"role": "user", "content": "a"}],
+                 "max_tokens": 2,
+                 "stream": true,
+-                "temperature": 0.0,
+-                "top_k": 1,
+             }),
+         ),
+     ] {
+@@ -18430,8 +18441,6 @@
+                 "prompt": "a",
+                 "max_tokens": 2,
+                 "stream": true,
+-                "temperature": 0.0,
+-                "top_k": 1,
+             }),
+             &[],
+         )
+@@ -18441,8 +18450,7 @@
+         assert_eq!(clamp_counts(&state), vec![0; 7]);
+     }
+
+-    // 6. Admitted streaming SSE (multi-choice Completions n=2 and Chat) records
+-    // each clamped parameter ONCE upon admission.
++    // 6. Both supported streaming endpoints leave the counters untouched.
+     for (path, body) in [
+         (
+             "/v1/completions",
+@@ -18452,8 +18460,6 @@
+                 "max_tokens": 2,
+                 "n": 2,
+                 "stream": true,
+-                "temperature": 0.0,
+-                "top_k": 1,
+             }),
+         ),
+         (
+@@ -18463,8 +18469,6 @@
+                 "messages": [{"role": "user", "content": "a"}],
+                 "max_tokens": 2,
+                 "stream": true,
+-                "temperature": 0.0,
+-                "top_k": 1,
+             }),
+         ),
+     ] {
+@@ -18487,6 +18491,6 @@
+             });
+         }
+         let _ = axum::body::to_bytes(resp.into_body(), 65536).await.unwrap();
+-        assert_eq!(clamp_counts(&state), vec![1, 0, 1, 0, 0, 0, 0], "path={path}");
++        assert_eq!(clamp_counts(&state), vec![0; 7], "path={path}");
+     }
+ }

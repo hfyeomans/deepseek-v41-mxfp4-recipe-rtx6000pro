@@ -1,0 +1,387 @@
+Subject: [EXPERIMENT] Offer explicit greedy requests on target-only cores
+
+For hyperflare-inference f8be69c0 after 0001 and 0002. Re-export with the
+matching recipe. Keep defaults positive. Require a signed zero minimum and
+no learned drafts. For zero only, retain the first maximum after applying
+penalties and masks. The logged probabilities still describe the logits.
+
+diff --git a/helios/src/model.rs b/helios/src/model.rs
+--- a/helios/src/model.rs
++++ b/helios/src/model.rs
+@@ -221,6 +221,9 @@
+ impl SamplingRanges {
+     pub fn validate(&self, defaults: &SamplingParameters) -> Result<()> {
+         defaults.validate()?;
++        if defaults.temperature == 0. {
++            return Err("greedy decoding requires an explicit request".into());
++        }
+         let mut min = defaults.clone();
+         let mut max = defaults.clone();
+         macro_rules! bounds {
+@@ -261,19 +264,8 @@
+         ]
+     }
+     pub fn validate(&self) -> Result<()> {
+-        if self.temperature == 0. {
+-            return Err(crate::Error::admission(
+-                crate::AdmissionError::Invalid,
+-                "temperature=0 is unsupported because greedy decoding incorrectly collapses the model’s probability distribution, and is not appropriate for most use cases",
+-            ));
+-        }
+-        if !self.temperature.is_finite() || self.temperature < f32::MIN_POSITIVE {
+-            return Err(crate::Error::admission(
+-                crate::AdmissionError::Invalid,
+-                "temperature must be a positive normal FP32 value",
+-            ));
+-        }
+         if self.values().iter().any(|value| !value.is_finite())
++            || self.temperature < 0.
+             || !(0. < self.top_p && self.top_p <= 1.)
+             || !(0. ..=1.).contains(&self.min_p)
+             || self.repetition_penalty <= 0.
+diff --git a/helios/src/model/admission.rs b/helios/src/model/admission.rs
+--- a/helios/src/model/admission.rs
++++ b/helios/src/model/admission.rs
+@@ -109,6 +109,15 @@
+         initial_prompt_tokens: usize,
+     ) -> Result<()> {
+         self.sampling.validate()?;
++        if self.sampling.temperature == 0.
++            && (config.has_learned_drafts()
++                || !config
++                    .sampling_ranges
++                    .temperature
++                    .is_some_and(|r| r.min == 0.))
++        {
++            return Err("this core does not support greedy decoding".into());
++        }
+         config
+             .contract
+             .validate_core_parameters(&self.core_parameters)?;
+diff --git a/helios/src/server/request.rs b/helios/src/server/request.rs
+--- a/helios/src/server/request.rs
++++ b/helios/src/server/request.rs
+@@ -939,6 +939,9 @@
+             value
+                 .as_f64()
+                 .filter(|v| v.is_finite())
++                .filter(|&v| {
++                    parameter != SamplingParameter::Temperature || v == 0. || v as f32 != 0.
++                })
+                 .map(|v| {
+                     let effective = v.clamp(min, max) as f32;
+                     // JSON decimals can differ from their FP32 bound on widening.
+@@ -1337,6 +1340,27 @@
+     }
+
+     #[test]
++    fn greedy_requires_a_zero_bound_and_an_explicit_zero() {
++        let defaults = SamplingParameters::default();
++        let ranges = SamplingRanges {
++            temperature: Some(SamplingRange { min: 0., max: 1. }),
++            ..SamplingRanges::default()
++        };
++        let body = serde_json::json!({"temperature":0.});
++        let req = body.as_object().unwrap();
++        let (greedy, changes) = sampling_parameters_clamped(req, &defaults, &ranges).unwrap();
++        assert_eq!(greedy.temperature, 0.);
++        assert!(changes.first().is_none());
++        let (_, changes) =
++            sampling_parameters_clamped(req, &defaults, &SamplingRanges::default()).unwrap();
++        assert_eq!(changes.first(), Some(SamplingParameter::Temperature));
++        for t in [1e-41, 1e-55, -1e-55] {
++            let tiny = serde_json::json!({"temperature":t});
++            assert!(sampling_parameters(tiny.as_object().unwrap(), &defaults, &ranges).is_err());
++        }
++    }
++
++    #[test]
+     fn sampling_clamps_at_inclusive_model_bounds_before_validation_and_narrowing() {
+         let defaults = SamplingParameters::default();
+         let ranges = SamplingRanges {
+diff --git a/helios/src/runtime_core/protobuf.rs b/helios/src/runtime_core/protobuf.rs
+--- a/helios/src/runtime_core/protobuf.rs
++++ b/helios/src/runtime_core/protobuf.rs
+@@ -120,8 +120,8 @@
+         presence_penalty: required(value.presence_penalty, "sampling presence_penalty")?,
+         frequency_penalty: required(value.frequency_penalty, "sampling frequency_penalty")?,
+     };
+-    sampling
+-        .validate()
++    crate::model::SamplingRanges::default()
++        .validate(&sampling)
+         .map_err(|error| invalid(error.to_string()))?;
+     let mut result = serde_json::json!({
+         "seed": sampling.seed, "temperature": sampling.temperature, "top_k": sampling.top_k,
+@@ -948,10 +948,22 @@
+             json["ranges"]["top_k"],
+             serde_json::json!({"min":-1,"max":100})
+         );
++        value
++            .ranges
++            .as_mut()
++            .unwrap()
++            .temperature
++            .as_mut()
++            .unwrap()
++            .min = Some(0.);
++        assert_eq!(
++            sampling_defaults(value.clone()).unwrap()["ranges"]["temperature"]["min"],
++            0.
++        );
+         for (min, max) in [
+             (None, Some(1.5)),
+             (Some(0.5), None),
+-            (Some(0.), Some(1.5)),
++            (Some(-0.1), Some(1.5)),
+             (Some(1.5), Some(2.)),
+             (Some(2.), Some(0.5)),
+             (Some(f32::NAN), Some(1.5)),
+@@ -988,6 +1000,8 @@
+         value.top_p = Some(0.);
+         assert!(sampling_defaults(value).is_err());
+         let mut value = defaults();
++        value.temperature = Some(0.);
++        assert!(sampling_defaults(value.clone()).is_err());
+         value.temperature = Some(f32::NAN);
+         assert!(sampling_defaults(value).is_err());
+     }
+diff --git a/heliopause/src/export/binding.rs b/heliopause/src/export/binding.rs
+--- a/heliopause/src/export/binding.rs
++++ b/heliopause/src/export/binding.rs
+@@ -1474,7 +1474,7 @@
+             }
+             let min = bounds
+                 .get("min")
+-                .filter(|v| valid(name, v))
++                .filter(|v| valid(name, v) || (name == "temperature" && v.as_f64() == Some(0.)))
+                 .and_then(|v| v.as_f64());
+             let max = bounds
+                 .get("max")
+@@ -2131,6 +2131,10 @@
+         let mut input = sampling();
+         input["ranges"] = serde_json::json!({"temperature":{"min":0.5,"max":2.}});
+         assert!(validate_sampling(&input).is_ok());
++        input["ranges"]["temperature"]["min"] = serde_json::json!(0.);
++        assert!(validate_sampling(&input).is_ok());
++        input["ranges"]["temperature"]["min"] = serde_json::json!(-0.1);
++        assert!(validate_sampling(&input).is_err());
+         input["ranges"]["temperature"]["min"] = serde_json::json!(1.1);
+         assert!(validate_sampling(&input).is_err());
+     }
+diff --git a/ignition/declaration.py b/ignition/declaration.py
+--- a/ignition/declaration.py
++++ b/ignition/declaration.py
+@@ -64,6 +64,8 @@
+                     or not bounds.min <= getattr(self, name) <= bounds.max):
+                 raise ValueError(f"invalid sampling range for {name}")
+             for value in (bounds.min, bounds.max):
++                if name == "temperature" and value == 0:
++                    continue  # Explicit greedy requests only. Defaults remain positive.
+                 replace(self, **{name: value}, ranges={})
+         object.__setattr__(self, "ranges", MappingProxyType(dict(self.ranges)))
+
+diff --git a/ignition/components/sampling.py b/ignition/components/sampling.py
+--- a/ignition/components/sampling.py
++++ b/ignition/components/sampling.py
+@@ -67,8 +67,8 @@
+                 raise ValueError(f"{name} must be finite FP32")
+             if name in ("temperature", "top_p", "repetition_penalty") and 0 < value < torch.finfo(torch.float32).tiny:
+                 raise ValueError(f"{name} must be a positive normal FP32 value")
+-        if self.temperature <= 0 or not 0 < self.top_p <= 1 or not 0 <= self.min_p <= 1 or self.repetition_penalty <= 0:
+-            raise ValueError("require temperature > 0, 0 < top_p <= 1, 0 <= min_p <= 1 and repetition_penalty > 0")
++        if self.temperature < 0 or not 0 < self.top_p <= 1 or not 0 <= self.min_p <= 1 or self.repetition_penalty <= 0:
++            raise ValueError("require temperature >= 0, 0 < top_p <= 1, 0 <= min_p <= 1 and repetition_penalty > 0")
+         if len(self.eos_token_ids) > EOS_CAPACITY or any(type(x) is not int or not 0 <= x < vocab_size for x in self.eos_token_ids):
+             raise ValueError(f"EOS requires at most {EOS_CAPACITY} vocabulary token IDs")
+
+@@ -328,7 +328,7 @@
+     if enabled != 0:
+         bits = tl.load(Grammar + slot * WORDS + token // 32, valid & (token < V), other=0).to(tl.uint32)
+         allowed = (bits >> (token % 32)) & 1 != 0
+-    x = x / tl.where(valid, temperature, 1.)
++    x = x / tl.where(temperature == 0., 1., temperature)
+     tl.store(Scores + row * V + token, tl.where(valid & allowed, x, -float("inf")), token < V)
+
+
+@@ -365,7 +365,7 @@
+     elif tl.load(GrammarEnabled + slot, valid, other=0) != 0:
+         bits = tl.load(GrammarMask + slot * GRAMMAR_WORDS + (token // 32), valid & (token < V), other=0).to(tl.uint32)
+         allowed = ((bits >> (token % 32)) & 1) != 0
+-    x = x / tl.where(valid, temperature, 1.)
++    x = x / tl.where(temperature == 0., 1., temperature)
+     tl.store(Scores + row * V + token, tl.where(valid & allowed, x, -float("inf")), token < V)
+
+
+@@ -412,12 +412,15 @@
+
+
+ @triton.jit
+-def _sanitize_scores(Scores, Maximum, V: tl.constexpr, BLOCK: tl.constexpr):
++def _sanitize_scores(Scores, Maximum, Winner, Slots, Params, V: tl.constexpr, BLOCK: tl.constexpr, SLOTS: tl.constexpr):
+     row, block = tl.program_id(0), tl.program_id(1)
+     token = block * BLOCK + tl.arange(0, BLOCK)
+     maximum = tl.load(Maximum + row)
+     valid = (maximum == maximum) & (maximum != float("inf")) & (maximum != -float("inf"))  # noqa: PLR0124
+     value = tl.load(Scores + row * V + token, token < V, other=-float("inf"))
++    slot = tl.load(Slots + row)
++    if tl.load(Params + slot * 6, (slot >= 0) & (slot < SLOTS), other=1.) == 0.:
++        value = tl.where(token == tl.load(Winner + row), 0., -float("inf"))
+     dummy = tl.where(token == 0, 0., -float("inf"))
+     tl.store(Scores + row * V + token, tl.where(valid, value, dummy), token < V)
+
+@@ -571,8 +574,8 @@
+
+     Penalties and grammar precede temperature and FlashInfer top-k, softmax,
+     and top-p. Both cutoff filters retain boundary ties. Min-p keeps equality
+-    against the largest remaining probability, then renormalizes. Temperature
+-    must be positive.
++    against the largest remaining probability, then renormalizes. At zero
++    temperature only the first maximum survives, including on exact ties.
+
+     Each row uses a separate FlashInfer call with device seed and
+     offset=4*counter. CUDA's Philox subsequence is therefore zero regardless
+@@ -585,6 +588,7 @@
+     @staticmethod
+     def scratch_layout(rows, vocab):
+         return dict(scores=((rows, vocab), torch.float32), maximum=((rows,), torch.float32),
++            winner=((rows,), torch.int64),
+             probabilities=((rows, vocab), torch.float32), probability_maximum=((rows,), torch.float32),
+             probability_mass=((rows, 1), torch.float32), packed_top_k=((rows,), torch.int32),
+             packed_top_p=((rows,), torch.float32), packed_min_p=((rows,), torch.float32),
+@@ -655,7 +659,8 @@
+         self._metadata_args = (row_slot_ids, row_generations, live_rows, state.generation, state.status,
+             state.parameters, state.top_k, state.seed, state.rng_counter, self.packed_top_k,
+             self.packed_top_p, self.packed_min_p, self.packed_seed, self.packed_offset, vocab, state.capacity)
+-        self._sanitize_args = (self.scores, self.maximum, vocab, 1024)
++        self._sanitize_args = (self.scores, self.maximum, self.winner, row_slot_ids, state.parameters,
++                               vocab, 1024, state.capacity)
+         self._normalize_args = (self.probabilities, self.probability_mass, vocab, 1024)
+         # The top-p output address is graph-private and supplied during capture.
+         self._min_p_kernel = None
+@@ -725,7 +730,7 @@
+
+         scores, maximum = scratch["scores"], scratch["maximum"]
+         probabilities = scratch["probabilities"]
+-        torch.amax(scores, dim=-1, out=maximum)
++        torch.max(scores, dim=-1, out=(maximum, scratch["winner"]))
+         launch(self._metadata)
+         launch(self._sanitize)
+         filter_probabilities_out(scores, scratch["packed_top_k"], scratch["packed_top_p"],
+@@ -769,6 +774,7 @@
+             operation.args = tuple(None if index in slots else value for index, value in enumerate(operation.args))
+         self._scores.args = (None, *self._scores.args[1:])
+         row_ops = [(self._scores, (2, 3, 4)), (self._metadata, (0, 1, 2)),
++                   (self._sanitize, (3,)),
+                    (self._complete, (4, 5, 6, 7)), (self._record, (4, 5, 6, 7))]
+         if self._grammar_commit is not None:
+             row_ops.append((self._grammar_commit, (0, 1, 2)))
+@@ -882,8 +888,8 @@
+         top_p = tl.load(Params + row * 6 + 1)
+         min_p = tl.load(Params + row * 6 + 2)
+         repetition = tl.load(Params + row * 6 + 3)
+-        scalar_valid &= (temperature > 0.) & (top_p > 0.) & (top_p <= 1.) & (min_p >= 0.) & (min_p <= 1.) & (repetition > 0.)
+-        scalar_valid &= (temperature >= 1.1754943508222875e-38)
++        scalar_valid &= (top_p > 0.) & (top_p <= 1.) & (min_p >= 0.) & (min_p <= 1.) & (repetition > 0.)
++        scalar_valid &= (temperature == 0.) | (temperature >= 1.1754943508222875e-38)
+         scalar_valid &= (top_p >= 1.1754943508222875e-38) & (repetition >= 1.1754943508222875e-38)
+         k, budget = tl.load(TopK + row), tl.load(Budget + row)
+         scalar_valid &= (k >= -1) & (k <= V) & (budget >= 0) & (budget <= 2147483647)
+diff --git a/tests/components/test_greedy.py b/tests/components/test_greedy.py
+new file mode 100644
+--- /dev/null
++++ b/tests/components/test_greedy.py
+@@ -0,0 +1,93 @@
++"""Check temperature-zero rows in the actual captured, non-speculative sampler."""
++import os
++
++import pytest
++import torch
++
++from ignition.components.sampling import (
++    AdmissionBuffers, DeviceRequestState, PreparedAdmission, RequestAdmission,
++    ERROR, INVALID_DISTRIBUTION, RUNNING,
++)
++from ignition.declaration import SamplingDefaults, SamplingRange
++from tests.components.completion_support import completion_outputs
++from tests.components.test_sampling_flashinfer import CapturedSampler
++
++V = 129280
++gpu = pytest.mark.skipif(os.getenv('FLARE_RUN_CUDA_TESTS') != '1', reason='CUDA opt-in required')
++
++
++def test_zero_range_keeps_positive_default():
++    SamplingDefaults(1., 1., -1, ranges={'temperature': SamplingRange(0., 1.)})
++    for value in (-.01, 1e-45, float('nan')):
++        with pytest.raises(ValueError):
++            SamplingDefaults(1., 1., -1, ranges={'temperature': SamplingRange(value, 1.)})
++        with pytest.raises(ValueError):
++            RequestAdmission(1, 0, temperature=value).validate(V)
++    with pytest.raises(ValueError):
++        SamplingDefaults(0., 1., -1)
++
++
++@gpu
++def test_admit_zero_and_reject_negative():
++    state = DeviceRequestState.allocate('cuda', vocab_size=V)
++    buf = AdmissionBuffers.allocate('cuda', vocab_size=V)
++    records = torch.zeros((2, 4, 32), dtype=torch.int64, device='cuda')
++    graph = PreparedAdmission(state, buf, completion_outputs(records),
++                              torch.zeros(1, device='cuda', dtype=torch.int32),
++                              torch.ones(1, device='cuda', dtype=torch.int64))
++    graph.prepare()
++    for i, t in enumerate([0., .2, .6, 1.]):
++        buf.stage(i, 3-i, RequestAdmission(1, i, temperature=t), [])
++    buf.admission_parameters[3, 0] = -.25
++    buf.admission_count.fill_(4)
++    graph()
++    assert state.generation.tolist() == [0, 1, 1, 1]
++    assert state.parameters[3, 0].item() == 0.
++
++
++@gpu
++@pytest.mark.parametrize('width', [1, 2, 3, 4])
++@pytest.mark.parametrize('compile_forward', [False, 'aot'])
++def test_greedy_and_sampled_share_a_graph(width, compile_forward):
++    owner = CapturedSampler(width, vocab_size=V, compile_forward=compile_forward)
++    order = [3, 1, 0, 2][:width]
++    owner.slots.copy_(torch.tensor(order))
++    owner.live.fill_(width)
++    seen = set()
++    for seed in range(12):
++        for case, want in [('tie', 7), ('near', V-1), ('mask', 23), ('penalty', 17), ('invalid', -1)]:
++            owner.logits.fill_(-torch.inf)
++            owner.logits[:, 7] = 1.
++            owner.logits[:, -1] = 1.
++            for row, slot in enumerate(order):
++                owner.admit(slot, temperature=.6, seed=seed)
++            owner.graph.replay()
++            reference = owner.records[0, :, 4].tolist()
++            seen.add(reference[order[-1]])
++            for row, slot in enumerate(order):
++                if width > 1 and row == width-1:
++                    owner.admit(slot, temperature=.6, seed=seed)
++                    continue
++                owner.admit(slot, temperature=0., seed=seed, repetition_penalty=1.1)
++                if case == 'near':
++                    owner.logits[row, -1] = 1. + 2**-23
++                if case in ('mask', 'invalid'):
++                    owner.logits[row, 23] = -.75
++                    owner.state.grammar_enabled[slot] = 1
++                    owner.state.grammar_mask[slot].zero_()
++                    if case == 'mask':
++                        owner.state.grammar_mask[slot, 0] = 1 << 23
++                if case == 'penalty':
++                    owner.logits[row, 17] = .95
++                    owner.state.histogram[slot, 7] = 1
++                    owner.state.histogram[slot, -1] = 1
++            owner.graph.replay()
++            records = owner.records[0].tolist()
++            for row, slot in enumerate(order):
++                if width > 1 and row == width-1:
++                    assert records[slot][4] == reference[slot]
++                elif want < 0:
++                    assert records[slot][4:7] == [-1, ERROR, INVALID_DISTRIBUTION]
++                else:
++                    assert records[slot][4:7] == [want, RUNNING, 0], (case, row, seed)
++    assert seen == {7, V-1}

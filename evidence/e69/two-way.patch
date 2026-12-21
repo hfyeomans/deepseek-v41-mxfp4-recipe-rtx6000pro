@@ -1,0 +1,16 @@
+Subject: [EXPERIMENT] Reuse the ordered partition merge for two-way prefill
+
+For local-inference-lab/flashinfer 4d616af2 after partition.patch. The
+specialized two-way kernel takes tied entries in warp arrival order. Use
+the existing general merge and its distinct cache key in the replay.
+
+--- a/flashinfer/experimental/b12x/attention/dsa_indexer/_mxfp4_preparation.py
++++ b/flashinfer/experimental/b12x/attention/dsa_indexer/_mxfp4_preparation.py
+@@ -951,6 +951,7 @@
+         weighted_split=weighted_split,
+         launch_ctas=launch_ctas,
+         merge_splits=merge_splits,
++        fast_merge2=False,
+         specialize_shared_page_table=specialize_shared_page_table,
+         specialize_pool_vec_aligned=specialize_pool_vec_aligned,
+         hoist_qs_scales=hoist_qs_scales,

@@ -1,0 +1,101 @@
+Subject: [EXPERIMENT] Resolve BF16 ties in the final hierarchical trim
+
+Diagnostic for local-inference-lab/flashinfer 4d616af2 with ordered.patch.
+Compare logical positions in the final carry only. This bounded scan does
+not change partial trims. Rebuild in a separate kernel cache.
+
+--- a/flashinfer/experimental/b12x/attention/dsa_indexer/hierarchical_fused.py
++++ b/flashinfer/experimental/b12x/attention/dsa_indexer/hierarchical_fused.py
+@@ -3302,6 +3302,7 @@
+                 out_slots,
+                 scalars,
+                 threads=1024,
++                tie_ids=carry_idx,
+             )
+         return on
+
+--- a/flashinfer/experimental/b12x/attention/dsa_indexer/_mxfp4_preparation.py
++++ b/flashinfer/experimental/b12x/attention/dsa_indexer/_mxfp4_preparation.py
+@@ -1139,6 +1139,7 @@
+         bool(ballot_emit),
+         bool(prefilter),
+         ("w26_p1", int(obj.p1_splits_active)),
++        "e69a_logical_cutoff_v1",
+     )
+     local = b12x_compile(
+         obj.local,
+--- a/flashinfer/experimental/b12x/attention/dsa_indexer/mxfp4.py
++++ b/flashinfer/experimental/b12x/attention/dsa_indexer/mxfp4.py
+@@ -2616,6 +2616,7 @@
+     hist_u16: cutlass.Constexpr[bool] = False,
+     slots_u16: cutlass.Constexpr[bool] = False,
+     packed_u32: cutlass.Constexpr[bool] = False,
++    tie_ids=None,
+ ):
+     """Select exact top-k valid (> -inf) slots from BF16 raw uint16 values.
+
+@@ -2847,19 +2848,36 @@
+                         out_slots[pos] = Uint16(i)
+                     else:
+                         out_slots[pos] = i
+-            m_eq = cute.arch.vote_ballot_sync(acc_eq)
+-            n_eq = Int32(cute.arch.popc(m_eq))
+-            old_rem = Int32(0)
+-            if (lane == Int32(0)) & (n_eq > Int32(0)):
+-                old_rem = _smem_xadd_i32(scalars_addr, Int32(2), -n_eq)
+-            old_rem = cute.arch.shuffle_sync(old_rem, Int32(0))
+-            if acc_eq:
+-                rem_slot = old_rem - Int32(cute.arch.popc(m_eq & lt_mask))
+-                if rem_slot > Int32(0):
+-                    if cutlass.const_expr(slots_u16):
+-                        out_slots[Int32(topk) - rem_slot] = Uint16(i)
+-                    else:
++            if cutlass.const_expr(tie_ids is not None):
++                # Layer 20 merges a bounded carry in arrival order. Keep the
++                # smallest logical positions at the final BF16 cutoff instead.
++                if acc_eq:
++                    pos_id = Int32(tie_ids[base_offset + Int64(i)])
++                    rem_slot = _smem_ld_i32(scalars_addr, Int32(2))
++                    j = Int32(0)
++                    while j < n_total:
++                        other = _bf16_bits_to_ordered(Uint32(vals_u16[base_offset + Int64(j)]))
++                        if other == cutoff_key:
++                            other_id = Int32(tie_ids[base_offset + Int64(j)])
++                            if (other_id < pos_id) | ((other_id == pos_id) & (j < i)):
++                                rem_slot -= Int32(1)
++                        j += Int32(1)
++                    if rem_slot > Int32(0):
+                         out_slots[Int32(topk) - rem_slot] = i
++            else:
++                m_eq = cute.arch.vote_ballot_sync(acc_eq)
++                n_eq = Int32(cute.arch.popc(m_eq))
++                old_rem = Int32(0)
++                if (lane == Int32(0)) & (n_eq > Int32(0)):
++                    old_rem = _smem_xadd_i32(scalars_addr, Int32(2), -n_eq)
++                old_rem = cute.arch.shuffle_sync(old_rem, Int32(0))
++                if acc_eq:
++                    rem_slot = old_rem - Int32(cute.arch.popc(m_eq & lt_mask))
++                    if rem_slot > Int32(0):
++                        if cutlass.const_expr(slots_u16):
++                            out_slots[Int32(topk) - rem_slot] = Uint16(i)
++                        else:
++                            out_slots[Int32(topk) - rem_slot] = i
+             base += Int32(threads)
+         cute.arch.sync_threads()
+     return out_count, cutoff_key
+@@ -2878,6 +2896,7 @@
+     threads: cutlass.Constexpr[int] = 512,
+     hist_u16: cutlass.Constexpr[bool] = False,
+     slots_u16: cutlass.Constexpr[bool] = False,
++    tie_ids=None,
+ ):
+     """Trim an SMEM BF16 carry buffer in-place to top-512 and return (new_count, cutoff)."""
+     selected_count, cutoff_key = _radix_select_u16_to_slots(
+@@ -2892,6 +2911,7 @@
+         threads=threads,
+         hist_u16=hist_u16,
+         slots_u16=slots_u16,
++        tie_ids=tie_ids,
+     )
+     rv = Uint16(0xFF80)
+     ri = Int32(-1)

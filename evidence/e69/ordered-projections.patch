@@ -1,0 +1,370 @@
+Subject: [EXPERIMENT] Keep r8 projection and expert reductions independent of arrival order and batch width
+
+For the E69a.3 layer replay only. Apply after ordered-decode.patch in FlashInfer.
+
+--- a/flashinfer/experimental/b12x/moe/_shared/kernels/persistent_layer/_attn_tail.py
++++ b/flashinfer/experimental/b12x/moe/_shared/kernels/persistent_layer/_attn_tail.py
+@@ -113,12 +113,14 @@
+     LAYER_MIX_STRIDE,
+     LAYER_OAK,
+     LAYER_OAK_K128,
++    LAYER_R8_FC1_SPLITS,
+     LAYER_ROPE_DIM,
+     LAYER_ROPE_HALF,
+     LAYER_SINKHORN_ITERS,
+     LAYER_THREADS,
+     LAYER_WOA_EVEN_PARTS,
+     LAYER_WOA_UNEVEN_PARTS,
++    LAYER_WOB_PARTS,
+ )
+ from ._push_v2 import (
+     PUSH_V2_CHUNK_COLS,
+@@ -212,8 +214,9 @@
+     a2: Float32,
+     a3: Float32,
+     lane: Int32,
++    private_plane: cutlass.Constexpr = False,
+ ) -> None:
+-    """Transpose 16x8 MMA fragment into 4 contiguous rows per lane and emit 128-bit red.global.add.v4.f32."""
++    """Transpose 16x8 MMA fragments and write four contiguous rows per lane."""
+     v0, v1, v2, v3 = _transpose_mma_16x8_tail(a0, a1, a2, a3, lane)
+     tok_local = (
+         tt_off + ((lane & Int32(3)) << Int32(1)) + ((lane >> Int32(2)) & Int32(1))
+@@ -225,7 +228,10 @@
+         dst = dst_base + Int64(
+             (tg_first + tok_local) * ld_elems + row_base + row_q
+         ) * Int64(4)
+-        red_global_add_v4_f32(dst, v0, v1, v2, v3)
++        if cutlass.const_expr(private_plane):
++            st_global_cg_v4_f32(dst, v0, v1, v2, v3)
++        else:
++            red_global_add_v4_f32(dst, v0, v1, v2, v3)
+
+
+ @cute.jit
+@@ -259,6 +265,7 @@
+     ws_off_z_sf_u32: cutlass.Constexpr,
+     ws_off_woa_arrive: cutlass.Constexpr,
+     ws_off_woa_group_ready: cutlass.Constexpr,
++    ordered_r8: cutlass.Constexpr = False,
+ ) -> None:
+     """Execute one (rb=64 rows, kp, tg) invRoPE + double-buffered cp.async/ldmatrix FP16-MMA wo_a (+ finish_woa)."""
+     tg_first = tg * Int32(tg_size)
+@@ -628,6 +635,9 @@
+                     cute.arch.sync_threads()
+
+         zacc_base = ws_base + Int64(ws_off_zacc)
++        if cutlass.const_expr(ordered_r8):
++            plane = kp * Int32(2) + sub_half
++            zacc_base = zacc_base + Int64(plane) * Int64(tg_size * oa_dim * 4)
+         if has_t0 != Int32(0):
+             _scatter_mma_v4_f32(
+                 zacc_base,
+@@ -641,6 +651,7 @@
+                 a2,
+                 a3,
+                 lane,
++                private_plane=ordered_r8,
+             )
+         if cutlass.const_expr(tg_size >= 16):
+             if has_t1 != Int32(0):
+@@ -673,7 +684,7 @@
+             st_shared_i32(smem_flag, Int32(0))
+     cute.arch.sync_threads()
+
+-    # finish_woa: BF16-round, clear zacc in-place via __stcg, MXFP8-quantize -> z_fp8_ptx + z_sf_u32
++    # The atomic path needs clearing. Private planes are overwritten on each launch.
+     if ld_shared_i32(smem_flag) == Int32(1):
+         oa_k128 = oa_dim // 128
+         kb_z = rb >> Int32(1)
+@@ -693,8 +704,14 @@
+                     + Int64(ws_off_zacc)
+                     + Int64(tok * Int32(oa_dim) + col) * Int64(4)
+                 )
+-                zv = bf_round_f32(ld_global_cg_f32(z_ptr))
+-                st_global_cg_f32(z_ptr, Float32(0.0))
++                # The last CTA sees all splits through the existing acquire/release counter.
++                z = ld_global_cg_f32(z_ptr)
++                if cutlass.const_expr(ordered_r8):
++                    for part in cutlass.range_constexpr(1, 2 * woa_k_parts):
++                        z = z + ld_global_cg_f32(z_ptr + Int64(part * tg_size * oa_dim * 4))
++                else:
++                    st_global_cg_f32(z_ptr, Float32(0.0))
++                zv = bf_round_f32(z)
+                 amax = warp_reduce_max_f32(fabs_f32(zv))
+                 sf, inv_s = pow2_ceil_ue8m0_and_inv(amax * Float32(1.0 / 448.0))
+                 q0 = cvt_f32_to_e4m3(zv * inv_s)
+@@ -777,12 +794,13 @@
+     ws_off_woa_group_ready: cutlass.Constexpr,
+     ws_off_wob_arrive: cutlass.Constexpr,
+     ws_off_wob_chunk_done: cutlass.Constexpr,
++    ordered_r8: cutlass.Constexpr = False,
+ ) -> Int32:
+     """Execute one (rb=64 rows, kp, tg) double-buffered cp.async/ldmatrix MXFP8 wo_b job.
+
+     Zero k_half global atomic collision across all regimes:
+-      - tg_size == 8 (or tg_cnt <= 8): sub_half splits K32 (0,1) vs (2,3) and reduces in SMEM
+-        before a single coalesced 128-bit red.global.add.v4.f32!
++      - tg_size == 8: sub_half splits K32 (0,1) vs (2,3) and reduces in SMEM
++        before a single vector store or atomic add per split.
+       - tg_size == 16 (tg_cnt > 8): sub_half splits tokens 0..7 vs 8..15 (disjoint red4 targets,
+         1 MMA pass/warp across 320 CTAs!).
+       - tg_size == 32 (OTOK=32 on r96): sub_half splits tokens (0..7, 16..23) vs (8..15, 24..31),
+@@ -945,7 +963,11 @@
+                     )
+                     * Int64(4)
+                 )
+-                red_global_add_v4_f32(dst_y, v0 + u0, v1 + u1, v2 + u2, v3 + u3)
++                if cutlass.const_expr(ordered_r8):
++                    dst_y = dst_y + Int64(kp) * Int64(tg_size * LAYER_HIDDEN * 4)
++                    st_global_cg_v4_f32(dst_y, v0 + u0, v1 + u1, v2 + u2, v3 + u3)
++                else:
++                    red_global_add_v4_f32(dst_y, v0 + u0, v1 + u1, v2 + u2, v3 + u3)
+
+         elif cutlass.const_expr(tg_size == 16):
+             # Disjoint token split: warps 0..3 -> tokens 0..7, warps 4..7 -> tokens 8..15
+@@ -1254,16 +1276,20 @@
+             )
+             f0, f1, f2, f3 = ld_global_cg_v4_f32(acc_p)
+             f4, f5, f6, f7 = ld_global_cg_v4_f32(acc_p + Int64(16))
+-            st_global_cg_v4_f32(
+-                acc_p, Float32(0.0), Float32(0.0), Float32(0.0), Float32(0.0)
+-            )
+-            st_global_cg_v4_f32(
+-                acc_p + Int64(16),
+-                Float32(0.0),
+-                Float32(0.0),
+-                Float32(0.0),
+-                Float32(0.0),
+-            )
++            if cutlass.const_expr(ordered_r8):
++                for part in cutlass.range_constexpr(1, LAYER_WOB_PARTS):
++                    ptr = acc_p + Int64(part * tg_size * LAYER_HIDDEN * 4)
++                    v0, v1, v2, v3 = ld_global_cg_v4_f32(ptr)
++                    v4, v5, v6, v7 = ld_global_cg_v4_f32(ptr + Int64(16))
++                    f0, f1, f2, f3 = f0 + v0, f1 + v1, f2 + v2, f3 + v3
++                    f4, f5, f6, f7 = f4 + v4, f5 + v5, f6 + v6, f7 + v7
++            else:
++                st_global_cg_v4_f32(
++                    acc_p, Float32(0.0), Float32(0.0), Float32(0.0), Float32(0.0)
++                )
++                st_global_cg_v4_f32(
++                    acc_p + Int64(16), Float32(0.0), Float32(0.0), Float32(0.0), Float32(0.0)
++                )
+             p0 = pack_bf16x2_rn(f0, f1)
+             p1 = pack_bf16x2_rn(f2, f3)
+             p2 = pack_bf16x2_rn(f4, f5)
+@@ -1553,7 +1579,8 @@
+         tok_first = (span_idx * t_per) << Int32(3)
+         tok_end = cutlass.min(m_tokens, tok_first + (t_per << Int32(3)))
+
+-    if (tok_end - tok_first) >= Int32(4):
++    # A padded decode row must use the same mixer projection as a solo row.
++    if cutlass.const_expr(not ordered_r8) and (tok_end - tok_first) >= Int32(4):
+         # 8-warp 2-pass compensated TF32 Tensor-Core J_OWNA (fits in 20 KiB smem_base!):
+         #   fn_smem:   [0 .. 12288)      (12,288 B)
+         #   r1_smem:   [12288 .. 16512)  (8 x 132 floats = 4,224 B, 0 bank conflicts)
+@@ -2933,7 +2960,10 @@
+         if prev_rt == m_live - Int32(1):
+             ng_val = ld_global_cg_i32(ws_base + Int64(ws_off_num_groups))
+             sk_val = Int32(1)
+-            if cutlass.const_expr(num_experts != 384) and ng_val <= Int32(7):
++            if cutlass.const_expr(max_rows == 8):
++                # Neighbors can change the number of groups, not this row's FP32 sum tree.
++                sk_val = Int32(LAYER_R8_FC1_SPLITS)
++            elif cutlass.const_expr(num_experts != 384) and ng_val <= Int32(7):
+                 sk_val = Int32(10)
+             elif ng_val <= Int32(12):
+                 sk_val = Int32(5)
+--- a/flashinfer/experimental/b12x/moe/_shared/kernels/persistent_layer/_layout.py
++++ b/flashinfer/experimental/b12x/moe/_shared/kernels/persistent_layer/_layout.py
+@@ -245,9 +245,12 @@
+ LAYER_WARPS = 8
+ LAYER_FC2_OUT_TILES = LAYER_HIDDEN // 128  # 40
+ LAYER_SH_GU_SPLIT_K = 4
++LAYER_SINGLE_GROUP_SH_SPLITS = 8
++LAYER_R8_FC1_SPLITS = 5
+ LAYER_INTER_SF_ROW_STRIDE = 128
+ LAYER_WOA_UNEVEN_PARTS = 7  # (5, 5, 5, 5, 4, 4, 4) K128 stages = 32 stages
+ LAYER_WOA_EVEN_PARTS = 8  # 8 * 4 K128 stages = 32 stages
++LAYER_WOB_PARTS = 4
+ LAYER_MAX_WOB_KPARTS = 6
+
+ # Control word indices inside the 32-word (128 B) control block.
+@@ -335,7 +338,10 @@
+     router_max_split_k = 0 if ordered else (10 if mr <= 16 else 5)
+     inter_half_tiles = inter // 64
+     inter_k128_ceil = (inter + 127) // 128
+-    if inter == 576:
++    sh_splits = LAYER_SINGLE_GROUP_SH_SPLITS if ordered else LAYER_SH_GU_SPLIT_K
++    if ordered:
++        max_fc1_partial_slots = LAYER_R8_FC1_SPLITS * max_entries * inter_half_tiles
++    elif inter == 576:
+         max_fc1_partial_slots = 512 if mr == 8 else 1152
+     elif inter == 768:
+         max_fc1_partial_slots = 640 if mr == 8 else 1152
+@@ -357,10 +363,12 @@
+     # Attention-tail buffers (only non-trivial when full_tail=True)
+     # -------------------------------------------------------------------------
+     if full_tail:
+-        alloc("zacc", mr * oa_dim * 4)
++        # r8 has two warp groups per A split and one already paired result per B split.
++        a_parts = LAYER_WOA_UNEVEN_PARTS if oa_dim == 3072 else LAYER_WOA_EVEN_PARTS
++        alloc("zacc", mr * oa_dim * 4 * (2 * a_parts if ordered else 1))
+         alloc("z_fp8_ptx", mr * oa_k128 * 32 * 4)
+         alloc("z_sf_u32", mr * oa_k128 * 4)
+-        alloc("y_wob_acc", mr * LAYER_HIDDEN * 4)
++        alloc("y_wob_acc", mr * LAYER_HIDDEN * 4 * (LAYER_WOB_PARTS if ordered else 1))
+         alloc("y_wob_local", mr * LAYER_HIDDEN * 2)
+         alloc("y_attn", mr * LAYER_HIDDEN * 2)
+         alloc("xc", mr * LAYER_HIDDEN * 2)
+@@ -417,7 +425,7 @@
+     alloc("inter_sf", max_routes * LAYER_INTER_SF_ROW_STRIDE)
+     alloc(
+         "sh_gu_partials",
+-        max_tgs * inter_half_tiles * LAYER_SH_GU_SPLIT_K * 2 * tg_size * 64 * 4,
++        max_tgs * inter_half_tiles * sh_splits * 2 * tg_size * 64 * 4,
+     )
+     alloc("sh_gu_arrive", max_tgs * inter_half_tiles * 4)
+     alloc("sh_inter_fp8_ptx", mr * inter_k128_ceil * 32 * 4)
+--- a/flashinfer/experimental/b12x/moe/_shared/kernels/w4a8_persistent_ffn.py
++++ b/flashinfer/experimental/b12x/moe/_shared/kernels/w4a8_persistent_ffn.py
+@@ -3537,6 +3537,9 @@
+                                     ws_base + Int64(self._ws_off_route_ready), Uint32(1)
+                                 )
+
++        # Full-tail r8 uses the same ordered split buffers as FFN-only before MXFP8 rounding.
++        atomic_splits = self.full_tail and self.max_rows != 8
++
+         # Wait for Phase 0 quantization before Early SH1.
+         # On full_tail r8/r16 with disjoint lock-free SH1 CTAs, only the dedicated SH1 CTAs
+         # wait on phase0_ready; all other CTAs skip straight to route_ready (strictly after phase0_ready!).
+@@ -3836,7 +3839,7 @@
+                                     )
+
+                     sh_tile_id = sh_tg * Int32(self.inter_half_tiles) + half_tile
+-                    if cutlass.const_expr(self.full_tail):
++                    if cutlass.const_expr(atomic_splits):
+                         # 1-slot coalesced 128-bit red.global.add.v4.f32 (supports sh_gu_split_k=8 in 1/4 workspace!)
+                         dst_p_base = (
+                             ws_base
+@@ -3969,7 +3972,7 @@
+                             elem_bytes = (
+                                 (p_i * Int32(self.tg_size) + m_i) * Int32(16) + c4
+                             ) << Int32(4)
+-                            if cutlass.const_expr(self.full_tail):
++                            if cutlass.const_expr(atomic_splits):
+                                 sh_ptr = (
+                                     ws_base
+                                     + Int64(self._ws_off_sh_gu_partials)
+@@ -4499,8 +4502,9 @@
+                                 kb_off = kb_off + kb_step_csf
+                             kb_base = next_kb_base
+                             stage = stage ^ Int32(1)
+-                        # Sync only when sk == 1 (SMEM-direct SwiGLU reuses smem_base; sk > 1 writes hacc directly!)
+-                        if sk == Int32(1):
++                        # Finish reading the last scale tile before ordered FC1 or
++                        # direct SwiGLU overwrites the same shared memory.
++                        if cutlass.const_expr(not atomic_splits) or sk == Int32(1):
+                             cute.arch.sync_threads()
+                     else:
+                         if warp < Int32(4):
+@@ -4780,7 +4784,7 @@
+
+                 # Canonical smem proj: 0 = GATE (b12x proj=1), 1 = UP (b12x proj=0)
+                 canon_proj = Int32(1) - proj
+-                if cutlass.const_expr(self.full_tail) and sk > Int32(1):
++                if cutlass.const_expr(atomic_splits) and sk > Int32(1):
+                     # Direct-register red.global.add.v4.f32 into FP32 hacc + direct-register
+                     # finish_r1 SwiGLU/quant (ZERO SMEM k_half roundtrip, ZERO SMEM hacc reload,
+                     # cuts epilogue barriers from 7 -> 3 on M=1, M=6, and Draft!).
+@@ -4967,7 +4971,7 @@
+
+                     # sk == 1 skips global fc1_partials completely -> SMEM-direct SwiGLU!
+                     run_swiglu = Int32(1) if sk == Int32(1) else Int32(0)
+-                    if cutlass.const_expr(not self.full_tail):
++                    if cutlass.const_expr(not atomic_splits):
+                         if sk > Int32(1):
+                             tile_id = g_idx * Int32(self.inter_half_tiles) + half_tile
+                             cnt16 = cnt << Int32(4)
+--- a/flashinfer/experimental/b12x/moe/_shared/kernels/w4a8_persistent_layer.py
++++ b/flashinfer/experimental/b12x/moe/_shared/kernels/w4a8_persistent_layer.py
+@@ -132,6 +132,7 @@
+     LAYER_MIX,
+     LAYER_OAK,
+     LAYER_ROPE_DIM,
++    LAYER_SINGLE_GROUP_SH_SPLITS,
+     LAYER_SUPPORTED_INTERS,
+     LAYER_SUPPORTED_MAX_ROWS,
+     LAYER_SUPPORTED_MODES,
+@@ -139,6 +140,7 @@
+     LAYER_THREADS,
+     LAYER_WOA_EVEN_PARTS,
+     LAYER_WOA_UNEVEN_PARTS,
++    LAYER_WOB_PARTS,
+     attach_compiled_meta,
+     default_oa_for_intermediate,
+     materialize_default_executor,
+@@ -428,7 +430,7 @@
+         self.sh_gu_split_k = (
+             4
+             if (self.full_tail and self.max_tgs > 1)
+-            else (8 if self.full_tail else PERSISTENT_FFN_SH_GU_SPLIT_K)
++            else (LAYER_SINGLE_GROUP_SH_SPLITS if self.full_tail else PERSISTENT_FFN_SH_GU_SPLIT_K)
+         )
+         self.phase0_ctas_per_tok = 5
+         self.vec_iters = num_experts // 128
+@@ -916,6 +918,7 @@
+                             ws_off_z_sf_u32=self._ws_off_z_sf_u32,
+                             ws_off_woa_arrive=self._ws_off_woa_arrive,
+                             ws_off_woa_group_ready=self._ws_off_woa_group_ready,
++                            ordered_r8=self.max_rows == 8,
+                         )
+                         if total_woa <= Int32(self.grid_ctas):
+                             woa_active = Int32(0)
+@@ -942,25 +945,9 @@
+                     else Int32(0)
+                 )
+             )
+-            if cutlass.const_expr(self.oa == 3072):
+-                # TP=3 OA=3072: ks=24 (4 k-parts x 6 K128 stages) all the way up to M<=96!
+-                wob_kp_b = Int32(4)
+-                wob_k128_b = Int32(6)
+-                wob_rbs_b = Int32(12)
+-            elif cutlass.const_expr(self.oa == 4096):
+-                # TP=2 OA=4096: 4 k-parts x 8 K128 stages (16 rbs/kp = 64 rbs total)
+-                wob_kp_b = Int32(4)
+-                wob_k128_b = Int32(8)
+-                wob_rbs_b = Int32(16)
+-            elif cutlass.const_expr(self.oa == 8192):
+-                # TP=1 OA=8192: 4 k-parts x 16 K128 stages (32 rbs/kp = 128 rbs total)
+-                wob_kp_b = Int32(4)
+-                wob_k128_b = Int32(16)
+-                wob_rbs_b = Int32(32)
+-            else:
+-                wob_kp_b = Int32(4)
+-                wob_k128_b = Int32(4)
+-                wob_rbs_b = Int32(8)
++            wob_kp_b = Int32(LAYER_WOB_PARTS)
++            wob_k128_b = Int32(self.oa // (128 * LAYER_WOB_PARTS))
++            wob_rbs_b = Int32(self.oa // (64 * LAYER_WOB_PARTS))
+
+             per_chunk_b = Int32(2) * wob_kp_b * live_tgs_b
+             total_wob = (
+@@ -1048,6 +1035,7 @@
+                             ws_off_woa_group_ready=self._ws_off_woa_group_ready,
+                             ws_off_wob_arrive=self._ws_off_wob_arrive,
+                             ws_off_wob_chunk_done=self._ws_off_wob_chunk_done,
++                            ordered_r8=self.max_rows == 8,
+                         )
+                     if do_xa != Int32(0):
+                         run_xa_chunk(
+@@ -1804,7 +1792,7 @@
+             Float32(0.0),  # pm_min_amax
+             current_cuda_stream(),
+             compile_spec=KernelCompileSpec.from_key(
+-                "moe.w4a8.persistent_layer", 38, key
++                "moe.w4a8.persistent_layer", 41, key
+             ),
+         )
+         # Eagerly materialize CUDA module on this device before multi-GPU collective launch

@@ -1,0 +1,50 @@
+Subject: [EXPERIMENT] Round gathered three-rank Engram projections once
+
+Apply to the Hyperflare Recipes 5baddad9 build used for the two-way
+control. This is a TP3 diagnostic, not a launcher patch. Keep the three
+serial projections live until the last one finishes, then write the
+rounded sum over the first buffer. Re-export with a fresh forward cache.
+
+--- a/hyperflare_recipes/recipes/deepseek41/engram.py
++++ b/hyperflare_recipes/recipes/deepseek41/engram.py
+@@ -1092,6 +1092,27 @@
+     pass
+
+
++@triton.jit
++def _engram_sum3_kernel(dst, second, third, size, BLOCK: tl.constexpr):
++    i = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
++    a = tl.load(dst + i, i < size, other=0.).to(tl.float32)
++    b = tl.load(second + i, i < size, other=0.).to(tl.float32)
++    c = tl.load(third + i, i < size, other=0.).to(tl.float32)
++    tl.store(dst + i, (a + b) + c, i < size)
++
++
++@torch.library.custom_op("flare::engram_sum3", mutates_args=("dst",))
++def _engram_sum3(dst: torch.Tensor, second: torch.Tensor, third: torch.Tensor) -> None:
++    if not (dst.is_contiguous() and second.is_contiguous() and third.is_contiguous()):
++        raise ValueError("Engram sum requires contiguous projection outputs")
++    _engram_sum3_kernel[(triton.cdiv(dst.numel(), 1024),)](dst, second, third, dst.numel(), 1024)
++
++
++@_engram_sum3.register_fake
++def _engram_sum3_fake(dst, second, third):
++    pass
++
++
+ @torch.library.custom_op("flare::engram_slice_after", mutates_args=("out",))
+ def _engram_slice_after_op(
+     source: torch.Tensor, dep: torch.Tensor, out: torch.Tensor, rank: int, local_cols: int
+@@ -2769,6 +2790,12 @@
+
+         first = source[0].contiguous() if source.ndim == 3 else source[:, :c].contiguous()
+         out = self.projection(first, weight=_rank_weight(0))
++        if self.world_size == 3:
++            # Preserve the serialized projection order, but round only after the last rank.
++            second = self.projection(_engram_slice_after(source, out, 1, c), weight=_rank_weight(1))
++            third = self.projection(_engram_slice_after(source, second, 2, c), weight=_rank_weight(2))
++            _engram_sum3(out, second, third)
++            return out
+         for r in range(1, self.world_size):
+             chunk = _engram_slice_after(source, out, r, c)
+             partial = self.projection(chunk, weight=_rank_weight(r))

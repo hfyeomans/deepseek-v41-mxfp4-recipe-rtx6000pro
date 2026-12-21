@@ -1,0 +1,128 @@
+Subject: [EXPERIMENT] Order exact candidate ties in MXFP4 prefill
+
+For local-inference-lab/flashinfer 4d616af2 after ordered.patch,
+hierarchical.patch and dense.patch. Keep each logical position unique.
+Use a private cache. This test covers local trims and a two-block relay,
+not the wider cooperative merges used for decode.
+
+--- a/flashinfer/experimental/b12x/attention/dsa_indexer/fused_indexer.py
++++ b/flashinfer/experimental/b12x/attention/dsa_indexer/fused_indexer.py
+@@ -1928,6 +1928,7 @@
+     indices_only: cutlass.Constexpr[bool] = False,
+     priority_id: Int32 | None = None,
+     threads: cutlass.Constexpr[int] = 1024,
++    logical_ties: cutlass.Constexpr[bool] = False,
+ ):
+     """Select exact top-k from BF16-rounded scores with two ordered-key bytes."""
+     keys = cute.make_rmem_tensor(((max_items + threads - 1) // threads,), Uint32)
+@@ -2055,6 +2056,8 @@
+     cute.arch.sync_threads()
+     pivot = _smem_ld(thr, Int32(0))
+     remaining = _smem_ld(lr, Int32(0))
++    if cutlass.const_expr(logical_ties):
++        tied = Int32(s_hist0[pivot])
+     for slot in cutlass.range_constexpr((max_items + threads - 1) // threads):
+         i = tx + Int32(slot * threads)
+         if i < n_total:
+@@ -2066,9 +2069,49 @@
+                     if pos < topk_static:
+                         s_out[pos] = i
+                 if digit == pivot:
+-                    old_rem = _smem_xadd(lr, Int32(0), Int32(-1))
+-                    if old_rem > Int32(0):
+-                        s_out[topk_static - old_rem] = i
++                    if cutlass.const_expr(logical_ties):
++                        # Bin 256 was cleared but never counts a byte. Use it to
++                        # gather the boundary, never to choose which tied IDs fit.
++                        if tied == remaining:
++                            pos = _smem_xadd(h0, Int32(256), Int32(1))
++                            s_out[topk_static - remaining + pos] = i
++                        elif tied <= Int32(384):
++                            pos = _smem_xadd(h0, Int32(256), Int32(1))
++                            s_hist1[pos] = i
++                        else:
++                            earlier = Int32(0)
++                            j = Int32(0)
++                            while j < n_total:
++                                if (_convert_to_uint32(Float32(vin_v[j])) >> Uint32(16)) == key:
++                                    # Masked entries share ID -1. Rank by slot last
++                                    # so every output has exactly one writer.
++                                    if (Int32(vin_g[j]) < Int32(vin_g[i])) | (
++                                        (Int32(vin_g[j]) == Int32(vin_g[i])) & (j < i)
++                                    ):
++                                        earlier += Int32(1)
++                                j += Int32(1)
++                            if earlier < remaining:
++                                s_out[topk_static - remaining + earlier] = i
++                    else:
++                        old_rem = _smem_xadd(lr, Int32(0), Int32(-1))
++                        if old_rem > Int32(0):
++                            s_out[topk_static - old_rem] = i
++
++    if cutlass.const_expr(logical_ties):
++        cute.arch.sync_threads()
++        if (tied > remaining) & (tied <= Int32(384)) & (tx < tied):
++            index = Int32(s_hist1[tx])
++            earlier = Int32(0)
++            j = Int32(0)
++            while j < tied:
++                other = Int32(s_hist1[j])
++                if (Int32(vin_g[other]) < Int32(vin_g[index])) | (
++                    (Int32(vin_g[other]) == Int32(vin_g[index])) & (other < index)
++                ):
++                    earlier += Int32(1)
++                j += Int32(1)
++            if earlier < remaining:
++                s_out[topk_static - remaining + earlier] = index
+
+     cute.arch.sync_threads()
+     prefix |= Uint32(pivot) << Uint32(0)
+@@ -3078,6 +3121,12 @@
+         # Other encodings retain enough candidate slots for a full carry.
+         self.cands = 512 if self.mxfp4 else self.carry_cap
+         self.selection_groups = int(mxfp4_partition_count)
++        if (self.mxfp4 and self.candidates and self.ordered_output
++                and self.ctas_per_group == 2 and self.selection_groups == 1):
++            # Use the ordered relay and fit both complete local top-k lists.
++            # The cooperative merge and coarse-bin overflow both race on ties.
++            self.merge_threshold = self.max_seq_capacity
++            self.cands = self.ctas_per_group * self.topk
+         if self.selection_groups != 1 and self.tile_schedule != "contiguous":
+             raise ValueError("private MXFP4 carries require contiguous tile scheduling")
+         if self.selection_groups != 1 and self.mxfp4_compact_shared:
+@@ -4788,6 +4837,7 @@
+                                 thr,
+                                 lr,
+                                 threads=self.radix_threads,
++                                logical_ties=self.ordered_output and self.candidates,
+                             )
+                             cute.arch.sync_threads()
+                             i = Int32(tx)
+@@ -4888,6 +4938,7 @@
+                             thr,
+                             lr,
+                             threads=self.radix_threads,
++                            logical_ties=self.ordered_output and self.candidates,
+                         )
+                         cute.arch.sync_threads()
+                         i = Int32(tx)
+--- a/flashinfer/experimental/b12x/attention/dsa_indexer/_mxfp4_preparation.py
++++ b/flashinfer/experimental/b12x/attention/dsa_indexer/_mxfp4_preparation.py
+@@ -1035,7 +1035,7 @@
+         Int32(1),
+         current_cuda_stream(),
+         compile_spec=KernelCompileSpec.from_key(
+-            "attention.indexer.mxfp4_multiquery_local", 22, local_spec_key
++            "attention.indexer.mxfp4_multiquery_local", 22, (*local_spec_key, "logical_carry_v1")
+         ),
+     )
+     merge = None
+@@ -1416,7 +1416,7 @@
+                     dynamic_1d=True,
+                 ),
+                 compile_spec=KernelCompileSpec.from_key(
+-                    "attention.indexer.fused_indexer", 18, (facts.to_dict(),)
++                    "attention.indexer.fused_indexer", 18, (facts.to_dict(), "logical_trim_v2")
+                 ),
+             )
+             if kernel.merge_in_kernel and not kernel.self_reset:

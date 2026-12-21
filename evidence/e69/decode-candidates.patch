@@ -1,0 +1,51 @@
+Subject: [EXPERIMENT] Break MXFP4 candidate ties by full logical position
+
+Apply after decode-topk.patch in the sync478 FlashInfer tree. A shortlist
+with at most 16,384 entries can refer to positions above 65,535. Use the
+cache length for the radix bound and invalidate the compiled selector.
+
+--- a/flashinfer/experimental/b12x/attention/dsa_indexer/fused_indexer.py
++++ b/flashinfer/experimental/b12x/attention/dsa_indexer/fused_indexer.py
+@@ -5743,7 +5743,7 @@
+                                 s_hist0[tx] = Int32(0)
+                             cute.arch.sync_threads()
+                             if cutlass.const_expr(self.mxfp4):
+-                                if cutlass.const_expr(self.ordered_output and not self.candidates):
++                                if cutlass.const_expr(self.ordered_output):
+                                     # Scratch reset excludes FP8's fine histogram. Clear our
+                                     # position bins before the first score barrier publishes them.
+                                     if cta_in_group == Int32(0):
+@@ -5934,16 +5934,20 @@
+                                     winners = winners + count_gt
+                                     remaining_k = remaining_k - count_gt
+                                 last_position = Int32(0x7FFFFFFF)
+-                                if cutlass.const_expr(self.mxfp4 and self.ordered_output and not self.candidates):
++                                if cutlass.const_expr(self.mxfp4 and self.ordered_output):
+                                     # Refine only a split boundary, using descending ~position.
+                                     # Keep the score-only winners separate from the tie quota.
+                                     pos_mask = Uint32(0)
+                                     pos_prefix = Uint32(0)
+                                     slots = remaining_k
+                                     count = bin_count
++                                    position_limit = seq_len
++                                    if cutlass.const_expr(self.candidates):
++                                        # Candidate count does not bound the logical positions.
++                                        position_limit = Int32(seqlens_per_query[q_idx])
+                                     for shift_id in (24, 16, 8, 0):
+                                         if cutlass.const_expr(self.output_position_capacity > (1 << shift_id)):
+-                                            if (count > slots) & (seq_len > Int32(1 << shift_id)):
++                                            if (count > slots) & (position_limit > Int32(1 << shift_id)):
+                                                 barrier_phase = _coop_narrow_round(
+                                                     merge_state, group_id, _FUSED_FINE0 + (shift_id // 8) * 256,
+                                                     s_c0_values, carry_count, mask, prefix, coop_hist_addr,
+--- a/flashinfer/experimental/b12x/attention/dsa_indexer/_mxfp4_preparation.py
++++ b/flashinfer/experimental/b12x/attention/dsa_indexer/_mxfp4_preparation.py
+@@ -1417,7 +1417,7 @@
+                     dynamic_1d=True,
+                 ),
+                 compile_spec=KernelCompileSpec.from_key(
+-                    "attention.indexer.fused_indexer", 18, (facts.to_dict(), "logical_trim_v2")
++                    "attention.indexer.fused_indexer", 18, (facts.to_dict(), "logical_trim_v3")
+                 ),
+             )
+             if kernel.merge_in_kernel and not kernel.self_reset:

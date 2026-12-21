@@ -1,8 +1,49 @@
 # Launcher configuration registry
 
+## Switch between two and three GPUs
+
+**Choose `tp2` or `tp3` at launch.** No argument still starts TP2. A switch restarts the server and drops its conversation cache. Both use `http://127.0.0.1:8000/v1` and `dsv41-flash-hybrid` by default. Keep the same `PORT`, `SERVED_MODEL_NAME`, `API_KEY_FILE` and `CONTAINER_NAME` if you override them.
+
+| Recipe | Engine and devices | Capacity | `--wait` |
+|---|---|---|---|
+| `tp2` (default) | SGLang + KT, GPUs 0 and 1 plus CPU experts | 262,144 tokens × 4 at the default settings | Check the model, release shard pages and prime one long prompt. |
+| `tp3` | Patched Hyperflare, GPUs 0, 1 and 2, all routed experts resident | 262,144 × 4 or up to 1,048,576 for one request, sharing 1,114,112 GPU cache tokens | Verify the signed core and weights, then require a short, correct streamed answer. No long prime. |
+
+Preview both without starting a container. A preview before TP3 installation shows a placeholder for its Docker image. Stop the old server only after its requests finish. Use a clean shell for the next launch: TP3 rejects `PROFILE`, `KT_*`, `DSPARK`, TP2 fit overrides and any `TP_GPU_IDS` other than `0,1,2`. It never falls back to TP2.
+
+```bash
+scripts/serve-hybrid.sh tp2 --print
+scripts/serve-hybrid.sh tp3 --print
+
+# After the one-time TP3 install, from a running TP2 server:
+scripts/stop.sh
+scripts/serve-hybrid.sh tp3 --wait
+python3 scripts/evidence_manifest.py show
+
+# Return to the two-card default:
+scripts/stop.sh
+scripts/serve-hybrid.sh tp2 --wait
+```
+
+For authenticated launches, export `API_KEY_FILE` pointing at the same single-line bearer file for the server and clients. **Upgrade TP2 to [overlay 0069](../patches/sglang/README.md#apply) and rotate any key used with older builds.** Older SGLang startup logs could contain the key even when mounted from a file. The [switch test](../evidence/e71/README.md#switching-recipes) checks that both engines reject requests without it and keep it out of their logs.
+
+### Install a local TP3 export once
+
+TP2 needs none of these files. TP3 needs a trusted, **patched** `flare` executable, its local runtime image, the matching [signed Flash-1214 export](../evidence/e71/README.md#build-the-target-only-export), its existing publisher trust store and Hyperflare's `io_uring` seccomp file. An unmodified community export does not have the required sampling contract. The installer does not download, sign or approve anything.
+
+```bash
+scripts/tp3.py --core "$CORE_DIR/model.safetensors" --flare "$FLARE" \
+  --trust-store "$TRUST_STORE" --image "$RUNTIME_IMAGE" \
+  --seccomp "$HYPERFLARE/selene-manager/deploy/seccomp-io-uring.json"
+```
+
+The installer hard-links the read-only core and companions into `~/.cache/dsv41-recipe/tp3`. If the export lives on another filesystem, set `TP3_DIR` to an unused absolute path **on that filesystem**, both for installation and launch. Never edit a linked export in place. Use another directory for a different build. The receipt records the image ID, core ID and file hashes. A compatible shape and signature do not prove a different build passed [the same tests](../evidence/e71/README.md).
+
+TP3 binds only to `127.0.0.1`. It uses a 218 GiB container limit, hybrid Engram at 112 GiB, 3,840-token chunks and no predictor. The signed target defaults to temperature 1. Request `temperature: 0` for greedy or a supported positive value through 1. Omit sampler overrides such as `top_p: 0.9` or `top_k: 1`: unsupported values return HTTP 400. For non-thinking requests the shared client field is `reasoning_effort: "none"`. Do not assume engine-specific template fields transfer. The TP2 `adaptive` profile does **not** enable TP3 drafting.
+
 ## Choose a TP2 profile
 
-**The launcher currently runs two GPUs with SGLang + KT.** `TP_GPU_IDS` chooses the pair and `PROFILE` chooses how that pair serves requests. Neither selects the engine. [Hyperflare TP3](../evidence/e69/README.md) is a separate experiment. `PROFILE=tp3` and a third GPU ID are invalid today. [E71](../plan/EXPERIMENTS.md#switching-recipes) will test switching recipes by restarting on the same endpoint.
+On TP2, `TP_GPU_IDS` chooses the pair and `PROFILE` chooses how that pair serves requests. Neither selects the engine. `PROFILE=tp3` is invalid. The registry and profile settings below apply to TP2.
 
 Start with **`qualified`** for shared use, long prompts or the context ladder. Try **`adaptive`** for one coding agent if finishing sooner matters more than seeing the first token quickly. `PROFILE` selects a startup configuration, not a per-request mode. Neither profile moves experts while serving or switches to TP3.
 

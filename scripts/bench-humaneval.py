@@ -9,7 +9,8 @@ Two phases, both from this script:
             program file per problem (model code + the dataset's check()).
   score     runs every program inside a throwaway container with no network (--network none,
             default image dsv41-kt:recipe, mounted read-only), one subprocess per problem with a
-            wall timeout; a problem passes when check() exits 0.
+            wall timeout; a problem passes when check() exits 0. Each process starts with the
+            same --test-seed and hash seed 0, independently of the model's --seed.
 
 Both phases write report.json, stamped with the serve's evidence manifest like the other served
 scripts. The six problems the mlx-stream V4.1-Flash recipe fails (32, 83, 132, 140, 145, 163) are
@@ -53,11 +54,15 @@ RUNNER = r'''
 import json, os, subprocess, sys
 progs = sorted(os.listdir("/work/programs"))
 timeout = float(sys.argv[1])
+# HumanEval 38, 50 and 53 draw test inputs from Python's global RNG.
+seed = int(sys.argv[2])
+os.environ["PYTHONHASHSEED"] = "0"
+run = f"import random, runpy, sys; random.seed({seed}); runpy.run_path(sys.argv[1], run_name='__main__')"
 out = {}
 for name in progs:
     path = os.path.join("/work/programs", name)
     try:
-        p = subprocess.run([sys.executable, path], capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run([sys.executable, "-c", run, path], capture_output=True, text=True, timeout=timeout)
         out[name[:-3]] = {"passed": p.returncode == 0, "returncode": p.returncode,
                           "stderr_tail": p.stderr[-600:]}
     except subprocess.TimeoutExpired:
@@ -88,14 +93,24 @@ def extract_program(problem: dict, text: str) -> tuple[str, str]:
     return problem["prompt"] + code, "completion"
 
 
-def generate(args, model: str, problems: list[dict], out: Path) -> dict:
+def generate(args, model: str, problems: list[dict], out: Path, *, hyperflare: bool = False) -> dict:
     programs = out / "programs"
     programs.mkdir(parents=True, exist_ok=True)
+    salt = time.time_ns()
 
     def one(problem: dict) -> dict:
         messages = [{"role": "user", "content": INSTRUCTION.format(prompt=problem["prompt"].rstrip())}]
+        options = {}
+        if hyperflare:
+            # Reusing previous turns can change the prefill path. Benchmark fresh prompts.
+            options["extra"] = dict(top_p=1.0, top_k=-1, chat_template_kwargs=dict(enable_thinking=args.thinking),
+                                    cache_salt=f"human-{salt}-{task_index(problem['task_id'])}")
         r = chat_stream(args.url, model, messages, max_tokens=args.max_tokens, temperature=0.0, seed=args.seed,
-                        thinking=args.thinking)
+                        thinking=args.thinking, **options)
+        if hyperflare and ((r.reasoning and not args.thinking) or not r.prompt_tokens or not r.completion_tokens
+                           or not r.stream_token_events or r.finish_reason not in ("stop", "length")
+                           or (r.raw_usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0)):
+            raise ValueError(f"Unexpected thinking, usage, stop or cache hit for {problem['task_id']}")
         program, mode = extract_program(problem, r.text)
         return {"task_id": problem["task_id"], "text": r.text, "program": program, "mode": mode,
                 "reasoning_chars": len(r.reasoning),
@@ -134,14 +149,14 @@ def generate(args, model: str, problems: list[dict], out: Path) -> dict:
     return gen
 
 
-def score(args, out: Path) -> dict:
+def score(args, out: Path, *, test_seed: int = 0) -> dict:
     programs = out / "programs"
     if not programs.is_dir():
         raise SystemExit(f"no programs under {out}; run the generate phase first")
     (out / "runner.py").write_text(RUNNER)
     cmd = ["docker", "run", "--rm", "--network", "none", "--entrypoint", "python3",
            "-v", f"{out.resolve()}:/work:ro", "-v", f"{out.resolve()}:/out",
-           args.image, "/work/runner.py", str(args.timeout)]
+           args.image, "/work/runner.py", str(args.timeout), str(test_seed)]
     p = subprocess.run(cmd, capture_output=True, text=True)
     if p.returncode != 0:
         raise SystemExit(f"scoring container failed rc={p.returncode}\n{p.stderr[-2000:]}")
@@ -152,6 +167,7 @@ def score(args, out: Path) -> dict:
     mlx = set(MLX_STREAM_FAILS)
     common = [i for i in range(n) if i not in mlx]
     sc = {"image": args.image, "timeout_s": args.timeout, "n": n, "passed": len(passed), "failed": failed,
+          "random_seed": test_seed, "python_hash_seed": 0,
           "pass_at_1": len(passed) / n if n else None,
           "mlx_stream_fails": {"ids": list(MLX_STREAM_FAILS),
                                "ours_passed": sorted(i for i in MLX_STREAM_FAILS if i in passed)},
@@ -171,7 +187,8 @@ def main() -> int:
     ap.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
     ap.add_argument("--output-dir", type=Path, required=True)
     ap.add_argument("--max-tokens", type=int, default=4096)
-    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--seed", type=int, default=0, help="model generation seed")
+    ap.add_argument("--test-seed", type=int, default=0, help="Python seed for randomized test cases (default: 0)")
     ap.add_argument("--concurrency", type=int, default=1, help="1 keeps per-request decode/TTFT single-stream")
     ap.add_argument("--limit", type=int, default=None, help="first N problems (smoke test)")
     ap.add_argument("--thinking", action="store_true",
@@ -191,20 +208,28 @@ def main() -> int:
             raise SystemExit(f"dataset not found: {args.dataset} (data/HumanEval.jsonl.gz from "
                              f"github.com/openai/human-eval)")
         problems = load_problems(args.dataset)[: args.limit]
-        model = args.model or get_json(f"{args.url}/v1/models")["data"][0]["id"]
+        models = get_json(f"{args.url.rstrip('/')}/v1/models")["data"]
+        selected = next((m for m in models if not args.model or m["id"] == args.model), None)
+        if selected is None:
+            raise SystemExit(f"No matching served model at {args.url}: {args.model}")
+        model = selected["id"]
+        if "flare" in selected:
+            limits = selected["flare"]["sampling_ranges"]["temperature"]
+            if not limits or limits["min"] != 0:
+                raise SystemExit(f"{model} does not advertise greedy decoding at temperature 0")
         report = {"url": args.url, "model": model, "dataset": str(args.dataset).replace(str(Path.home()), "~"),
                   "dataset_sha256": hashlib.sha256(args.dataset.read_bytes()).hexdigest(), "n_problems": len(problems),
                   "method": f"chat completion, greedy (temperature 0), one sample, thinking {'on' if args.thinking else 'off'}, last fenced block "
                             "(+ dataset prompt when the block lacks the entry point) run against check() in a "
                             "no-network container",
-                  "generate": generate(args, model, problems, out)}
+                  "generate": generate(args, model, problems, out, hyperflare="flare" in selected)}
         report["timestamp"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
         stamp_or_exit(report, report_path, "bench-humaneval.py")
         report_path.write_text(json.dumps(report, indent=2) + "\n")
     if args.phase in ("all", "score"):
         if "generate" not in report:
             raise SystemExit(f"{report_path} has no generate phase; run --phase generate first")
-        report["score"] = score(args, out)
+        report["score"] = score(args, out, test_seed=args.test_seed)
         report["timestamp"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
         stamp_or_exit(report, report_path, "bench-humaneval.py")
         report_path.write_text(json.dumps(report, indent=2) + "\n")

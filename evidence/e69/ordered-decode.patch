@@ -1,0 +1,337 @@
+Subject: [EXPERIMENT] Use ordered RMS, router and expert reductions in the r8 W4A8 full layer (after warp.patch)
+
+--- a/flashinfer/experimental/b12x/moe/_shared/kernels/persistent_layer/_layout.py
++++ b/flashinfer/experimental/b12x/moe/_shared/kernels/persistent_layer/_layout.py
+@@ -219,6 +219,7 @@
+ LAYER_HIDDEN = 5120
+ LAYER_HIDDEN_K128 = LAYER_HIDDEN // 128  # 40
+ LAYER_HIDDEN_K32 = LAYER_HIDDEN // 32  # 160
++LAYER_GATE_PARTS = LAYER_HIDDEN // 256
+ LAYER_OAK = 4096  # 8 heads * 512 per grouped wo_a block
+ LAYER_OAK_K128 = LAYER_OAK // 128  # 32
+ LAYER_HDIM = 512
+@@ -329,7 +330,9 @@
+     max_routes = mr * max_topk
+     max_entries = min(max_routes, max_experts + max_routes // span)
+     router_n_blocks = max_experts // 16  # 24
+-    router_max_split_k = 10 if mr <= 16 else 5
++    ordered = full_tail and mr == 8
++    # Full-tail r8 writes its gate splits directly to separate logit planes.
++    router_max_split_k = 0 if ordered else (10 if mr <= 16 else 5)
+     inter_half_tiles = inter // 64
+     inter_k128_ceil = (inter + 127) // 128
+     if inter == 576:
+@@ -399,7 +402,7 @@
+         "router_partials",
+         max_tgs * router_n_blocks * router_max_split_k * tg_size * 16 * 4,
+     )
+-    alloc("router_logits", mr * max_experts * 4)
++    alloc("router_logits", mr * max_experts * 4 * (LAYER_GATE_PARTS if ordered else 1))
+     alloc("router_arrive", (router_n_blocks * max_tgs + max_tgs + 2) * 4)
+     alloc("topk_w", max_routes * 4)
+     alloc("ecount", max_experts * 4)
+@@ -419,7 +422,7 @@
+     alloc("sh_gu_arrive", max_tgs * inter_half_tiles * 4)
+     alloc("sh_inter_fp8_ptx", mr * inter_k128_ceil * 32 * 4)
+     alloc("sh_inter_sf", mr * LAYER_INTER_SF_ROW_STRIDE)
+-    alloc("route_out", max_routes * LAYER_HIDDEN * 2)
++    alloc("route_out", max_routes * LAYER_HIDDEN * (4 if ordered else 2))
+     alloc("shared_out", mr * LAYER_HIDDEN * 2)
+     alloc("r2_chunk_done", PUSH_V2_CHUNKS * 4)
+     alloc("sh2_chunk_done", PUSH_V2_CHUNKS * 4)
+--- a/flashinfer/experimental/b12x/moe/_shared/kernels/persistent_layer/_attn_tail.py
++++ b/flashinfer/experimental/b12x/moe/_shared/kernels/persistent_layer/_attn_tail.py
+@@ -102,6 +102,7 @@
+     warp_reduce_sum_f32,
+ )
+ from ._layout import (
++    LAYER_GATE_PARTS,
+     LAYER_HC,
+     LAYER_HDIM,
+     LAYER_HIDDEN,
+@@ -1517,6 +1518,7 @@
+     ws_off_xa_chunk_done: cutlass.Constexpr,
+     ws_off_owna_done: cutlass.Constexpr,
+     ws_off_owna_ready: cutlass.Constexpr,
++    ordered_r8: cutlass.Constexpr = False,
+ ) -> None:
+     """Execute J_OWNA(s in 0..159, span_idx): Post-Attn mHC + 8-way butterfly fn projection."""
+     # Wait only for this slice's 128-col Attention AllReduce chunk (s >> 2)!
+@@ -1638,9 +1640,10 @@
+                     if lane == Int32(0):
+                         st_shared_f32(sq_smem + (warp << Int32(3)), s_r1)
+                         st_shared_f32(sq_smem + (warp << Int32(3)) + Int32(4), s_xc)
+-                        red_global_add_f32(
+-                            ws_base + Int64(ws_off_rs) + Int64(tok) * Int64(4), s_xc
+-                        )
++                        if cutlass.const_expr(not ordered_r8):
++                            red_global_add_f32(
++                                ws_base + Int64(ws_off_rs) + Int64(tok) * Int64(4), s_xc
++                            )
+                 else:
+                     st_global_cg_bf16_from_f32(resid1_base + res_off, Float32(0.0))
+                     st_global_cg_bf16_from_f32(
+@@ -1955,9 +1958,10 @@
+                     if lane == Int32(0):
+                         st_global_cg_f32(mix_row + Int64(LAYER_MIX * 4), s_r1)
+                         st_global_cg_f32(mix_row + Int64((LAYER_MIX + 1) * 4), s_xc)
+-                        red_global_add_f32(
+-                            ws_base + Int64(ws_off_rs) + Int64(tok) * Int64(4), s_xc
+-                        )
++                        if cutlass.const_expr(not ordered_r8):
++                            red_global_add_f32(
++                                ws_base + Int64(ws_off_rs) + Int64(tok) * Int64(4), s_xc
++                            )
+                 else:
+                     st_global_cg_bf16_from_f32(resid1_base + res_off, Float32(0.0))
+                     st_global_cg_bf16_from_f32(
+@@ -1979,9 +1983,34 @@
+     cute.arch.sync_threads()
+     if tid == Int32(0):
+         prev = atom_add_acq_rel_gpu_i32(ws_base + Int64(ws_off_owna_done), Int32(1))
+-        if prev == Int32(LAYER_HIDDEN_K32) * owna_spans - Int32(1):
++        if cutlass.const_expr(ordered_r8):
++            st_shared_i32(smem_base, prev)
++        elif prev == Int32(LAYER_HIDDEN_K32) * owna_spans - Int32(1):
+             st_release_gpu_u32(ws_base + Int64(ws_off_owna_ready), Uint32(1))
+
++    if cutlass.const_expr(ordered_r8):
++        # One span. The last CTA acquires all slices before publishing the norm.
++        # Gather the existing mixp column in parallel, then add in slice order.
++        cute.arch.sync_threads()
++        if ld_shared_i32(smem_base) == Int32(LAYER_HIDDEN_K32 - 1):
++            stride = Int32((LAYER_HIDDEN_K32 + 1) * 4)
++            scratch = smem_base + Int32(16)
++            if tid < Int32(LAYER_HIDDEN_K32):
++                for t in cutlass.range(m_live, unroll=1):
++                    part = t * Int32(LAYER_HIDDEN_K32) + tid
++                    ptr = ws_base + Int64(ws_off_mixp + (LAYER_MIX + 1) * 4)
++                    val = ld_global_cg_f32(ptr + Int64(part) * Int64(LAYER_MIX_STRIDE * 4))
++                    st_shared_f32(scratch + t * stride + tid * Int32(4), val)
++            cute.arch.sync_threads()
++            if tid < m_live:
++                total = Float32(0.0)
++                for j in cutlass.range(LAYER_HIDDEN_K32, unroll=16):
++                    total = total + ld_shared_f32(scratch + tid * stride + j * Int32(4))
++                st_global_cg_f32(ws_base + Int64(ws_off_rs) + Int64(tid) * Int64(4), total)
++            cute.arch.sync_threads()
++            if tid == Int32(0):
++                st_release_gpu_u32(ws_base + Int64(ws_off_owna_ready), Uint32(1))
++
+
+ @cute.jit
+ def run_mix_tile(
+@@ -2284,8 +2313,9 @@
+     ws_off_router_logits: cutlass.Constexpr,
+     ws_off_router_arrive: cutlass.Constexpr,
+     emit_y_fp8_b12x: cutlass.Constexpr = True,
++    ordered_r8: cutlass.Constexpr = False,
+ ) -> None:
+-    """64-row BF16 Router GEMV with fused inline RMSNorm+MXFP8 (rb==0) on r8/r16 and 1-slot red4.
++    """64-row BF16 Router GEMV with fused inline RMSNorm+MXFP8 (rb==0) on r8/r16.
+
+     - max_tgs == 1 (r8/r16, gate_kp=20, 256 cols/CTA): eliminates J_XNORM completely!
+       Computes RMSNorm(xc) -> BF16 SMEM [tg_cnt, 256]; rb==0 also emits y_fp8_b12x/ptx/sf
+@@ -2488,7 +2518,7 @@
+                 acc0, acc1, acc2, acc3 = bf16_mma_m16n8k16_f32(
+                     acc0, acc1, acc2, acc3, wa6, wb6, wa7, wb7, x6, x7
+                 )
+-            # SMEM reduction of sub_half=0 + sub_half=1 -> ONE single coalesced red4!
++            # Combine the two 128-column halves before publishing this split.
+             v0, v1, v2, v3 = _transpose_mma_16x8_tail(acc0, acc1, acc2, acc3, lane)
+             tok_l = ((lane & Int32(3)) << Int32(1)) + ((lane >> Int32(2)) & Int32(1))
+             row_q = (
+@@ -2512,7 +2542,11 @@
+                     )
+                     * Int64(4)
+                 )
+-                red_global_add_v4_f32(dst_g, v0 + u0, v1 + u1, v2 + u2, v3 + u3)
++                if cutlass.const_expr(ordered_r8):
++                    plane = Int64(kp) * Int64(tg_size * num_experts * 4)
++                    st_global_cg_v4_f32(dst_g + plane, v0 + u0, v1 + u1, v2 + u2, v3 + u3)
++                else:
++                    red_global_add_v4_f32(dst_g, v0 + u0, v1 + u1, v2 + u2, v3 + u3)
+         else:
+             # r16: sub_half=0 owns tokens 0..7, sub_half=1 owns tokens 8..15 (0 atomic collision!)
+             tt0 = sub_half << Int32(3)
+@@ -2659,7 +2693,7 @@
+     ws_off_total_fc1_tasks: cutlass.Constexpr,
+     ws_off_route_ready: cutlass.Constexpr,
+ ) -> None:
+-    """1-CTA-per-token 8-warp cooperative Top-K + lock-free coalescing (clears router_logits in-place!)."""
++    """1-CTA-per-token 8-warp cooperative Top-K + lock-free coalescing."""
+     r_tg = Int32(0) if cutlass.const_expr(max_tgs == 1) else (r_tok >> Int32(4))
+     if tid == Int32(0):
+         spin_wait_ge_u32(
+@@ -2685,18 +2719,26 @@
+         else Int32(0)
+     )
+
+-    # Always read + clear router_logits in-place so next layer's red4 starts from clean 0.0!
++    # r8 overwrites every live plane. Only atomic accumulators need clearing.
+     x0_r = Float32(0.0)
+     x1_r = Float32(0.0)
+-    if ok0 != Int32(0):
+-        addr0 = logits_row_base + Int64(e0) * Int64(4)
+-        x0_r = ld_global_cg_f32(addr0)
+-        st_global_cg_f32(addr0, Float32(0.0))
+-    if cutlass.const_expr(epw > 32):
+-        if ok1 != Int32(0):
+-            addr1 = logits_row_base + Int64(e1) * Int64(4)
+-            x1_r = ld_global_cg_f32(addr1)
+-            st_global_cg_f32(addr1, Float32(0.0))
++    if cutlass.const_expr(max_rows == 8):
++        for k in cutlass.range(LAYER_GATE_PARTS, unroll=5):
++            row = logits_row_base + Int64(k) * Int64(max_rows * num_experts * 4)
++            if ok0 != Int32(0):
++                x0_r = x0_r + ld_global_cg_f32(row + Int64(e0) * Int64(4))
++            if ok1 != Int32(0):
++                x1_r = x1_r + ld_global_cg_f32(row + Int64(e1) * Int64(4))
++    else:
++        if ok0 != Int32(0):
++            addr0 = logits_row_base + Int64(e0) * Int64(4)
++            x0_r = ld_global_cg_f32(addr0)
++            st_global_cg_f32(addr0, Float32(0.0))
++        if cutlass.const_expr(epw > 32):
++            if ok1 != Int32(0):
++                addr1 = logits_row_base + Int64(e1) * Int64(4)
++                x1_r = ld_global_cg_f32(addr1)
++                st_global_cg_f32(addr1, Float32(0.0))
+
+     if _is_tok_valid_mask(smem_tok_valid, r_tok) != Int32(0):
+         cb_row_base = cb_base
+--- a/flashinfer/experimental/b12x/moe/_shared/kernels/w4a8_persistent_layer.py
++++ b/flashinfer/experimental/b12x/moe/_shared/kernels/w4a8_persistent_layer.py
+@@ -123,6 +123,7 @@
+     CTRL_WOB_CURSOR,
+     CTRL_WORDS,
+     CTRL_XF_ALL_DONE,
++    LAYER_GATE_PARTS,
+     LAYER_HC,
+     LAYER_HIDDEN,
+     LAYER_HIDDEN_K32,
+@@ -411,7 +412,7 @@
+             self.csf_down_reader = None
+
+         self.gate_n_blocks = num_experts // 64
+-        self.gate_kp = 20 if self.max_tgs == 1 else 10
++        self.gate_kp = LAYER_GATE_PARTS if self.max_tgs == 1 else 10
+         self.gate_tasks_per_tg = self.gate_n_blocks * self.gate_kp
+         self.router_n_blocks = num_experts // 16
+         if max_rows == 96:
+@@ -1134,6 +1135,7 @@
+                         ws_off_xa_chunk_done=self._ws_off_xa_chunk_done,
+                         ws_off_owna_done=self._ws_off_owna_done,
+                         ws_off_owna_ready=self._ws_off_owna_ready,
++                        ordered_r8=self.max_rows == 8,
+                     )
+             else:
+                 owna_active = Int32(1)
+@@ -1185,6 +1187,7 @@
+                             ws_off_xa_chunk_done=self._ws_off_xa_chunk_done,
+                             ws_off_owna_done=self._ws_off_owna_done,
+                             ws_off_owna_ready=self._ws_off_owna_ready,
++                            ordered_r8=self.max_rows == 8,
+                         )
+                         if total_owna <= Int32(self.grid_ctas):
+                             owna_active = Int32(0)
+@@ -1287,6 +1290,7 @@
+                         ws_off_router_logits=self._ws_off_router_logits,
+                         ws_off_router_arrive=self._ws_off_router_arrive,
+                         emit_y_fp8_b12x=(not self.canonical_presplit),
++                        ordered_r8=self.max_rows == 8,
+                     )
+                     if cutlass.const_expr(not disjoint_r8_r16):
+                         cute.arch.sync_threads()
+@@ -1800,7 +1804,7 @@
+             Float32(0.0),  # pm_min_amax
+             current_cuda_stream(),
+             compile_spec=KernelCompileSpec.from_key(
+-                "moe.w4a8.persistent_layer", 37, key
++                "moe.w4a8.persistent_layer", 38, key
+             ),
+         )
+         # Eagerly materialize CUDA module on this device before multi-GPU collective launch
+--- a/flashinfer/experimental/b12x/moe/_shared/kernels/w4a8_persistent_ffn.py
++++ b/flashinfer/experimental/b12x/moe/_shared/kernels/w4a8_persistent_ffn.py
+@@ -1525,7 +1525,23 @@
+             s4, s5 = unpack_bf16x2_fast(su2)
+             s6, s7 = unpack_bf16x2_fast(su3)
+
+-            if cutlass.const_expr(self.full_tail):
++            if cutlass.const_expr(self.full_tail and self.max_rows == 8):
++                # FC2 wrote one FP32 vector per route. Fold by top-k slot, then
++                # add the shared output, rounding only at the peer boundary.
++                ptr = ws_base + Int64(self._ws_off_route_out) + Int64(4) * (
++                    Int64(tok) * Int64(self.top_k * PERSISTENT_FFN_HIDDEN) + Int64(col0)
++                )
++                a0, a1, a2, a3 = ld_global_cg_v4_f32(ptr)
++                a4, a5, a6, a7 = ld_global_cg_v4_f32(ptr + Int64(16))
++                for k_i in cutlass.range_constexpr(1, self.top_k):
++                    entry = ptr + Int64(k_i * PERSISTENT_FFN_HIDDEN * 4)
++                    r0, r1, r2, r3 = ld_global_cg_v4_f32(entry)
++                    r4, r5, r6, r7 = ld_global_cg_v4_f32(entry + Int64(16))
++                    a0, a1, a2, a3 = a0 + r0, a1 + r1, a2 + r2, a3 + r3
++                    a4, a5, a6, a7 = a4 + r4, a5 + r5, a6 + r6, a7 + r7
++                s0, s1, s2, s3 = s0 + a0, s1 + a1, s2 + a2, s3 + a3
++                s4, s5, s6, s7 = s4 + a4, s5 + a5, s6 + a6, s7 + a7
++            elif cutlass.const_expr(self.full_tail):
+                 # FP32 yracc[tok, col0..col0+7] accumulated by coalesced 128-bit red4 in FC2;
+                 # read + clear in-place (3.5x less memory traffic than 6x BF16 route_out!).
+                 yr_ptr = (
+@@ -6252,8 +6268,8 @@
+                                 )
+
+                     if cutlass.const_expr(self.full_tail):
+-                        # Reduce k_half in smem_base (zero bank conflicts, 2x fewer global red4 atomics
+-                        # and 0 intra-CTA yracc collisions!) when two_tile == 0; direct red4 on two_tile != 0.
++                        # In r8, two_tile is always zero: the two warp groups
++                        # own opposite K halves of the same token tile.
+                         v0, v1, v2, v3 = _transpose_mma_16x8(a00, a01, a02, a03, lane)
+                         u0, u1, u2, u3 = _transpose_mma_16x8(a10, a11, a12, a13, lane)
+                         ent_idx = (
+@@ -6261,11 +6277,7 @@
+                             + ((lane & Int32(3)) << Int32(1))
+                             + ((lane >> Int32(2)) & Int32(1))
+                         )
+-                        if (
+-                            cutlass.const_expr(self.max_rows == 8)
+-                            and two_tile == Int32(0)
+-                            and m_live_fc2 <= Int32(2)
+-                        ):
++                        if cutlass.const_expr(self.max_rows == 8):
+                             smem_kh_off = smem_base + (
+                                 ((n32 << Int32(5)) + lane) << Int32(5)
+                             )
+@@ -6288,7 +6300,6 @@
+                                     + Int64(self._ws_off_topk_w)
+                                     + Int64(p_r) * Int64(4)
+                                 )
+-                                tok_r = p_r // Int32(self.top_k)
+                                 row_q = (
+                                     (n32 << Int32(5))
+                                     + ((lane >> Int32(4)) << Int32(2))
+@@ -6298,20 +6309,20 @@
+                                     ws_base
+                                     + Int64(self._ws_off_route_out)
+                                     + Int64(
+-                                        tok_r * Int32(PERSISTENT_FFN_HIDDEN)
++                                        p_r * Int32(PERSISTENT_FFN_HIDDEN)
+                                         + (ot << Int32(7))
+                                         + row_q
+                                     )
+                                     * Int64(4)
+                                 )
+-                                red_global_add_v4_f32(
++                                st_global_cg_v4_f32(
+                                     dst_yr,
+                                     (v0 + sv0) * w_f,
+                                     (v1 + sv1) * w_f,
+                                     (v2 + sv2) * w_f,
+                                     (v3 + sv3) * w_f,
+                                 )
+-                                red_global_add_v4_f32(
++                                st_global_cg_v4_f32(
+                                     dst_yr + Int64(64),
+                                     (u0 + su0) * w_f,
+                                     (u1 + su1) * w_f,

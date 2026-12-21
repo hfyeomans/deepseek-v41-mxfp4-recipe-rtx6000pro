@@ -6,7 +6,7 @@ Everything this recipe changes in SGLang, as `git format-patch` files on top of 
 |---|---|
 | Upstream base | `sgl-project/sglang` commit `da64c5cbb8cf6bfd39be19da43573fdfd484c43a` — "[DSV4.1] Support raw-index output in TopK v2 (port of #33672) (#39098)", the commit the `lmsysorg/sglang:dev-dsv41` image was built from (`ai.sglang.build.commit` label; see `PROVENANCE.md`) |
 | Overlay branch | `dsv41-kt-hybrid` in the local clone `~/dev/src/sglang-dsv41-overlay` (no fork, no push) |
-| Exported head | `f4a1410a8520387c44f0836256b40e709f4ac20b`, tree `c9466ef45ee56540f5f5d4ec0ccf74c561df2415`, 67 patches. The `recipe-2026-10` tag stays at `682fc6a0` (0050). See [SERIES.env](SERIES.env) and the index below. |
+| Exported head | `4cdeec69ca0bca7ece7eb376d7fedb37e50d7c32`, tree `0b416cc0a416ba0b2418ae28b467f9fdc34dd3ea`, 69 patches. The `recipe-2026-10` tag stays at `682fc6a0` (0050). See [SERIES.env](SERIES.env) and the index below. |
 | Commits as written | no history rewrite: author, dates and messages are the overlay's. A themed rebase into ≈ 8 reviewable units is **T3.24c-ii**, an owner decision |
 
 ## Apply
@@ -15,12 +15,14 @@ Everything this recipe changes in SGLang, as `git format-patch` files on top of 
 git clone https://github.com/sgl-project/sglang && cd sglang
 git checkout --detach da64c5cbb8cf6bfd39be19da43573fdfd484c43a
 git am /path/to/recipe/patches/sglang/*.patch
-git rev-parse 'HEAD^{tree}'        # must print c9466ef45ee56540f5f5d4ec0ccf74c561df2415 (OVERLAY_TREE in SERIES.env)
+git rev-parse 'HEAD^{tree}'        # must print 0b416cc0a416ba0b2418ae28b467f9fdc34dd3ea (OVERLAY_TREE in SERIES.env)
 ```
 
-**Upgrading:** stop the server first. In a clean overlay checkout at 0064 (tree `824ee9a5a210df75acbadba48bdd8ec07753e380`), run `git am /path/to/recipe/patches/sglang/006[567]-*.patch`. From 0066 (tree `76630b3016c836637dab6f4f49990f190593ae5a`), apply only `0067-*.patch`. Check the resulting tree as above. Adaptive verification requires 0065 and 0066. Patch 0067 changes startup for both profiles.
+**Upgrading:** stop the server first. From a clean TP2 freeze checkout at 0067 (tree `c9466ef45ee56540f5f5d4ec0ccf74c561df2415`), run `git am /path/to/recipe/patches/sglang/006[89]-*.patch`. From 0064 use `006[5-9]-*.patch`, or from 0066 use `006[7-9]-*.patch`. Verify the resulting tree as above. No image rebuild is needed.
 
-Only `python/sglang/` changes. The runtime image never contains these patches: [`scripts/serve-hybrid.sh`](../../scripts/serve-hybrid.sh) bind-mounts `$OVERLAY_DIR/python/sglang` read-only over `/sgl-workspace/sglang/python/sglang` inside `dsv41-kt:recipe`, so a checkout produced by the commands above can serve by setting `OVERLAY_DIR` to it. `config/Dockerfile.dsv41-kt` builds the image (base image digest + pruned kt-kernel wheel + the kt patches); the overlay is applied at run time, not build time.
+**Keyed TP2 launches require 0068 and 0069.** The earlier file mount protected the process arguments but SGLang could still print the bearer token in startup logs and return it in `/server_info`. Rotate keys used with those builds. The launcher checks the mounted source files because `git am` can change commit IDs.
+
+Only `python/sglang/` is mounted at runtime. [`scripts/serve-hybrid.sh`](../../scripts/serve-hybrid.sh) bind-mounts `$OVERLAY_DIR/python/sglang` read-only over `/sgl-workspace/sglang/python/sglang` inside `dsv41-kt:recipe`, so a checkout produced by the commands above can serve by setting `OVERLAY_DIR` to it. `config/Dockerfile.dsv41-kt` builds the image (base image digest + pruned kt-kernel wheel + the kt patches); the overlay is applied at run time, not build time.
 
 ## Keep in sync
 
@@ -101,3 +103,5 @@ Recipe tasks and experiments are in `plan/TASKS.md` and `plan/ROADMAP.md`; the u
 | 0065 | `60fde2a0` | Use each compact row's own request history for Engram lookups. | [T7.6d / E61d](../../evidence/e61/README.md#e61d-compact-verification-needs-per-request-boundaries) | local |
 | 0066 | `6d5e3e29` | Use the same token owners in attention when requests verify different numbers of drafts. | [T7.6d / E61d](../../evidence/e61/README.md#e61d-compact-verification-needs-per-request-boundaries) | local |
 | 0067 | `f4a1410a` | Release each compact KT layer's file handles immediately without a full heap scan. Keep the final collection. | [T7.7 / E72c](../../evidence/e72/README.md#e72c-release-each-layer-without-scanning-the-python-heap) | local |
+| 0068 | `6dee155a` | Mask configured API keys and the TLS key password in logs and configuration readbacks. Preserve the actual values for authentication. | [T8.0d / E71](../../evidence/e71/README.md#switching-recipes) | upstream candidate |
+| 0069 | `4cdeec69` | Read the bearer file before resolving server arguments. An explicit CLI key still takes precedence. | [T8.0d / E71](../../evidence/e71/README.md#switching-recipes) | local |

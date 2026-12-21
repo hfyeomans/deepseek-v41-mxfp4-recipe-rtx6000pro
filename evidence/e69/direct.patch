@@ -1,0 +1,99 @@
+--- a/flashinfer/experimental/b12x/comm/pcie/pcie_dma.py
++++ b/flashinfer/experimental/b12x/comm/pcie/pcie_dma.py
+@@ -578,6 +578,7 @@
+         use_memop_sync: bool = False,
+         use_ag_1hop: Optional[bool] = None,
+         use_rs_1hop: Optional[bool] = None,
++        use_ar_add3: bool = False,
+         use_ag_phase_lock: Optional[bool] = None,
+         half_slot_all_reduce: bool = True,
+         use_a2a_dma_copy: bool = True,
+@@ -823,6 +824,7 @@
+         self._use_rs_1hop: Optional[bool] = (
+             None if use_rs_1hop is None else bool(use_rs_1hop)
+         )
++        self._use_ar_add3 = use_ar_add3
+         self._last_ag_scratch_1hop: Optional[bool] = None
+         if sym_ag_fast_mode not in (0, 1, 2, 3):
+             raise ValueError(
+@@ -1683,6 +1685,7 @@
+         rank = self.rank
+         nxt = (rank + 1) % world
+         prv = (rank - 1) % world
++        add3 = self._use_ar_add3 and world == 3 and inp.dtype == torch.bfloat16 and not self._fp8
+         dtype_code = SUPPORTED_DTYPES[inp.dtype]
+         elem = inp.element_size()
+         shard_elems = inp.numel() // world
+@@ -1787,7 +1790,13 @@
+
+         for k in range(steps):
+             reduce_phase = k < world - 1
+-            if reduce_phase:
++            peer = prv if add3 and k == 1 else nxt
++            if add3 and reduce_phase:
++                # Keep the ring's owner: rank r gathers chunk r+1. Send each
++                # peer its original contribution, never a rounded partial.
++                send_chunk = (peer + 1) % world
++                recv_chunk = nxt
++            elif reduce_phase:
+                 send_chunk = (rank - k) % world
+                 recv_chunk = (rank - k - 1) % world
+             else:
+@@ -1840,7 +1849,7 @@
+                     send_bytes = piece_slice_bytes
+                     send_dst = fp8_scratch_piece(nxt, k, p)
+                 elif not compressed_step:
+-                    if k == 0:
++                    if k == 0 or (add3 and reduce_phase):
+                         send_src = in_piece_ptr(send_chunk, p)
+                     elif k > world - 1:
+                         # Forward directly from the received AG scratch buffer,
+@@ -1849,7 +1858,7 @@
+                     else:
+                         send_src = piece_ptr(send_chunk, p)
+                     send_bytes = piece_bytes
+-                    send_dst = scratch_piece(nxt, k, p)
++                    send_dst = scratch_piece(peer, k, p)
+                 elif k == world - 1:
+                     send_src = fp8_stage_piece(send_chunk, p)
+                     send_bytes = piece_slice_bytes
+@@ -1870,7 +1879,7 @@
+                         copy_stream.wait_event(add_done[p])
+                     kernels.dma_copy(send_dst, send_src, send_bytes)
+                     if use_memop:
+-                        kernels.dma_copy(self._flag_ptr(nxt, s_idx), const_one, 4)
++                        kernels.dma_copy(self._flag_ptr(peer, s_idx), const_one, 4)
+                         sent[s_idx].record(copy_stream)
+                     else:
+                         copied[s_idx].record(copy_stream)
+@@ -1878,14 +1887,28 @@
+                     with torch.cuda.stream(flag_stream):
+                         flag_stream.wait_event(copied[s_idx])
+                         kernels.dma_set_flag(
+-                            self._flag_ptr(nxt, s_idx),
++                            self._flag_ptr(peer, s_idx),
+                             self._send_counter_ptr(s_idx),
+                         )
+                         sent[s_idx].record(flag_stream)
+                 main.wait_event(sent[s_idx])
+                 self._wait_flags((s_idx,), use_memop)
+                 if reduce_phase:
+-                    if compressed_reduce:
++                    if add3:
++                        # Keep add_done below even for step 0. Receiving from
++                        # prv proves it entered this collective before step 1
++                        # reuses its scratch. Only nxt grants exit credit.
++                        if k == 1:
++                            sources = {
++                                rank: in_piece_ptr(recv_chunk, p),
++                                prv: scratch_piece(rank, 0, p),
++                                nxt: scratch_piece(rank, 1, p),
++                            }
++                            kernels.dma_add3(
++                                piece_ptr(recv_chunk, p), sources[0], sources[1],
++                                sources[2], piece_elems, dtype_code,
++                            )
++                    elif compressed_reduce:
+                         payload = fp8_scratch_piece(rank, k, p)
+                         reduced = fp8_stage_piece(recv_chunk, p)
+                         dequantize_add_quant(

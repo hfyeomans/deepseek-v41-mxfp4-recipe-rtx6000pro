@@ -1,0 +1,106 @@
+Subject: [EXPERIMENT] Break dense five-byte carry ties by logical position
+
+Diagnostic for local-inference-lab/flashinfer 4d616af2 after ordered.patch
+and hierarchical.patch. Use a fresh kernel cache. No change to the
+scoring arithmetic or to the other carry formats.
+
+--- a/flashinfer/experimental/b12x/attention/dsa_indexer/mxfp4.py
++++ b/flashinfer/experimental/b12x/attention/dsa_indexer/mxfp4.py
+@@ -2600,6 +2600,11 @@
+
+
+ @cute.jit
++def _carry_id(lo, hi, index: Int64) -> Uint32:
++    return (Uint32(hi[index]) << Uint32(16)) | (Uint32(lo[index]) >> Uint32(16))
++
++
++@cute.jit
+ def _radix_select_u16_to_slots(
+     vals_u16,
+     base_offset: Int64,
+@@ -2617,6 +2622,7 @@
+     slots_u16: cutlass.Constexpr[bool] = False,
+     packed_u32: cutlass.Constexpr[bool] = False,
+     tie_ids=None,
++    carry_hi=None,
+ ):
+     """Select exact top-k valid (> -inf) slots from BF16 raw uint16 values.
+
+@@ -2807,10 +2813,16 @@
+             record_total=False,
+             hist_u16=hist_u16,
+         )
++        if cutlass.const_expr(carry_hi is not None):
++            if tx == Int32(0):
++                _smem_st_i32(scalars_addr, Int32(3), Int32(0))
+         cute.arch.sync_threads()
+
+         pivot_lo = _smem_ld_i32(scalars_addr, Int32(1))
+         cutoff_key = (Uint32(pivot_hi) << Uint32(8)) | Uint32(pivot_lo)
++        if cutlass.const_expr(carry_hi is not None):
++            tied = Int32(hist[pivot_lo])
++            keep = _smem_ld_i32(scalars_addr, Int32(2))
+         # Round 2 warp-aggregated emit (lo > pivot_lo and exact tie count).
+         base = Int32(0)
+         while base < n_total:
+@@ -2864,6 +2876,30 @@
+                         j += Int32(1)
+                     if rem_slot > Int32(0):
+                         out_slots[Int32(topk) - rem_slot] = i
++            elif cutlass.const_expr(carry_hi is not None):
++                # The histogram's upper banks are free after the low-byte pivot.
++                # Arrival order can group ties but must not choose the winners.
++                if acc_eq:
++                    if tied <= Int32(512):
++                        slot = _smem_xadd_i32(scalars_addr, Int32(3), Int32(1))
++                        if tied == keep:
++                            out_slots[Int32(topk) - keep + slot] = Uint16(i)
++                        else:
++                            hist[Int32(256) + slot] = Uint16(i)
++                    else:
++                        # More tied IDs than staging slots: rank against the carry.
++                        pos_id = _carry_id(vals_u16, carry_hi, base_offset + Int64(i))
++                        rank = Int32(0)
++                        j = Int32(0)
++                        while j < n_total:
++                            p = base_offset + Int64(j)
++                            score = Uint32(vals_u16[p]) & Uint32(0xFFFF)
++                            if _bf16_bits_to_ordered(score) == cutoff_key:
++                                if _carry_id(vals_u16, carry_hi, p) < pos_id:
++                                    rank += Int32(1)
++                            j += Int32(1)
++                        if rank < keep:
++                            out_slots[Int32(topk) - keep + rank] = Uint16(i)
+             else:
+                 m_eq = cute.arch.vote_ballot_sync(acc_eq)
+                 n_eq = Int32(cute.arch.popc(m_eq))
+@@ -2880,6 +2916,21 @@
+                             out_slots[Int32(topk) - rem_slot] = i
+             base += Int32(threads)
+         cute.arch.sync_threads()
++        if cutlass.const_expr(carry_hi is not None):
++            if (tied > keep) & (tied <= Int32(512)):
++                if tx < tied:
++                    src = Int32(hist[Int32(256) + tx])
++                    pos_id = _carry_id(vals_u16, carry_hi, base_offset + Int64(src))
++                    rank = Int32(0)
++                    j = Int32(0)
++                    while j < tied:
++                        other = Int32(hist[Int32(256) + j])
++                        if _carry_id(vals_u16, carry_hi, base_offset + Int64(other)) < pos_id:
++                            rank += Int32(1)
++                        j += Int32(1)
++                    if rank < keep:
++                        out_slots[Int32(topk) - keep + rank] = Uint16(src)
++                cute.arch.sync_threads()
+     return out_count, cutoff_key
+
+
+@@ -2994,6 +3045,7 @@
+         hist_u16=hist_u16,
+         slots_u16=slots_u16,
+         packed_u32=True,
++        carry_hi=carry_hi,
+     )
+     rlo = Uint32(0x0000FF80)
+     rhi = Uint8(0)

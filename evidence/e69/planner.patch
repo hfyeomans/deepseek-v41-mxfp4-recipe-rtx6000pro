@@ -1,0 +1,25 @@
+Subject: [EXPERIMENT] Pass overrides only to the selected projection planner (after prefill.patch)
+
+--- a/hyperflare_recipes/components/attention_output.py
++++ b/hyperflare_recipes/components/attention_output.py
+@@ -402,9 +402,9 @@
+         plan_source = source[: self.micro_rows] if self.micro_chunks > 1 else source
+         plan_output = output[: self.micro_rows] if self.micro_chunks > 1 else output
+         plan_positions = positions[: self.micro_rows] if (self.inv_rope and self.micro_chunks > 1) else positions
+-        override = None
++        plan_options = {}
+         if prefill_math.active.get() and self.micro_rows >= 512:
+-            override = wo_projection.WoProjectionConfig(
++            plan_options["override"] = wo_projection.WoProjectionConfig(
+                 wo_a_tile_k=64, wo_b_tile_k=64, wo_a_mma_tiler_mn=(128, 256), wo_b_mma_tiler_mn=(128, 256),
+                 wo_a_large_m_unroll=True, wo_b_large_m_unroll=True,
+                 wo_a_preserve_raster=False, wo_b_preserve_raster=True,
+@@ -419,7 +419,7 @@
+                 hidden=weights.hidden,
+             ),
+             invocation=invocation,
+-            override=override,
++            **plan_options,
+         )
+         self.operands = [
+             tensor

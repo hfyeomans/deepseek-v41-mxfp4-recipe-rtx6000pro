@@ -1,0 +1,381 @@
+Subject: [EXPERIMENT] Keep TP3 prefill reductions independent of graph size (after sum3.patch)
+
+--- /dev/null
++++ b/hyperflare_recipes/components/prefill_math.py
+@@ -0,0 +1,133 @@
++"""Keep the arithmetic of a live row invariant to the prefill graph capacity."""
++
++from contextvars import ContextVar
++from dataclasses import asdict
++from functools import wraps
++
++import torch
++import triton
++import triton.language as tl
++from b12x.gemm._tuning import DenseGemmConfig, DenseGemmQuery
++from b12x.gemm.blockscaled._tuning import BlockscaledConfig
++
++
++# Read at graph construction only. The decoder's bounded suffix always uses
++# the same shape, so keep that path and decode on their original plans.
++active = ContextVar('ordered_prefill', default=False)
++
++
++def scope(init):
++    @wraps(init)
++    def prepare(*args, **kwargs):
++        token = active.set(getattr(kwargs.get('shard'), 'world_size', 1) == 3
++                           and kwargs.get('mode', 'prefill') == 'prefill'
++                           and kwargs.get('replay_start') is None)
++        try:
++            return init(*args, **kwargs)
++        finally:
++            active.reset(token)
++    return prepare
++
++
++def whole_tiles(query, default):
++    if not active.get() or query.recipe != 'mxfp8':
++        return default
++    dense = isinstance(query, DenseGemmQuery)
++    m = query.max_rows if dense else query.num_tokens
++    k = query.in_features if dense else query.padded_in_features
++    wide = m >= 512 and k % 128 == 0 and not getattr(query, 'sfb_k_replicated', False)
++    variant = 'v15_241_dp' if wide else None
++    tile = DenseGemmConfig(backend='cutedsl', tile_m=128, tile_n=256 if wide else 128, tile_k=64,
++                           load_path='tma', swap_ab=False, split_k_slices=1, large_m_unroll=m >= 512,
++                           target_occupancy=None, preserve_raster=m >= 3072 if m >= 512 else None,
++                           prefill_variant=variant if dense else None)
++    if dense:
++        return asdict(tile)
++    return BlockscaledConfig(mode='quantized', dense_config=asdict(tile), prefill_variant=variant).to_dict()
++
++
++@triton.jit
++def _gate_pairs(x, gate, parts, rows: tl.constexpr, cols: tl.constexpr, tile: tl.constexpr):
++    i = tl.program_id(0) * 128 + tl.arange(0, 128)
++    j = tl.program_id(1) * tile + tl.arange(0, tile)
++    lane = tl.program_id(2)
++    # Ten 512-wide products, combined in pairs before writing to global memory.
++    pair = tl.full((128, tile), 0., tl.float32)
++    for half in tl.static_range(2):
++        k = lane * 1024 + half * 512 + tl.arange(0, 64)
++        acc = tl.full((128, tile), 0., tl.float32)
++        for t in range(0, 512, 64):
++            a = tl.load(x + i[:, None] * 5120 + k[None, :] + t)
++            b = tl.load(gate + j[:, None] * 5120 + k[None, :] + t)
++            acc = tl.dot(a, tl.trans(b), acc)
++        pair += acc
++    tl.store(parts + lane * rows * cols + i[:, None] * cols + j[None, :], pair)
++
++
++@triton.jit
++def _finish_gate(parts, out, size: tl.constexpr, alpha: tl.constexpr):
++    i = tl.program_id(0) * 512 + tl.arange(0, 512)
++    total = tl.load(parts + i)
++    for k in tl.static_range(1, 5):
++        total += tl.load(parts + k * size + i)
++    tl.store(out + i, total * alpha)
++
++
++@triton.jit
++def _ordered_key(x, weight, out):
++    i = tl.program_id(0) * 32 + tl.arange(0, 32)
++    j = tl.program_id(1) * 32 + tl.arange(0, 32)
++    acc = tl.full((32, 32), 0., tl.float32)
++    for t in range(0, 512, 64):
++        k = t + tl.arange(0, 64)
++        a = tl.load(x + i[:, None] * 512 + k[None, :])
++        b = tl.load(weight + j[:, None] * 512 + k[None, :])
++        acc = tl.dot(a, tl.trans(b), acc)
++    tl.store(out + i[:, None] * 128 + j[None, :], acc)
++
++
++@torch.library.custom_op('flare::ordered_projection', mutates_args=('out',))
++def project(x: torch.Tensor, w: torch.Tensor, out: torch.Tensor, alpha: float) -> None:
++    rows, k = x.shape
++    cols = w.size(0)
++    if (not all(t.is_contiguous() for t in (x, w, out)) or x.dtype != w.dtype or x.dtype != torch.bfloat16
++            or out.shape != (rows, cols) or w.shape != (cols, k) or rows % 128):
++        raise ValueError('ordered projection needs full contiguous BF16 tiles')
++    if (cols, k) == (128, 512) and alpha == 1.:
++        _ordered_key[rows // 32, 4](x, w, out, num_warps=1)
++    elif k == 5120 and cols in (32, 384, 512):
++        tile = min(cols, 64)
++        parts = torch.empty((5, rows, cols), device=x.device, dtype=torch.float32)
++        _gate_pairs[rows // 128, cols // tile, 5](x, w, parts, rows, cols, tile, num_warps=4, num_stages=3)
++        _finish_gate[out.numel() // 512,](parts, out, out.numel(), alpha)
++    else:
++        raise ValueError('unsupported ordered projection geometry')
++
++
++@project.register_fake
++def _project_fake(x, w, out, alpha):
++    pass
++
++
++@triton.jit
++def _bias_center(bias, centered):
++    i = tl.arange(0, 512)
++    values = tl.load(bias + i, i < 384, other=float('inf'))
++    ordered = tl.sort(values)
++    shift = tl.sum(tl.where(i == 191, ordered, 0.), axis=0)
++    tl.store(centered + i, values - shift, i < 384)
++
++
++@torch.library.custom_op('flare::center_gate_bias', mutates_args=())
++def center(bias: torch.Tensor) -> torch.Tensor:
++    # Only selection uses this shift. The weights still use the original logits.
++    if bias.shape != (384,) or not bias.is_contiguous() or bias.dtype != torch.float32:
++        raise ValueError('expected contiguous FP32 routing bias')
++    out = torch.empty_like(bias)
++    _bias_center[(1,)](bias, out)
++    return out
++
++
++@center.register_fake
++def _center_fake(bias):
++    return torch.empty_like(bias)
+--- a/hyperflare_recipes/components/linear.py
++++ b/hyperflare_recipes/components/linear.py
+@@ -14,7 +14,7 @@
+ from b12x.gemm import bf16_gemv, blockscaled
+ from b12x.preparation import PreparationSession, PreparedCall
+
+-from hyperflare_recipes.components import decode_gemv, sm103_projection
++from hyperflare_recipes.components import decode_gemv, prefill_math, sm103_projection
+ from ignition.preparation.examples import declaration_tensor
+ from hyperflare_recipes.fixtures import bf16_gemv as bf16_fixtures
+ from hyperflare_recipes.fixtures import blockscaled_gemm as gemm_fixtures
+@@ -207,6 +207,7 @@
+     # class default keeps hand-built projections (tests, partial preparation)
+     # on the b12x path.
+     fused = False
++    ordered = False
+
+     def __init__(
+         self,
+@@ -228,6 +229,11 @@
+         self.alpha = float(alpha)
+         self._device = source.device
+         self.persistent_flags: torch.Tensor | None = None
++        if (prefill_math.active.get() and bias is None and source.dtype == weight.dtype == torch.bfloat16
++                and weight.shape in ((384, 5120), (512, 5120), (32, 5120), (128, 512))):
++            self.ordered, self.dense = True, False
++            self.weight, self.bias, self.output, self.plan = weight, None, output, None
++            return
+         # FlashInfer's GEMMs read and write contiguous rows; column slices of wider rows keep b12x's GEMV.
+         rows = source.numel() // source.shape[-1]
+         self.dense = (sm103_projection.is_sm103(source.device) and bias is None and self.alpha == 1.0
+@@ -335,6 +341,9 @@
+     def run_into(self, source: torch.Tensor, output: torch.Tensor, *, weight: torch.Tensor | None = None) -> torch.Tensor:
+         """Launch the selected projection into ``output`` on the current stream."""
+         rhs = self.weight if weight is None else weight
++        if self.ordered:
++            prefill_math.project(source, rhs, output, self.alpha)
++            return output
+         if self.dense:
+             sm103_projection.dense_out(source, rhs, output, self.plan.handle)
+             return output
+@@ -555,7 +564,7 @@
+                 **query_extra)
+             if isinstance(workspace, ScratchArena):
+                 query = replace(query, workspace_form="provided", workspace_nbytes=None)
+-            self.plan = _overridden(blockscaled.plan, query, plan_override)
++            self.plan = _overridden(blockscaled.plan, query, prefill_math.whole_tiles(query, plan_override))
+
+             def selected_workspace(nbytes=None):
+                 if nbytes is None:
+@@ -630,7 +639,7 @@
+                                                **({} if self.activation_scale is None else {"activation_global_scale": self.activation_scale}))
+             if workspace is None or isinstance(workspace, ScratchArena):
+                 query = replace(query, workspace_form="provided", workspace_nbytes=None)
+-            self.plan = _overridden(blockscaled.plan, query, plan_override)
++            self.plan = _overridden(blockscaled.plan, query, prefill_math.whole_tiles(query, plan_override))
+         values, scales, gain, _ = _weight_parts(weight)
+         if self.sm103 and scales.dtype == torch.float8_e8m0fnu:
+             # Operators receive UE8M0 scales as bytes, as b12x's own packed operators do.
+--- a/hyperflare_recipes/components/moe.py
++++ b/hyperflare_recipes/components/moe.py
+@@ -15,6 +15,7 @@
+ from b12x.moe.fused_moe.workloads import TUNING_WORKLOAD_VERSION
+ from b12x.preparation import FrozenMapping, PreparationSession, PreparedCall
+
++from hyperflare_recipes.components import prefill_math
+ from hyperflare_recipes.fixtures import fused_moe as moe_fixtures
+ from ignition.preparation.scratch import ScratchArena, planned_scratch, prime_owners
+ from ignition.preparation.tensor_metadata import record_numeric_tensor
+@@ -335,7 +336,9 @@
+             ("correction_bias", correction_bias), ("image_correction_bias", image_correction_bias),
+             ("image_mask", image_mask), ("num_valid_tokens", num_valid_tokens)) if value is not None}
+         self.shape, self.stride = logits.shape, logits.stride()
++        self.center_bias = prefill_math.active.get() and correction_bias is not None and experts == 384
+         self.plan = fused_moe.plan_route_topk(fused_moe.RouteTopKInvocation(
++            prefer_warp=prefill_math.active.get(),
+             num_tokens=tokens, num_experts=experts, top_k=shape[1], logits_dtype=str(logits.dtype).removeprefix("torch."),
+             score_func=score_func, renormalize=renormalize, routed_scaling_factor=routed_scaling_factor,
+             has_correction_bias=correction_bias is not None,
+@@ -384,6 +387,8 @@
+         if scratch is None:
+             scratch = self.empty_routes()
+             options = self.runtime_options(image_mask=image_mask, num_valid_tokens=num_valid_tokens)
++        if self.center_bias:
++            options = dict(options, correction_bias=prefill_math.center(options["correction_bias"]))
+         fused_moe.route_topk(self.plan, logits, scratch.selected_logits,
+                              scratch.ids, scratch.weights, **options)
+         if self.scratch is None:
+@@ -1105,4 +1110,3 @@
+         fused_moe.run(binding=self.binding)
+         return self.output
+
+-
+--- a/hyperflare_recipes/components/attention_output.py
++++ b/hyperflare_recipes/components/attention_output.py
+@@ -10,6 +10,7 @@
+ from b12x.gemm import wo_projection
+ from b12x.preparation import PreparedCall, plan_from_handle
+
++from hyperflare_recipes.components import prefill_math
+ from hyperflare_recipes.fixtures.resources import candidate_inputs, restore_seed
+ from ignition.preparation.scratch import planned_scratch, prime_owners
+ from ignition.preparation.tensor_metadata import record_numeric_tensor
+@@ -401,6 +402,13 @@
+         plan_source = source[: self.micro_rows] if self.micro_chunks > 1 else source
+         plan_output = output[: self.micro_rows] if self.micro_chunks > 1 else output
+         plan_positions = positions[: self.micro_rows] if (self.inv_rope and self.micro_chunks > 1) else positions
++        override = None
++        if prefill_math.active.get() and self.micro_rows >= 512:
++            override = wo_projection.WoProjectionConfig(
++                wo_a_tile_k=64, wo_b_tile_k=64, wo_a_mma_tiler_mn=(128, 256), wo_b_mma_tiler_mn=(128, 256),
++                wo_a_large_m_unroll=True, wo_b_large_m_unroll=True,
++                wo_a_preserve_raster=False, wo_b_preserve_raster=True,
++                wo_a_prefill_variant='v15_241_dp', wo_b_prefill_variant='v15_241_dp')
+         self.plan = wo_projection.plan(
+             wo_projection.Caps(
+                 device=device,
+@@ -411,6 +419,7 @@
+                 hidden=weights.hidden,
+             ),
+             invocation=invocation,
++            override=override,
+         )
+         self.operands = [
+             tensor
+--- a/hyperflare_recipes/components/mhc.py
++++ b/hyperflare_recipes/components/mhc.py
+@@ -4,14 +4,14 @@
+
+ """Prepared manifold hyperconnections with invocation-local outputs."""
+
+-from dataclasses import dataclass
++from dataclasses import dataclass, replace
+
+ import torch
+ from b12x.norm import mhc
+ from b12x.preparation import PreparedCall
+ from b12x.preparation.types import require_prepared
+
+-from hyperflare_recipes.components import mhc_sm103, sm103
++from hyperflare_recipes.components import mhc_sm103, prefill_math, sm103
+ from hyperflare_recipes.fixtures.resources import candidate_inputs
+ from ignition.preparation.scratch import planned_scratch, prime_owners
+ from ignition.preparation.tuning import declare, register_finalizer
+@@ -310,6 +310,9 @@
+                 "lagged_mix": pre_mix is not None,
+             },
+         )
++        if prefill_math.active.get():
++            from b12x.norm.mhc._tuning import _fused_config
++            self.plan = replace(self.plan, override=_fused_config(self.plan.query, tile_m=64, k_splits=20))
+         parameters = (weights.fn, weights.scale, weights.base)
+         supports_inplace_fn = getattr(mhc, "supports_inplace_post_pre", None)
+
+--- a/hyperflare_recipes/components/dense_epilogues.py
++++ b/hyperflare_recipes/components/dense_epilogues.py
+@@ -12,19 +12,20 @@
+
+ from __future__ import annotations
+
++from dataclasses import replace
+ import math
+ import weakref
+
+ import torch
+ from b12x.gemm import blockscaled, wo_projection
+-from b12x.preparation import PreparedCall, get_num_sm
++from b12x.preparation import BackendConfig, PreparedCall, get_num_sm
+ from b12x.preparation.types import plan_from_handle
+ from b12x.quantization import mxfp8
+ from ignition.preparation.scratch import ScratchArena, prime_owners
+ from ignition.preparation.tensor_metadata import record_numeric_tensor
+ from ignition.preparation.tuning import benchmark_resource, declare, register_finalizer
+
+-from hyperflare_recipes.components import sm103_projection
++from hyperflare_recipes.components import prefill_math, sm103_projection
+ from hyperflare_recipes.components.rotary import _rotate_grouped
+
+ # Measured SM120 row-count cutoffs for DenseGemmKernel tail-64 Q-RoPE.
+@@ -898,6 +899,8 @@
+         self.plan = blockscaled.plan_swiglu_down(
+             query, device=device, scratch_bytes=bases_nbytes
+         )
++        if prefill_math.active.get() and self.rows >= 256:
++            self.plan = replace(self.plan, override=BackendConfig(backend="cutedsl_128x128_k64"))
+         encoded_layout = self.encoded_layout
+         rows = self.rows
+         self._decl_refs: list[object] = [gate_up, output, workspace, self.parts]
+--- a/hyperflare_recipes/components/collectives.py
++++ b/hyperflare_recipes/components/collectives.py
+@@ -249,6 +249,7 @@
+     hidden_size,
+     ipc=None,
+     element_bytes=2,
++    use_ar_add3=False,
+ ):
+     """Allocate a b12x copy-engine ring for prefill reductions in caller-owned shared storage."""
+     from b12x.comm.pcie import DmaAllReduce
+@@ -262,6 +263,7 @@
+         device=device,
+         max_bytes=max_tokens * hidden_size * element_bytes,
+         ipc=ipc,
++        use_ar_add3=use_ar_add3,
+     )
+
+
+--- a/hyperflare_recipes/recipes/deepseek41/bootstrap.py
++++ b/hyperflare_recipes/recipes/deepseek41/bootstrap.py
+@@ -1265,6 +1265,7 @@
+             else:
+                 prefill = create_dma_all_reduce_runtime(group, device,
+                     max_tokens=dma_tokens, hidden_size=5120, ipc=ipc,
++                    use_ar_add3=world == 3,
+                     **_dma_runtime_kwargs(create_dma_all_reduce_runtime, use_memop_sync=use_memop_sync, sym_ag_fast_mode=sym_ag_fast_mode))
+         else:
+             prefill = None
+--- a/hyperflare_recipes/recipes/deepseek41/decoder.py
++++ b/hyperflare_recipes/recipes/deepseek41/decoder.py
+@@ -19,7 +19,7 @@
+ import triton.language as tl
+ from b12x.preparation import PreparedCall
+
+-from hyperflare_recipes.components import collectives
++from hyperflare_recipes.components import collectives, prefill_math
+ from hyperflare_recipes.components.collectives import (
+     ConcurrentAllGather,
+     ConcurrentAllReduce,
+@@ -2577,6 +2577,7 @@
+ class PreparedDecoderBoundary:
+     """Produce complete global KV, then optionally gather the decoder's bounded replay rows."""
+
++    @prefill_math.scope
+     def __init__(
+         self,
+         index,
+@@ -3294,6 +3295,7 @@
+     _prev_mlp_rs_handle = -1
+     _prev_mlp_1b_rs_handle = -1
+
++    @prefill_math.scope
+     def __init__(
+         self,
+         index,

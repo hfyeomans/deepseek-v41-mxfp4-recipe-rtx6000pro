@@ -71,6 +71,29 @@ def test_smoke_uses_launch_pair_not_idle_card():
         assert 'MF_TP_GPU_IDS="0,2"' in em.serve_shape_lines(m)
 
 
+def test_tp3_manifest_identifies_the_export_not_the_sglang_checkout():
+    with tempfile.TemporaryDirectory() as home:
+        env = {"HOME": home, "PORT": "8812"}
+        cards = [{"index": i} for i in range(4)]
+        cfg = em.serve_config.resolve(env, recipe="tp3")
+        assert cfg["TP3_DIR"].startswith(home + "/")
+        root = pathlib.Path(cfg["TP3_DIR"])
+        root.mkdir(parents=True)
+        pins = dict(core_id="d" * 64, image="sha256:" + "1" * 64, sha256={"flare": "b" * 64})
+        (root / "install.json").write_text(json.dumps(pins))
+        m = em.finalize(em.collect(env, container="dsv41-kt", recipe="tp3", collectors=fake_collectors(gpu_state=lambda: cards)))
+        assert em.verify(m) and m["errors"] == []
+        assert [g["index"] for g in m["gpus"]] == [0, 1, 2]
+        assert m["overlay"] is None and m["hyperflare"] == pins
+        summary = em.summary(m)
+        assert pins["core_id"][:12] in summary and pins["sha256"]["flare"][:12] in summary
+        assert "overlay" not in summary
+        assert m["config"]["PROFILE"] == "tp3" and m["config"]["PORT"] == "8812"
+        assert "KT_NUM_GPU_EXPERTS" not in m["config"] and "DRY_RUN" not in m["config"]
+        assert m["config"]["MAX_TOTAL_TOKENS"] == "1114112" and "hyperflare" in m["resolved_line"]
+        assert home not in json.dumps(m)
+
+
 def test_hash_round_trip_and_tamper():
     with tempfile.TemporaryDirectory() as home:
         m = make_manifest(home)

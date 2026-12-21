@@ -36,7 +36,7 @@ def check(directory, problems, scorer):
             (work / 'programs' / f'{key}.py').write_text(source)
         subprocess.run(['docker', 'run', '--rm', '--network', 'none', '--entrypoint', 'python3',
                         '-v', f'{work}:/work:ro', '-v', f'{work}:/out', 'dsv41-kt:recipe',
-                        '/work/runner.py', '20'], check=True)
+                        '/work/runner.py', '20', '58'], check=True)
         checked = json.loads((work / 'results.json').read_text())
     assert set(checked) == {'010', '032', '038', '050'}
     return {k: [raw[k]['passed'], checked[k]['passed']] for k in sorted(checked)}
