@@ -445,6 +445,8 @@ class ConfigError(Exception):
 def _parse(knob: Knob, raw: str) -> str:
     if raw == "" and knob.empty_disables:
         return ""
+    if knob.name in PROFILE_ONLY_DEVELOPER and re.search(r"--(?:admin-)?api-key(?:[=\s]|$)|API_KEY\w*=", raw, re.I):
+        raise ConfigError(f"{knob.name} is recorded in the manifest. Use API_KEY_FILE for authentication.")
     try:
         if knob.kind == "int":
             int(raw)

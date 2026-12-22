@@ -178,8 +178,9 @@ else
 fi
 
 if [[ $print_only -eq 1 ]]; then
-  # EXTRA_SERVER_ARGS may still carry a literal --api-key; keep it out of the printed line.
-  printf '%q ' "${docker_cmd[@]}" | sed 's/--api-key [^ ]*/--api-key <redacted>/; s/ $//'; echo
+  printf '%q' "${docker_cmd[0]}"
+  printf ' %q' "${docker_cmd[@]:1}"
+  echo
   exit 0
 fi
 

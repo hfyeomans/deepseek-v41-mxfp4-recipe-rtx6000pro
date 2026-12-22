@@ -427,6 +427,30 @@ def test_bind_and_key() -> None:
         assert launcher(["tp2", "--print"], OVERLAY_DIR=tmp).returncode == 0
 
 
+def test_literal_keys_never_reach_launch_output_or_manifests() -> None:
+    cases = [
+        ("EXTRA_SERVER_ARGS", "--api-key first --admin-api-key sample-secret"),
+        ("EXTRA_SERVER_ARGS", "--api-key=sample-secret"),
+        ("EXTRA_SERVER_ARGS", "--admin-api-key=sample-secret"),
+        ("EXTRA_DOCKER_ENV", "DEBUG=1 SGLANG_API_KEY=sample-secret"),
+        ("EXTRA_DOCKER_ARGS", "--env=API_KEY=sample-secret"),
+        ("EXTRA_DOCKER_ARGS", "-e OPENAI_API_KEY=sample-secret"),
+    ]
+    for name, value in cases:
+        for profile in ("qualified", "developer"):
+            result = launcher(["--print"], PROFILE=profile, **{name: value})
+            assert "sample-secret" not in result.stdout + result.stderr, (profile, name)
+            assert result.returncode == 2 and "API_KEY_FILE" in result.stderr
+    with tempfile.TemporaryDirectory() as tmp:
+        profile = _profile(tmp, "developer", "EXTRA_SERVER_ARGS=--api-key sample-secret\n")
+        try:
+            sc.resolve({"PROFILE": profile})
+        except sc.ConfigError as exc:
+            assert "sample-secret" not in str(exc)
+        else:
+            raise AssertionError("profile key would enter the manifest")
+
+
 def test_endpoint_defaults() -> None:
     assert sc.endpoint_lines(sc.resolve({})) == ["URL=http://127.0.0.1:8000", "MODEL=dsv41-flash-hybrid", "CONTAINER=dsv41-kt"]
     assert sc.endpoint_lines(sc.resolve({"BIND_ADDRESS": "0.0.0.0", "PORT": "8011", "CONTAINER_NAME": "x"}))[0::2] == \
