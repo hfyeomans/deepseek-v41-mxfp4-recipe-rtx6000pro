@@ -37,7 +37,6 @@ import importlib.util
 import json
 import os
 import platform
-import shutil
 import subprocess
 import sys
 import time
@@ -231,8 +230,8 @@ def collect(env: dict[str, str], *, container: str | None = None, collectors: di
     m = {
         "schema": SCHEMA,
         "written_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now())),
-        "recipe": attempt("recipe", lambda: git_state_with(c, recipe_dir or HERE.parent)),
-        "overlay": None if recipe == "tp3" else attempt("overlay", lambda: git_state_with(c, Path(resolved["OVERLAY_DIR"]))),
+        "recipe": attempt("recipe", lambda: c["git_state"](recipe_dir or HERE.parent)),
+        "overlay": None if recipe == "tp3" else attempt("overlay", lambda: c["git_state"](Path(resolved["OVERLAY_DIR"]))),
         "image": {"tag": resolved["IMAGE"], "id": attempt("image", lambda: c["docker_image_id"](resolved["IMAGE"]))},
         "container": attempt("container", lambda: c["docker_container"](container)) if container else None,
         "config": config,
@@ -252,10 +251,6 @@ def collect(env: dict[str, str], *, container: str | None = None, collectors: di
     if recipe == "tp3":
         m["hyperflare"] = bundle
     return _tilde(m, env.get("HOME"))  # one pass over everything: no collector may leak an account name
-
-
-def git_state_with(c: dict, repo: Path) -> dict:
-    return c["git_state"](repo)
 
 
 # ---- files -----------------------------------------------------------------------------------

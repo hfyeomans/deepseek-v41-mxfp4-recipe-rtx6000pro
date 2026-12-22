@@ -550,9 +550,9 @@ def test_host_thread_cpus() -> None:
                 (Path(tmp) / f"cpu{cpu}/topology/thread_siblings_list").write_text(f"{cpu}\n")
             for env in ({"HOST_THREAD_CPUS": "auto"}, {}):   # explicit and the registry default
                 r = sc.resolve(env)
-                assert r["HOST_THREAD_CPUS"] == "" and any("no SMT siblings" in w for w in sc.warnings(r, env)), env
+                assert r["HOST_THREAD_CPUS"] == "" and any("no SMT siblings" in w for w in sc.warnings(r)), env
             r = sc.resolve({"HOST_THREAD_CPUS": ""})
-            assert not any("no SMT" in w for w in sc.warnings(r, {"HOST_THREAD_CPUS": ""}))
+            assert not any("no SMT" in w for w in sc.warnings(r))
         finally:
             sc.SYSFS_CPU = saved
 

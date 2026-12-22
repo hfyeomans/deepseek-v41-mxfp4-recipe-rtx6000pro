@@ -39,20 +39,14 @@ import os
 import re
 import shlex
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from openai_client import read_api_key  # noqa: E402
 
 EXPERTS_PER_LAYER = 384
-# Name families this registry owns: an environment variable that starts with one of these and is not a
-# declared knob is a typo (refused, rc 2), so a mistyped override cannot launch the default while its
-# log claims otherwise. Explicit families, not "every prefix a knob has", so host variables the launcher
-# must pass through untouched (CUDA_VISIBLE_DEVICES, HF_TOKEN, HOME, PATH, ...) are never caught
-# (T3.43a / R13: before 2026-10-11 only KT_ / DSPARK / NGRAM were guarded and ENGRAM_, SGLANG_DSV41_,
-# MEM_FRACTION, CUDA_GRAPH_, EXTRA_ and CONTEXT_LENGTHH typos launched silently).
 OWNED_PREFIXES = (
     "KT_", "DSPARK", "NGRAM", "ENGRAM_", "SGLANG_DSV41_", "SGLANG_BCG_", "SGLANG_LOGPROB_",
     "CUDA_GRAPH_", "EXTRA_", "ALLOW_", "MEM_FRACTION", "CONTEXT_LENGTH", "CHUNKED_PREFILL",
@@ -60,36 +54,34 @@ OWNED_PREFIXES = (
     "SERIAL_SHARD_",
     "HF_MODEL_DIR", "OVERLAY_DIR", "KERNEL_CACHE_DIR", "MANIFEST_DIR", "BIOS_SLOT", "HOST_THREAD_CPUS", "TP_GPU_",
 )
-# Host CPU topology (HOST_THREAD_CPUS=auto). DSV41_SYSFS_CPU points it at a fake tree so the goldens
-# (captured on the 9955WX: core i = {i, i+16}) stay byte-identical on a CI runner with another topology.
 SYSFS_CPU = os.environ.get("DSV41_SYSFS_CPU", "/sys/devices/system/cpu")
 CPULIST_RE = re.compile(r"^\d+(-\d+)?(,\d+(-\d+)?)*$")
-MAX_CONTEXT_LENGTH = 1_048_576   # the top of the single-slot ladder (E34d-v (ii)); nothing larger was ever run
+MAX_CONTEXT_LENGTH = 1_048_576
 LOOPBACK_BINDS = ("127.0.0.1", "localhost", "::1")
-# The overlay's V4.1 tier table (encoding_dsv41.REASONING_EFFORT_MAPPINGS: 25 / 50 / 75 / 100), upstream SGLang's.
 REASONING_EFFORT_TIERS = ("low", "high", "xhigh", "max")
 
-# sinks: where the resolved value is consumed
-SERVER_ARG = "server-arg"      # becomes an sglang.launch_server flag
-CONTAINER_ENV = "container-env"  # always forwarded with -e
-DIAGNOSTIC_ENV = "diagnostic-env"  # forwarded with -e only when set by the caller
-LAUNCHER = "launcher"          # used by serve-hybrid.sh itself (docker run, paths, guards)
-GUARD = "guard"                # exists only to bypass a refusal
+SERVER_ARG = "server-arg"
+CONTAINER_ENV = "container-env"
+DIAGNOSTIC_ENV = "diagnostic-env"
+LAUNCHER = "launcher"
+GUARD = "guard"
 
 
 @dataclass(frozen=True)
 class Knob:
     name: str
-    kind: str                       # int | float | str | flag | list
-    default: Any                    # literal, or callable(resolved: dict) -> str
+    kind: str
+    default: str | Callable[[dict[str, str]], str]
     doc: str
     sink: str = LAUNCHER
     evidence: str = ""
-    aliases: tuple[str, ...] = ()
-    unsafe: bool = False            # bypasses a guard; never a deployment value
-    empty_disables: bool = False    # `${VAR-default}` semantics: VAR="" means off
-    container_name: str = ""        # env name inside the container when it differs
-    removed: str = ""               # non-empty: refuse with this message
+    unsafe: bool = False
+    empty_disables: bool = False
+    container_name: str = ""
+    removed: str = ""
+
+    def default_value(self, resolved: dict[str, str]) -> str:
+        return self.default(resolved) if callable(self.default) else self.default
 
 
 def _home(p: str) -> str:
@@ -101,21 +93,18 @@ def _repo(p: str) -> str:
 
 
 PROFILE_DIR = _repo("config/profiles")
-# Only these four settings differ from the qualified, drafts-off base. They
-# travel together: fixed K=5 and a 219-expert map are not the E61d recipe.
 ADAPTIVE_DEFAULTS = {
     "KT_NUM_GPU_EXPERTS": "204",
     "KT_EXPERT_MAP": _repo("config/expert-map-el8-mix-204.json"),
     "DSPARK": "1",
     "DSPARK_SPS_TABLE": _repo("evidence/e61/compact.json"),
 }
-DEVELOPER_PROFILE = "developer"          # the only profile under which unsafe knobs / EXTRA_* / diagnostics may be set
+DEVELOPER_PROFILE = "developer"
 PROFILE_ONLY_DEVELOPER = ("EXTRA_SERVER_ARGS", "EXTRA_DOCKER_ENV", "EXTRA_DOCKER_ARGS")
+NOT_OVERRIDES = ("PROFILE", "PROFILE_OVERRIDES", "DRY_RUN")
 
 
 def developer_only(knob: Knob) -> str:
-    """Why `knob` may only be set under PROFILE=developer ("" when any profile may set it): an `unsafe`
-    guard bypass, an EXTRA_* escape hatch, or a diagnostic (DIAGNOSTIC_ENV sink). T3.24b."""
     if knob.unsafe:
         return "unsafe"
     if knob.name in PROFILE_ONLY_DEVELOPER:
@@ -123,9 +112,7 @@ def developer_only(knob: Knob) -> str:
     if knob.sink == DIAGNOSTIC_ENV:
         return "a diagnostic"
     return ""
-# Knobs that never count as an "override" of the profile: they select or describe the launch
-# rather than change what serves.
-NOT_OVERRIDES = ("PROFILE", "PROFILE_OVERRIDES", "DRY_RUN")
+
 
 REGISTRY: tuple[Knob, ...] = (
     # ---- profile (T3.24a) ---------------------------------------------------------------
@@ -432,48 +419,30 @@ REGISTRY: tuple[Knob, ...] = (
 )
 
 BY_NAME: dict[str, Knob] = {k.name: k for k in REGISTRY}
-for _k in REGISTRY:
-    for _a in _k.aliases:
-        assert _a not in BY_NAME, _a
-        BY_NAME[_a] = _k
+API_KEY_MOUNT = "/run/secrets/api-key"
 
-# Container env the launcher always sets, in `docker run` order (the --print goldens pin it).
-# Fixed values are not knobs: the Engram tables stay in the checkpoint shard on NVMe (E18,
-# overlay a1ca246a) and the SM120 indexer defaults pick paths V4.1 cannot take (TROUBLESHOOTING).
+
 def container_env(r: dict[str, str]) -> list[str]:
-    snapshot_dir = f"/hfm/snapshots/{r['SNAPSHOT']}"
+    def forward(*names: str) -> list[str]:
+        return [f"{BY_NAME[name].container_name or name}={r[name]}" for name in names]
+
     return [
         "SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE=1",
         "SGLANG_DSV41_ENGRAM_HOST_TABLE_LAYOUT=file",
-        f"SGLANG_DSV41_ENGRAM_FILE_DIR={snapshot_dir}",
+        f"SGLANG_DSV41_ENGRAM_FILE_DIR=/hfm/snapshots/{r['SNAPSHOT']}",
         *(["SGLANG_DSV41_ENGRAM_PACKED_DIR=/engram-packed"] if r["ENGRAM_PACKED_DIR"] else []),
-        f"SGLANG_DSV41_ENGRAM_FILE_PREFETCH={r['ENGRAM_FILE_PREFETCH']}",
-        f"SGLANG_DSV41_ENGRAM_FILE_THREADS={r['ENGRAM_FILE_THREADS']}",
-        f"SGLANG_DSV41_ENGRAM_CHUNK_AHEAD={r['ENGRAM_CHUNK_AHEAD']}",
-        f"SGLANG_DSV41_ENGRAM_ADMISSION_PREFETCH={r['ENGRAM_ADMISSION_PREFETCH']}",
-        f"SGLANG_DSV41_ENGRAM_ROW_CACHE_MB={r['ENGRAM_ROW_CACHE_MB']}",
-        f"SGLANG_DSV41_BOUNDED_REPLAY_TAIL={r['BOUNDED_REPLAY_TAIL']}",
-        f"SGLANG_DSV41_RUNTIME_EXPERT_MASK={r['RUNTIME_EXPERT_MASK']}",
-        f"SGLANG_DSV41_RUNTIME_EXPERT_MASK_DIR={r['RUNTIME_EXPERT_MASK_DIR']}",
+        *forward("ENGRAM_FILE_PREFETCH", "ENGRAM_FILE_THREADS", "ENGRAM_CHUNK_AHEAD",
+                 "ENGRAM_ADMISSION_PREFETCH", "ENGRAM_ROW_CACHE_MB", "BOUNDED_REPLAY_TAIL",
+                 "RUNTIME_EXPERT_MASK", "RUNTIME_EXPERT_MASK_DIR"),
         "SGLANG_OPT_USE_TILELANG_INDEXER=0",
         "SGLANG_FP8_PAGED_MQA_LOGITS_TORCH=0",
-        f"SGLANG_LOGPROB_CHUNK_SIZE={r['SGLANG_LOGPROB_CHUNK_SIZE']}",
-        f"KT_GPU_PREFILL_MIN_TOKENS={r['KT_GPU_PREFILL_MIN_TOKENS']}",
-        f"KT_GPU_PREFILL_LOG={r['KT_GPU_PREFILL_LOG']}",
-        f"SGLANG_DSV41_EXPANDABLE_SEGMENTS_AFTER_CAPTURE={r['SGLANG_DSV41_EXPANDABLE_SEGMENTS_AFTER_CAPTURE']}",
-        f"SGLANG_DSV41_REJECT_NAN_ROWS={r['KT_REJECT_NAN_ROWS']}",
-        f"SGLANG_DSV41_CLAMP_MAX_NEW_TOKENS={r['SGLANG_DSV41_CLAMP_MAX_NEW_TOKENS']}",
-        f"SGLANG_FLASHINFER_MOE_FUSED_FINALIZE={r['SGLANG_FLASHINFER_MOE_FUSED_FINALIZE']}",
-        f"SGLANG_DSV41_SORT_DECODE_TOPK={r['SGLANG_DSV41_SORT_DECODE_TOPK']}",
-        f"SGLANG_DSV41_FP8_GEMV={r['SGLANG_DSV41_FP8_GEMV']}",
-        f"SGLANG_DSV41_REASONING_EFFORT={r['REASONING_EFFORT']}",
+        *forward("SGLANG_LOGPROB_CHUNK_SIZE", "KT_GPU_PREFILL_MIN_TOKENS", "KT_GPU_PREFILL_LOG",
+                 "SGLANG_DSV41_EXPANDABLE_SEGMENTS_AFTER_CAPTURE", "KT_REJECT_NAN_ROWS",
+                 "SGLANG_DSV41_CLAMP_MAX_NEW_TOKENS", "SGLANG_FLASHINFER_MOE_FUSED_FINALIZE",
+                 "SGLANG_DSV41_SORT_DECODE_TOPK", "SGLANG_DSV41_FP8_GEMV", "REASONING_EFFORT"),
         *(["SGLANG_RAGGED_VERIFY_MODE=compact"] if r["DSPARK_SPS_TABLE"] else []),
-    ] + ([f"SGLANG_API_KEY_FILE={API_KEY_MOUNT}"] if r["API_KEY_FILE"] else [])
-
-
-# Where serve-hybrid.sh mounts API_KEY_FILE (read-only) and where the server reads it (overlay
-# patch 0052, SGLANG_API_KEY_FILE). The path is the only key-related string on the container.
-API_KEY_MOUNT = "/run/secrets/api-key"
+        *([f"SGLANG_API_KEY_FILE={API_KEY_MOUNT}"] if r["API_KEY_FILE"] else []),
+    ]
 
 
 FIXED_CONTAINER_ENV: tuple[str, ...] = (
@@ -518,9 +487,6 @@ def profile_path(name: str) -> str:
 
 
 def load_profile(name: str) -> dict[str, str]:
-    """Parse config/profiles/<name>.env (or a path) into knob -> raw value; raise ConfigError on anything
-    the registry would not accept: a missing file, a malformed line, a key that is not a (non-removed,
-    canonical-name) knob, a duplicate key, PROFILE itself, or an unsafe / EXTRA_* knob outside `developer`."""
     path = profile_path(name)
     try:
         text = Path(path).read_text()
@@ -547,14 +513,12 @@ def load_profile(name: str) -> dict[str, str]:
             raise ConfigError(f"{path}:{lineno}: {key} is not a knob declared in scripts/serve_config.py")
         if knob.removed:
             raise ConfigError(f"{path}:{lineno}: {knob.removed}")
-        if key != knob.name:
-            raise ConfigError(f"{path}:{lineno}: {key} is an alias; profiles use the canonical name {knob.name}")
         if key in NOT_OVERRIDES:
             raise ConfigError(f"{path}:{lineno}: {key} cannot be set from a profile")
         if key in out:
             raise ConfigError(f"{path}:{lineno}: {key} set twice")
-        if developer_only(knob) and not developer:
-            raise ConfigError(f"{path}:{lineno}: {key} is {developer_only(knob)}; "
+        if not developer and (reason := developer_only(knob)):
+            raise ConfigError(f"{path}:{lineno}: {key} is {reason}; "
                               f"only PROFILE={DEVELOPER_PROFILE} (a file named {DEVELOPER_PROFILE}.env) may carry it")
         out[key] = _parse(knob, value)
     return out
@@ -589,14 +553,12 @@ def _cores() -> list[set[int]]:
 
 
 def kt_worker_cpus(n_workers: int) -> set[int]:
-    """The logical CPUs kt-kernel's workers end up on: hwloc singlifies each of the first n cores to its
-    first PU (observed 0-15 for KT_CPUINFER=16 on the 9955WX)."""
+    """KT binds each worker to its core's first logical CPU."""
     return {min(c) for c in _cores()[:n_workers]}
 
 
 def smt_siblings(n_workers: int) -> str:
-    """cpulist of the SMT siblings of the first n cores (the CPUs that leave kt's workers alone); "" without SMT."""
-    cpus = sorted(set().union(*(c - {min(c)} for c in _cores()[:n_workers])) if _cores() else set())
+    cpus = sorted({cpu for core in _cores()[:n_workers] for cpu in core - {min(core)}})
     out: list[str] = []
     i = 0
     while i < len(cpus):
@@ -625,8 +587,7 @@ def resolve_tp3(env: dict[str, str]) -> dict[str, str]:
     r = {}
     for name in shared:
         knob = BY_NAME[name]
-        r[name] = (_parse(knob, env[name]) if name in env else
-                   knob.default(r) if callable(knob.default) else knob.default)
+        r[name] = _parse(knob, env[name]) if name in env else knob.default_value(r)
     if not r["BIND_ADDRESS"]:
         r["BIND_ADDRESS"] = "127.0.0.1"
     if r["BIND_ADDRESS"] != "127.0.0.1":
@@ -647,15 +608,12 @@ def resolve_tp3(env: dict[str, str]) -> dict[str, str]:
 
 
 def resolve(env: dict[str, str], *, recipe: str = "tp2") -> dict[str, str]:
-    """Resolve every knob: registry default < profile file < `env`; raise ConfigError on an unknown,
-    removed or mistyped knob, a profile the registry would not accept, or (T3.24b) an unsafe knob,
-    EXTRA_* escape hatch or diagnostic set to a non-default value under any profile but `developer`."""
     if recipe == "tp3":
         return resolve_tp3(env)
     if recipe != "tp2":
         raise ConfigError(f"unknown recipe: {recipe}")
     for k in REGISTRY:
-        if k.removed and any(n in env for n in (k.name, *k.aliases)):
+        if k.removed and k.name in env:
             raise ConfigError(k.removed)
     if "PROFILE_OVERRIDES" in env:
         raise ConfigError("PROFILE_OVERRIDES is derived from the environment, not set in it")
@@ -665,12 +623,12 @@ def resolve(env: dict[str, str], *, recipe: str = "tp2") -> dict[str, str]:
     profile = load_profile(profile_name)
     if Path(profile_path(profile_name)).stem != DEVELOPER_PROFILE:
         for k in REGISTRY:
-            if k.removed or not developer_only(k):
+            if k.name not in env:
                 continue
-            src = next((n for n in (k.name, *k.aliases) if n in env), None)
-            if src is not None and not callable(k.default) and _parse(k, env[src]) != k.default:
+            reason = developer_only(k)
+            if reason and _parse(k, env[k.name]) != k.default:
                 raise ConfigError(
-                    f"{src}={env[src]}: {k.name} is {developer_only(k)}; PROFILE={profile_name} refuses it. "
+                    f"{k.name}={env[k.name]}: {k.name} is {reason}; PROFILE={profile_name} refuses it. "
                     f"Run the experiment as PROFILE={DEVELOPER_PROFILE} (config/profiles/{DEVELOPER_PROFILE}.env), "
                     "which the resolved line and the manifest then record (T3.24b).")
     if env.get("ALLOW_UNKNOWN_KNOBS", "0") != "1":
@@ -680,34 +638,27 @@ def resolve(env: dict[str, str], *, recipe: str = "tp2") -> dict[str, str]:
                 f"unknown knob(s) {' '.join(unknown)}: not declared in scripts/serve_config.py "
                 f"(declare it there, or ALLOW_UNKNOWN_KNOBS=1 under PROFILE={DEVELOPER_PROFILE} to pass it through unchecked)")
     out: dict[str, str] = {}
-    overrides: list[str] = []
     for k in REGISTRY:
         if k.removed:
             continue
-        src = next((n for n in (k.name, *k.aliases) if n in env), None)
-        if src is not None:
-            out[k.name] = _parse(k, env[src])
-            if k.name not in NOT_OVERRIDES:
-                overrides.append(k.name)
+        if k.name in env:
+            out[k.name] = _parse(k, env[k.name])
         elif k.name in profile:
             out[k.name] = profile[k.name]
         else:
-            out[k.name] = k.default(out) if callable(k.default) else k.default
-    out["PROFILE"] = profile_name
-    out["PROFILE_OVERRIDES"] = " ".join(overrides)
+            out[k.name] = k.default_value(out)
+    out["PROFILE_OVERRIDES"] = " ".join(name for name in out if name in env and name not in NOT_OVERRIDES)
     if not out["BIND_ADDRESS"]:
-        out["BIND_ADDRESS"] = "127.0.0.1"   # R5: empty must never mean `-p :PORT:30000` (all interfaces)
-    if out["HOST_THREAD_CPUS"] == "auto":   # T3.52: record the list the host resolves to, not the word
+        out["BIND_ADDRESS"] = "127.0.0.1"
+    if out["HOST_THREAD_CPUS"] == "auto":
         out["HOST_THREAD_CPUS"] = smt_siblings(int(out["KT_CPUINFER"]))
-        out["HOST_THREAD_CPUS_AUTO"] = "1"   # for warnings(): the list came from `auto` (default, profile or env)
+        out["HOST_THREAD_CPUS_AUTO"] = "1"
     elif out["HOST_THREAD_CPUS"]:
         _cpulist(out["HOST_THREAD_CPUS"])
     return out
 
 
-def warnings(r: dict[str, str], env: dict[str, str] | None = None) -> list[str]:
-    """Non-fatal advice (printed to stderr). `env` is the caller's environment (for advice about how a value
-    was requested, e.g. HOST_THREAD_CPUS=auto resolving to nothing)."""
+def warnings(r: dict[str, str]) -> list[str]:
     msgs = []
     try:
         import subprocess
@@ -778,13 +729,15 @@ def check_api_key(r: dict[str, str]) -> None:
 
 
 def guards(r: dict[str, str]) -> None:
-    """Refuse combinations the evidence condemned (T3.16b / E34d / T3.29), each with an override."""
     check_experiments(r)
     pair = re.fullmatch(r"(0|[1-9][0-9]*),([1-9][0-9]*)", r["TP_GPU_IDS"])
     if not pair or int(pair[1]) >= int(pair[2]):
         raise ConfigError("TP_GPU_IDS must be two distinct ascending host GPU indices, e.g. 0,1 or 0,2")
-    experts = int(r["KT_NUM_GPU_EXPERTS"]); chunk = int(r["CHUNKED_PREFILL_SIZE"])
-    ctx = int(r["CONTEXT_LENGTH"]); slots = int(r["MAX_RUNNING_REQUESTS"]); d = int(r["KT_MAX_DEFERRED"])
+    experts = int(r["KT_NUM_GPU_EXPERTS"])
+    chunk = int(r["CHUNKED_PREFILL_SIZE"])
+    ctx = int(r["CONTEXT_LENGTH"])
+    slots = int(r["MAX_RUNNING_REQUESTS"])
+    d = int(r["KT_MAX_DEFERRED"])
     if d >= 5 and r["KT_ALLOW_UNSAFE_DEFERRAL"] != "1":
         raise ConfigError(
             f"KT_MAX_DEFERRED={d}: D>=5 fails the NLL gate (+0.00287, T3.15) and the greedy "
@@ -809,13 +762,12 @@ def guards(r: dict[str, str]) -> None:
             "for a deliberately open experiment.")
     check_api_key(r)
     if r["PROFILE"] == "adaptive" or r["DSPARK_SPS_TABLE"]:
-        # The table prices 6/12/18/24-row graphs for this fit only. Do not
-        # generalize the 204-expert exception to fixed drafts or other rungs.
+        # E61d prices the 6/12/18/24-row graphs for this fit only.
         fit = ADAPTIVE_DEFAULTS.copy()
         for key in ("SNAPSHOT", "DSPARK_K", "CONTEXT_LENGTH", "MAX_RUNNING_REQUESTS", "CHUNKED_PREFILL_SIZE",
-                    "MEM_FRACTION_STATIC", "CUDA_GRAPH_BS", "CUDA_GRAPH_MAX_BS", "SGLANG_DSV41_EXPANDABLE_SEGMENTS_AFTER_CAPTURE"):
-            fit[key] = BY_NAME[key].default
-        fit["MAX_TOTAL_TOKENS"] = BY_NAME["MAX_TOTAL_TOKENS"].default(fit)
+                    "MEM_FRACTION_STATIC", "CUDA_GRAPH_BS", "CUDA_GRAPH_MAX_BS",
+                    "SGLANG_DSV41_EXPANDABLE_SEGMENTS_AFTER_CAPTURE", "MAX_TOTAL_TOKENS"):
+            fit[key] = BY_NAME[key].default_value(fit)
         for key, value in fit.items():
             if r[key] != value:
                 raise ConfigError(f"{key}={r[key]!r}: adaptive DSpark requires {key}={value} (E61d). "
@@ -832,11 +784,6 @@ def guards(r: dict[str, str]) -> None:
                 f"beside KT_NUM_GPU_EXPERTS<=219 (E22/E28/E34d-ii; at 226 the fused-MoE prefill workspace OOMs on the "
                 "first 16K prefill, E34d, and expandable_segments breaks the custom all-reduce). Set ALLOW_UNTESTED_FIT=1 "
                 "to try, then run stress-kv-full.py followed by nll-score.py --corpus.")
-        # T3.29 / T3.31 / T3.37: above 64K the multi-slot rung that is qualified is 262K x <=4 at 219 / 8192 with
-        # the expandable-segments lever (idea 8; re-qualified on overlay 682fc6a0, 2026-10-10, at a 110-180 MiB
-        # free-VRAM trough; on the T3.39 overlay the trough is 596-665 MiB and the rung became the launcher default,
-        # T3.46, 2026-10-11). Without the lever 262K x 4 OOMs on the third chunk (fragmentation); 512K / 1M x >1
-        # never run.
         lever = r["SGLANG_DSV41_EXPANDABLE_SEGMENTS_AFTER_CAPTURE"] == "1"
         if ctx > 65536 and slots > 1 and not (ctx <= 262144 and slots <= 4 and chunk == 8192 and experts == 219 and lever):
             raise ConfigError(
@@ -846,9 +793,6 @@ def guards(r: dict[str, str]) -> None:
                 "lever it OOMs on the third chunk). Larger multi-slot pools were never run. Set MAX_RUNNING_REQUESTS=1, "
                 "CONTEXT_LENGTH=65536 (the 64K x 4 rung admits every placement the fit guards accept), or "
                 "PROFILE=developer ALLOW_UNTESTED_FIT=1 to try (then stress-kv-full.py at that concurrency, nll-score.py --corpus).")
-        # T3.29: at 0.96 the 512K x 1 pool silently caps at 505,856 tokens (prompts near 512K then 400) and the
-        # 1M x 1 rung was only ever run at 0.962 (E34d-v (ii)); both rungs are single-slot, so the only other
-        # thing 0.962 has to leave room for is the prefill transient, which those serves measured.
         if ctx > 262144 and abs(float(r["MEM_FRACTION_STATIC"]) - 0.962) > 1e-9:
             raise ConfigError(
                 f"CONTEXT_LENGTH={ctx} with MEM_FRACTION_STATIC={r['MEM_FRACTION_STATIC']}: the 512K x 1 and 1M x 1 "
@@ -908,9 +852,7 @@ def resolved_line(r: dict[str, str]) -> str:
 
 
 def diagnostic_env(r: dict[str, str], env: dict[str, str]) -> list[str]:
-    """KEY=VALUE pairs for -e: diagnostics only when the caller set them (keeps the default docker cmd stable)."""
-    return [f"{k.name}={r[k.name]}" for k in REGISTRY
-            if k.sink == DIAGNOSTIC_ENV and any(n in env for n in (k.name, *k.aliases))]
+    return [f"{k.name}={r[k.name]}" for k in REGISTRY if k.sink == DIAGNOSTIC_ENV and k.name in env]
 
 
 def shared_blob_mounts(repo: Path, snapshot: str) -> list[str]:
@@ -931,10 +873,9 @@ def shared_blob_mounts(repo: Path, snapshot: str) -> list[str]:
     return sorted(mounts)
 
 
-def shell_fragment(env: dict[str, str]) -> str:
+def shell_fragment(r: dict[str, str], env: dict[str, str]) -> str:
     if "TP3_MTP" in env:
         raise ConfigError("TP3_MTP requires the tp3 recipe. Use PROFILE=adaptive for TP2.")
-    r = resolve(env)
     guards(r)
     package = Path(r["OVERLAY_DIR"]) / "python/sglang"
 
@@ -974,11 +915,12 @@ def shell_fragment(env: dict[str, str]) -> str:
     blobs = shared_blob_mounts(Path(r["HF_MODEL_DIR"]), r["SNAPSHOT"])
     lines.append(f"SHARED_BLOBS=({shlex.join(blobs)})")
     lines.append(f"RESOLVED_LINE={shlex.quote(resolved_line(r))}")
-    emitted = {p.split("=", 1)[0] for p in container_env(r)}
+    forwarded = container_env(r)
+    emitted = {p.split("=", 1)[0] for p in forwarded}
     for k in REGISTRY:
         if k.sink == CONTAINER_ENV:
             assert (k.container_name or k.name) in emitted, f"{k.name} declared container-env but not emitted"
-    lines.append("CONTAINER_ENV=" + shlex.quote(" ".join(container_env(r))))
+    lines.append("CONTAINER_ENV=" + shlex.quote(" ".join(forwarded)))
     lines.append("DIAG_ENV=" + shlex.quote(" ".join(diagnostic_env(r, env))))
     return "\n".join(lines) + "\n"
 
@@ -991,14 +933,11 @@ def endpoint_lines(r: dict[str, str]) -> list[str]:
 
 
 def profile_drift(name: str) -> list[str]:
-    """Knobs a shipped profile sets to something other than the registry default (single source of truth:
-    the registry carries type / doc / evidence / default; a shipped profile restates the serve shape and
-    must agree with it). Returns `KNOB: profile=... registry=...` lines; empty means no drift."""
     profile = load_profile(name)
-    pure: dict[str, str] = {}   # the registry alone, no profile, no environment
+    pure: dict[str, str] = {}
     for k in REGISTRY:
         if not k.removed:
-            pure[k.name] = k.default(pure) if callable(k.default) else k.default
+            pure[k.name] = k.default_value(pure)
     if name == "adaptive":
         pure.update(ADAPTIVE_DEFAULTS)
     return [f"{k}: profile={v!r} registry={pure[k]!r}" for k, v in profile.items() if v != pure[k]]
@@ -1049,16 +988,16 @@ def main(argv: list[str]) -> int:
             for name, value in r.items():
                 print(f"{name}={shlex.quote(value)}")
         elif cmd == "shell":
-            for w in warnings(resolve(env), env):
+            r = resolve(env)
+            for w in warnings(r):
                 print(w, file=sys.stderr)
-            sys.stdout.write(shell_fragment(env))
+            sys.stdout.write(shell_fragment(r, env))
         elif cmd == "resolved":
-            r = resolve(env); guards(r); print(resolved_line(r))
+            r = resolve(env)
+            guards(r)
+            print(resolved_line(r))
         elif cmd == "endpoint":
-            # One source of the client-side defaults (T3.43a / R3): wait-ready.py, release-smoke.sh and stop.sh
-            # read the port / model / container from here instead of carrying their own literals, so the
-            # hybrid never answers on one port while its probe waits on another. No guards: the serve may
-            # already be up, and a probe must find it even when the shell's env would fail a fit guard.
+            # A failed fit guard must not hide an already-running server from stop.sh.
             for line in endpoint_lines(resolve(env)):
                 print(line)
         elif cmd == "markdown":
