@@ -1,8 +1,10 @@
-# E64: adaptive verification on the qualified TP3 stack
+# E64: tuning the two qualified recipes
 
 **[Choose adaptive MTP-5](../../docs/CONFIG.md#choose-a-tp3-build) for sampled coding queues.** It fits four 262K requests with 265 MiB to spare on the tightest GPU. The separate build adds the checkpoint's DSpark predictor. Even with drafting disabled, it keeps the predictor in memory and accepts temperatures only from 0.2 to 1. Keep the [E71 target](../e71/README.md) for true greedy decoding.
 
 **Keep packing off and 3,840 tokens per step.** With drafts off, [packing](packed.md) helped four simultaneous 128-token inputs but lost at 129. [Doubling the chunk](prefill.md) saved 366 ms on the average fresh 128K start but delayed every active client when 64K joined. The [96-turn coding comparison](coding.md) gained 2.7–2.9% in correct work/hour. [Aligning graph sizes](alignment.md) helped the first interruption but moved the cost to later callers.
+
+**Keep TP2 on D4 and the 1,024-row cutoff.** [Deferring work](architecture.md) raised four-client throughput 14–16% over immediate execution. The [adaptive replay](verification.md) lost total progress when it prioritized the slowest stream. A [CUDA reproducer](verification.md#a-zero-bonus-counted-padding-in-sglang) isolated a counting error without changing the installed overlay.
 
 ## Adaptive finished more programs but started them later
 

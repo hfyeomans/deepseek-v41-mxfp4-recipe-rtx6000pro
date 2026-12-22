@@ -1,0 +1,14 @@
+diff --git a/python/sglang/srt/speculative/dspark_components/dspark_verify.py b/python/sglang/srt/speculative/dspark_components/dspark_verify.py
+--- a/python/sglang/srt/speculative/dspark_components/dspark_verify.py
++++ b/python/sglang/srt/speculative/dspark_components/dspark_verify.py
+@@ -669,9 +669,9 @@ class DsparkVerifyEpilogue:
+         scatter_compact_to_strided_into(
+             compact=input_ids.view(-1, 1),
+             verify_lens=verify_lens,
+             out=candidates,
+             stride=self.stride,
+-            fill_value=0,
++            fill_value=-1,  # Padding cannot match a valid greedy token, including ID 0.
+         )
+         commit_lens = self._accept(
+             candidates=candidates.view(bs, self.stride),
