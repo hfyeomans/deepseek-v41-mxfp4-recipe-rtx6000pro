@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 
@@ -53,6 +54,30 @@ def test_greedy_benchmark_uses_the_served_model_contract():
         assert all(b['temperature'] == b['seed'] == 0 and b['chat_template_kwargs'] == {'enable_thinking': False}
                    for b in sent)
         assert len({b['cache_salt'] for b in sent}) == 2
+        link = root / 'linked'
+        link.mkdir()
+        original = root / 'original'
+        original.write_text('{}')
+        (link / 'report.json').symlink_to(original)
+        try:
+            generate('linked')
+        except SystemExit as exc:
+            assert 'report.json' in str(exc)
+        assert original.read_text() == '{}'
+
+
+def test_default_dataset_matches_the_qualified_bytes():
+    with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, HOME=directory):
+        bench = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'bench-humaneval.py'))
+        data = bench['DEFAULT_DATASET']
+        data.parent.mkdir(parents=True)
+        data.write_bytes(bench['gzip'].compress(b'{"task_id":"HumanEval/0"}\n'))
+        try:
+            bench['load_problems'](data)
+        except SystemExit as exc:
+            assert 'SHA256' in str(exc)
+        else:
+            raise AssertionError('accepted a different dataset at the default path')
 
 
 def test_repeatable_grading():
@@ -69,11 +94,26 @@ print(''.join(choice(string.ascii_lowercase) for _ in range(randint(10, 20))),
       hash('HumanEval'), file=sys.stderr)
 ''')
         (programs / '130.py').write_text('assert 6 == 8\n')
-        runner = bench['RUNNER'].replace('/work/programs', str(programs)).replace('/out/results.json', str(root / 'results.json'))
+        run = subprocess.run
+
+        def grade(cmd, **kwargs):
+            assert cmd[:2] == ['docker', 'run']
+            assert not {'-v', '--mount', '--volume', '--privileged'} & set(cmd)
+            assert {'--rm', '--read-only', '--pids-limit', '--memory'} <= set(cmd)
+            for opt, value in [('--user', '65534:65534'), ('--network', 'none'), ('--pull', 'never'),
+                               ('--cap-drop', 'ALL'), ('--security-opt', 'no-new-privileges')]:
+                assert cmd[cmd.index(opt) + 1] == value
+            assert str(root) not in ' '.join(cmd)
+            with tempfile.TemporaryDirectory() as scratch:
+                runner = bench['RUNNER'].replace('/work/programs', scratch)
+                return run([sys.executable, '-c', runner, *cmd[cmd.index(bench['RUNNER']) + 1:]], **kwargs)
+
         draws = []
         for seed, parent_hash in ((0, '17'), (7, '19'), (0, '23')):
-            subprocess.run([sys.executable, '-c', runner, '5', str(seed)], check=True,
-                           env=dict(os.environ, PYTHONHASHSEED=parent_hash))
+            with patch.dict(os.environ, PYTHONHASHSEED=parent_hash), patch('subprocess.run', grade):
+                score = bench['score'](SimpleNamespace(image='fixture', timeout=5), root, test_seed=seed)
+            assert score['failed'] == [130] and score['passed'] == 1
+            assert score['excluding_mlx_stream_fails'] == {'n': 2, 'passed': 1}
             results = json.loads((root / 'results.json').read_text())
             assert results['038']['passed'] and not results['130']['passed']
             word, hashed = results['038']['stderr_tail'].split()
@@ -86,4 +126,5 @@ print(''.join(choice(string.ascii_lowercase) for _ in range(randint(10, 20))),
 
 if __name__ == '__main__':
     test_greedy_benchmark_uses_the_served_model_contract()
+    test_default_dataset_matches_the_qualified_bytes()
     test_repeatable_grading()

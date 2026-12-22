@@ -8,7 +8,6 @@ import hashlib
 import json
 from pathlib import Path
 import runpy
-import subprocess
 import sys
 import tempfile
 
@@ -20,7 +19,6 @@ def check(directory, problems, scorer):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         (work / 'programs').mkdir()
-        (work / 'runner.py').write_text(scorer['RUNNER'])
         for problem in problems:
             name = problem['entry_point']
             prefix, target, _ = problem['prompt'].partition(f'def {name}(')
@@ -34,10 +32,7 @@ def check(directory, problems, scorer):
             # supplied its own version. Never replace the function being tested.
             source = f"{program}\n\n{prefix}\nimport random\nrandom.seed(58)\n{problem['test']}\n\ncheck({name})\n"
             (work / 'programs' / f'{key}.py').write_text(source)
-        subprocess.run(['docker', 'run', '--rm', '--network', 'none', '--entrypoint', 'python3',
-                        '-v', f'{work}:/work:ro', '-v', f'{work}:/out', 'dsv41-kt:recipe',
-                        '/work/runner.py', '20', '58'], check=True)
-        checked = json.loads((work / 'results.json').read_text())
+        checked = scorer['run_programs'](work / 'programs', 'dsv41-kt:recipe', 20, 58)
     assert set(checked) == {'010', '032', '038', '050'}
     return {k: [raw[k]['passed'], checked[k]['passed']] for k in sorted(checked)}
 

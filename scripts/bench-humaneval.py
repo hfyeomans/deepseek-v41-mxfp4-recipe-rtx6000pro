@@ -11,6 +11,7 @@ import re
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from openai_client import chat_stream, get_json  # noqa: E402
 
 # Dataset (MIT): https://github.com/openai/human-eval/blob/master/data/HumanEval.jsonl.gz
 DEFAULT_DATASET = Path.home() / ".cache" / "dsv41-recipe" / "humaneval" / "HumanEval.jsonl.gz"
+DATA_SHA = "b796127e635a67f93fb35c04f4cb03cf06f38c8072ee7cee8833d7bee06979ef"
 MLX_STREAM_FAILS = (32, 83, 132, 140, 145, 163)
 INSTRUCTION = (
     "Complete the following Python function. Reply with the complete, runnable function (its imports, "
@@ -29,30 +31,40 @@ FENCE = re.compile(r"```(?:python|py)?[ \t]*\n(.*?)```", re.S)
 
 RUNNER = r'''
 import json, os, subprocess, sys
-progs = sorted(os.listdir("/work/programs"))
 timeout = float(sys.argv[1])
 # HumanEval 38, 50 and 53 draw test inputs from Python's global RNG.
 seed = int(sys.argv[2])
 os.environ["PYTHONHASHSEED"] = "0"
 run = f"import random, runpy, sys; random.seed({seed}); runpy.run_path(sys.argv[1], run_name='__main__')"
-out = {}
-for name in progs:
-    path = os.path.join("/work/programs", name)
+path = os.path.join("/work/programs", sys.argv[3])
+with open(path, 'wb') as f:
+    f.write(sys.stdin.buffer.read())
+with open(path + '.err', 'w+b') as log:
     try:
-        p = subprocess.run([sys.executable, "-c", run, path], capture_output=True, text=True, timeout=timeout)
-        out[name[:-3]] = {"passed": p.returncode == 0, "returncode": p.returncode,
-                          "stderr_tail": p.stderr[-600:]}
+        p = subprocess.run([sys.executable, "-c", run, path], stdout=subprocess.DEVNULL, stderr=log, timeout=timeout)
+        log.seek(max(0, log.tell() - 2400))
+        print(json.dumps(dict(passed=p.returncode == 0, returncode=p.returncode,
+                              stderr_tail=log.read(2400).decode(errors='replace')[-600:])))
     except subprocess.TimeoutExpired:
-        out[name[:-3]] = {"passed": False, "returncode": None, "stderr_tail": "timeout"}
-with open("/out/results.json", "w") as f:
-    json.dump(out, f, indent=1)
+        print(json.dumps(dict(passed=False, returncode=None, stderr_tail='timeout')))
 '''
 
 
+def save(path: Path, text: str) -> None:
+    # Prior graders created root-owned files. Replace the entry without following it.
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        target = Path(tmp) / path.name
+        target.write_text(text)
+        target.replace(path)
+
+
 def load_problems(path: Path) -> list[dict]:
-    opener = gzip.open if path.suffix == ".gz" else open
-    with opener(path, "rt") as f:  # type: ignore[operator]
-        return [json.loads(line) for line in f if line.strip()]
+    data = path.read_bytes()
+    if path == DEFAULT_DATASET and hashlib.sha256(data).hexdigest() != DATA_SHA:
+        raise SystemExit(f"HumanEval SHA256 mismatch: {path}. For custom data use --dataset with another path.")
+    if path.suffix == ".gz":
+        data = gzip.decompress(data)
+    return [json.loads(line) for line in data.splitlines() if line.strip()]
 
 
 def task_index(task_id: str) -> int:
@@ -72,6 +84,8 @@ def extract_program(problem: dict, text: str) -> tuple[str, str]:
 
 def generate(args, model: str, problems: list[dict], out: Path, *, hyperflare: bool = False) -> dict:
     programs = out / "programs"
+    if programs.is_symlink():
+        raise SystemExit(f"refusing linked program directory: {programs}")
     programs.mkdir(parents=True, exist_ok=True)
     salt = time.time_ns()
 
@@ -99,14 +113,12 @@ def generate(args, model: str, problems: list[dict], out: Path, *, hyperflare: b
     with cf.ThreadPoolExecutor(max_workers=args.concurrency) as ex:
         samples = list(ex.map(one, problems))
     wall = time.perf_counter() - t0
-    with (out / "samples.jsonl").open("w") as f:
-        for s in samples:
-            f.write(json.dumps(s) + "\n")
+    save(out / "samples.jsonl", "".join(json.dumps(s) + "\n" for s in samples))
     by_id = {p["task_id"]: p for p in problems}
     for s in samples:
         p = by_id[s["task_id"]]
         name = f"{task_index(s['task_id']):03d}.py"
-        (programs / name).write_text(s["program"] + "\n\n" + p["test"] + f"\n\ncheck({p['entry_point']})\n")
+        save(programs / name, s["program"] + "\n\n" + p["test"] + f"\n\ncheck({p['entry_point']})\n")
     tps = [s["decode_tps"] for s in samples if s["decode_tps"]]
     ttft = [s["ttft_s"] for s in samples]
     toks = [s["completion_tokens"] or 0 for s in samples]
@@ -126,29 +138,41 @@ def generate(args, model: str, problems: list[dict], out: Path, *, hyperflare: b
     return gen
 
 
+def run_programs(programs: Path, image: str, timeout: float, seed: int) -> dict:
+    paths = sorted(programs.glob('*.py'))
+    if not paths or programs.is_symlink() or any(
+            not re.fullmatch(r'[0-9]{3,}\.py', p.name) or p.is_symlink() or not p.is_file() for p in paths):
+        raise SystemExit(f"expected numbered program files under {programs}; run the generate phase first")
+    cmd = ["docker", "run", "--rm", "-i", "--pull", "never", "--network", "none", "--read-only",
+           "--user", "65534:65534", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+           "--pids-limit", "32", "--memory", "512m", "--cpus", "1",
+           "--tmpfs", "/work/programs:noexec,nosuid,nodev,size=16m,mode=1777",
+           "--entrypoint", "python3", "--", image, "-c", RUNNER, str(timeout), str(seed)]
+
+    def grade(path: Path) -> tuple[str, dict]:
+        p = subprocess.run([*cmd, path.name], input=path.read_bytes(), capture_output=True)
+        if p.returncode:
+            raise SystemExit(f"scoring container failed rc={p.returncode}\n{p.stderr[-2000:].decode(errors='replace')}")
+        return path.stem, json.loads(p.stdout)
+
+    with cf.ThreadPoolExecutor(max_workers=4) as pool:
+        return dict(pool.map(grade, paths))
+
+
 def score(args, out: Path, *, test_seed: int = 0) -> dict:
-    programs = out / "programs"
-    if not programs.is_dir():
-        raise SystemExit(f"no programs under {out}; run the generate phase first")
-    (out / "runner.py").write_text(RUNNER)
-    cmd = ["docker", "run", "--rm", "--network", "none", "--entrypoint", "python3",
-           "-v", f"{out.resolve()}:/work:ro", "-v", f"{out.resolve()}:/out",
-           args.image, "/work/runner.py", str(args.timeout), str(test_seed)]
-    p = subprocess.run(cmd, capture_output=True, text=True)
-    if p.returncode != 0:
-        raise SystemExit(f"scoring container failed rc={p.returncode}\n{p.stderr[-2000:]}")
-    results = json.loads((out / "results.json").read_text())
+    results = run_programs(out / "programs", args.image, args.timeout, test_seed)
+    save(out / "runner.py", RUNNER)
+    save(out / "results.json", json.dumps(results, indent=1))
     n = len(results)
     passed = sorted(int(k) for k, v in results.items() if v["passed"])
     failed = sorted(int(k) for k, v in results.items() if not v["passed"])
-    mlx = set(MLX_STREAM_FAILS)
-    common = [i for i in range(n) if i not in mlx]
+    common = set(map(int, results)).difference(MLX_STREAM_FAILS)
     sc = {"image": args.image, "timeout_s": args.timeout, "n": n, "passed": len(passed), "failed": failed,
           "random_seed": test_seed, "python_hash_seed": 0,
-          "pass_at_1": len(passed) / n if n else None,
+          "pass_at_1": len(passed) / n,
           "mlx_stream_fails": {"ids": list(MLX_STREAM_FAILS),
                                "ours_passed": sorted(i for i in MLX_STREAM_FAILS if i in passed)},
-          "excluding_mlx_stream_fails": {"n": len(common), "passed": sum(1 for i in common if i in passed)},
+          "excluding_mlx_stream_fails": {"n": len(common), "passed": len(common.intersection(passed))},
           "failed_detail": {str(i): results[str(i).zfill(3)]["stderr_tail"].strip().splitlines()[-1:]
                             for i in failed}}
     print(f"pass@1 {len(passed)}/{n} = {sc['pass_at_1']:.4f}; failed {failed}; "
@@ -179,7 +203,16 @@ def main() -> int:
     out = args.output_dir
     out.mkdir(parents=True, exist_ok=True)
     report_path = out / "report.json"
+    for path in (report_path, out / "manifest.json"):
+        if path.is_symlink():
+            raise SystemExit(f"refusing linked evidence: {path}")
     report = json.loads(report_path.read_text()) if report_path.exists() else {}
+
+    def save_report():
+        report["timestamp"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        stamp_or_exit(report, report_path, "bench-humaneval.py")
+        save(report_path, json.dumps(report, indent=2) + "\n")
+
     if args.phase in ("all", "generate"):
         if not args.dataset.exists():
             raise SystemExit(f"dataset not found: {args.dataset} (data/HumanEval.jsonl.gz from "
@@ -200,16 +233,12 @@ def main() -> int:
                             "(+ dataset prompt when the block lacks the entry point) run against check() in a "
                             "no-network container",
                   "generate": generate(args, model, problems, out, hyperflare="flare" in selected)}
-        report["timestamp"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
-        stamp_or_exit(report, report_path, "bench-humaneval.py")
-        report_path.write_text(json.dumps(report, indent=2) + "\n")
+        save_report()
     if args.phase in ("all", "score"):
         if "generate" not in report:
             raise SystemExit(f"{report_path} has no generate phase; run --phase generate first")
         report["score"] = score(args, out, test_seed=args.test_seed)
-        report["timestamp"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
-        stamp_or_exit(report, report_path, "bench-humaneval.py")
-        report_path.write_text(json.dumps(report, indent=2) + "\n")
+        save_report()
     return 0
 
 
