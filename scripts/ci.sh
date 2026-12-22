@@ -1,99 +1,50 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-bash -n "$ROOT"/scripts/*.sh
-python3 -m py_compile "$ROOT"/scripts/*.py
+scripts="$ROOT/scripts"
+tests="$scripts/tests"
+
+for f in "$scripts"/*.sh "$tests"/*.sh; do bash -n "$f"; done
+python3 -m py_compile "$scripts"/*.py "$tests"/*.py
 python3 -m json.tool "$ROOT/examples/openai-request.json" >/dev/null
 for f in "$ROOT"/evidence/*.json; do python3 -m json.tool "$f" >/dev/null; done
-"$ROOT/scripts/test-load-env.sh"
-python3 "$ROOT/scripts/test-checkpoint-budget.py"
-python3 "$ROOT/scripts/test-feasibility-calc.py"
-python3 "$ROOT/scripts/test-openai-client.py"
-python3 "$ROOT/scripts/tests/test_humaneval.py"
-python3 "$ROOT/scripts/tests/test_gsm8k.py"
-python3 "$ROOT/scripts/tests/test_wait_ready.py"
-python3 "$ROOT/scripts/tests/test_disconnect_abort.py"
-python3 "$ROOT/scripts/tests/test_packed_engram.py"
-# kt-kernel buffer-lifetime tests run inside the recipe image (no GPU); skipped where docker/image is absent.
-python3 -m py_compile "$ROOT"/scripts/tests/*.py
-bash -n "$ROOT"/scripts/tests/*.sh
-# T3.28 shape-aware NLL gate: paired/pooled statistics in nll-score.py (pure Python, no server).
-python3 "$ROOT/scripts/tests/test_nll_stats.py"
-python3 "$ROOT/scripts/tests/test_trace_prefix_memory.py"
-python3 "$ROOT/scripts/tests/test_step_profile.py"
-python3 "$ROOT/scripts/tests/test_summarize_power.py"
-python3 "$ROOT/scripts/tests/test_tp3_prefill.py"
-python3 "$ROOT/scripts/tests/test_agent_sessions.py"
-if bash "$ROOT/scripts/tests/run-kt-buffer-tests.sh"; then :; else
-  rc=$?; if [[ $rc -ne 3 ]]; then echo "FAIL kt buffer-lifetime tests (exit $rc)"; exit 1; fi
-fi
-# SGLang->kt boundary/topology contract tests (T3.16d) run the same way against the overlay checkout.
-if bash "$ROOT/scripts/tests/run-kt-contract-tests.sh"; then :; else
-  rc=$?; if [[ $rc -ne 3 ]]; then echo "FAIL kt contract tests (exit $rc)"; exit 1; fi
-fi
-# kt expert-deferral adjacency tests (T3.16e): slot/incremental/sync decisions across adjacent layers.
-if bash "$ROOT/scripts/tests/run-kt-deferral-tests.sh"; then :; else
-  rc=$?; if [[ $rc -ne 3 ]]; then echo "FAIL kt deferral tests (exit $rc)"; exit 1; fi
-fi
-# CpuExpertProvider seam conformance (T3.19b): FakeProvider + KtKernelProvider over the deferral recorders; in-image.
-if bash "$ROOT/scripts/tests/run-kt-provider-tests.sh"; then :; else
-  rc=$?; if [[ $rc -ne 3 ]]; then echo "FAIL kt provider tests (exit $rc)"; exit 1; fi
-fi
-# T3.16e(3) kt parity: recorded serving-path kt_output vs standalone kt replay, bit-for-bit; in-image, CPU-only.
-if bash "$ROOT/scripts/tests/run-kt-parity-check.sh"; then :; else
-  rc=$?; if [[ $rc -ne 3 ]]; then echo "FAIL kt parity check (exit $rc)"; exit 1; fi
-fi
-# SM120 page-split buffer seal (review C5): in-image against the overlay checkout; skipped without it.
-if bash "$ROOT/scripts/tests/run-sm120-split-seal-tests.sh"; then :; else
-  rc=$?; if [[ $rc -ne 3 ]]; then echo "FAIL sm120 split seal tests (exit $rc)"; exit 1; fi
-fi
-# T3.19a decode timeline recorder + report (scripted-clock, no GPU): in-image against the overlay checkout; skipped without it.
-if bash "$ROOT/scripts/tests/run-kt-timeline-tests.sh"; then :; else
-  rc=$?; if [[ $rc -ne 3 ]]; then echo "FAIL kt timeline tests (exit $rc)"; exit 1; fi
-fi
-if bash "$ROOT/scripts/tests/run-kt-runtime-tests.sh"; then :; else
-  rc=$?; if [[ $rc -ne 3 ]]; then echo "FAIL kt runtime tests (exit $rc)"; exit 1; fi
-fi
-# T3.13 / C10 NaN rejection (kt_nan_inject.py, sampler flag+sanitize, per-row abort; CPU torch): in-image; skipped without it.
-if bash "$ROOT/scripts/tests/run-kt-nan-inject-tests.sh"; then :; else
-  rc=$?; if [[ $rc -ne 3 ]]; then echo "FAIL kt nan-inject tests (exit $rc)"; exit 1; fi
-fi
-# T3.8b per-layer expert remap (kt_remap.py, CPU torch): in-image against the overlay checkout; skipped without it.
-if bash "$ROOT/scripts/tests/run-kt-remap-tests.sh"; then :; else
-  rc=$?; if [[ $rc -ne 3 ]]; then echo "FAIL kt remap tests (exit $rc)"; exit 1; fi
-fi
-# T3.19d streamed-prefill state machine (PrefillPipeline, pure Python): in-image against the overlay checkout; skipped without it.
-if bash "$ROOT/scripts/tests/run-kt-prefill-tests.sh"; then :; else
-  rc=$?; if [[ $rc -ne 3 ]]; then echo "FAIL kt prefill tests (exit $rc)"; exit 1; fi
-fi
-# T3.29 launcher config guards (DRY_RUN=1, no docker/GPU): qualified profiles accepted, unqualified refused.
-if bash "$ROOT/scripts/tests/test-serve-config.sh" >/dev/null; then :; else echo "FAIL serve config tests"; exit 1; fi
-# T3.19e typed knob registry: goldens (resolved line + --print byte-identical), unknown/removed/mistyped knobs refused,
-# diagnostics forwarded only when set, every overlay env read declared (overlay part skipped without the checkout).
-if python3 "$ROOT/scripts/tests/test_serve_config.py" >/dev/null; then :; else echo "FAIL serve_config registry tests"; exit 1; fi
-# T3.24a profile files: every config/profiles/*.env loads through the registry and names only registry-default
-# values (the registry is the single source of truth; a profile that drifts from it fails here).
-if python3 "$ROOT/scripts/serve_config.py" check-profiles >/dev/null; then :; else echo "FAIL config/profiles drift from scripts/serve_config.py (python3 scripts/serve_config.py check-profiles)"; exit 1; fi
+
+"$scripts/test-load-env.sh"
+for f in "$scripts"/test-{checkpoint-budget,feasibility-calc,openai-client}.py \
+         "$tests"/test_{humaneval,gsm8k,wait_ready,disconnect_abort,packed_engram,nll_stats}.py \
+         "$tests"/test_{trace_prefix_memory,step_profile,summarize_power,tp3_prefill,agent_sessions}.py; do
+  python3 "$f"
+done
+
+# Only tests requiring a local image or overlay may skip with exit 3.
+optional_check() {
+  local rc=0
+  "$@" || rc=$?
+  if (( rc != 0 && rc != 3 )); then
+    echo "FAIL ${2##*/} (exit $rc)" >&2
+    exit 1
+  fi
+}
+
+for f in "$tests"/run-kt-{buffer,contract,deferral,provider}-tests.sh \
+         "$tests"/run-kt-parity-check.sh "$tests"/run-sm120-split-seal-tests.sh \
+         "$tests"/run-kt-{timeline,runtime,nan-inject,remap,prefill}-tests.sh; do
+  optional_check bash "$f"
+done
+
+bash "$tests/test-serve-config.sh"
+python3 "$tests/test_serve_config.py"
+python3 "$scripts/serve_config.py" check-profiles
 if ! diff -q <(python3 "$ROOT/scripts/serve_config.py" markdown) <(sed -n '/<!-- generated: python3 scripts\/serve_config.py markdown -->/,$p' "$ROOT/docs/CONFIG.md" | tail -n +2) >/dev/null; then
   echo "FAIL docs/CONFIG.md is stale: regenerate the table with python3 scripts/serve_config.py markdown"; exit 1
 fi
-# T3.24c overlay patch series: git-am patches/sglang/ onto a clean base in a temp clone, compare tree hashes, and
-# refuse an overlay branch that moved without a re-export; skipped (3) where no checkout holds the base commit.
-if bash "$ROOT/scripts/tests/check-sglang-patch-series.sh"; then :; else
-  rc=$?; if [[ $rc -ne 3 ]]; then echo "FAIL sglang patch series check (exit $rc)"; exit 1; fi
-fi
-# T3.19f immutable evidence manifests: hash round-trip, null-on-failure collectors, tilde'd paths, sibling/stale/none
-# stamping rules; then every stamped JSON under evidence/ must match its sibling manifest.json (pre-cut-over files exempt).
-if python3 "$ROOT/scripts/tests/test_evidence_manifest.py" >/dev/null; then :; else echo "FAIL evidence manifest tests"; exit 1; fi
-if python3 "$ROOT/scripts/evidence_manifest.py" check-evidence "$ROOT/evidence"; then :; else echo "FAIL evidence/ has stamped files that do not match their manifest.json"; exit 1; fi
-# T3.24e generated BENCHMARKS headline: every number read from stamped JSON beside its manifest (bad stamp refused),
-# and the block in docs/BENCHMARKS.md must equal what the script emits today.
-if python3 "$ROOT/scripts/tests/test_benchmarks_headline.py" >/dev/null; then :; else echo "FAIL benchmarks headline tests"; exit 1; fi
-if python3 "$ROOT/scripts/benchmarks_headline.py" check >/dev/null; then :; else echo "FAIL docs/BENCHMARKS.md headline block is stale: python3 scripts/benchmarks_headline.py write"; exit 1; fi
-# DSpark multi-stream-overlap gate (review C4 / Bug A): pure Python against the overlay checkout; skipped without it.
-if python3 "$ROOT/scripts/tests/test_dspark_overlap_gate.py"; then :; else
-  rc=$?; if [[ $rc -ne 3 ]]; then echo "FAIL dspark overlap gate tests (exit $rc)"; exit 1; fi
-fi
+optional_check bash "$tests/check-sglang-patch-series.sh"
+python3 "$tests/test_evidence_manifest.py"
+python3 "$scripts/evidence_manifest.py" check-evidence "$ROOT/evidence"
+python3 "$tests/test_benchmarks_headline.py"
+python3 "$scripts/benchmarks_headline.py" check
+optional_check python3 "$tests/test_dspark_overlap_gate.py"
+
 # The verdict in README must match the calculator: 2 GPUs must not fit GPU-resident (rc 3 exactly: a crash or a
 # missing budget file is not a "does not fit" verdict, R9), but must fit the hybrid with NVMe Engram.
 rc=0; python3 "$ROOT/scripts/feasibility-calc.py" "$ROOT/evidence/budget-upstream-bf16fp8.json" --gpus 2 --layout engram-host >/dev/null || rc=$?
