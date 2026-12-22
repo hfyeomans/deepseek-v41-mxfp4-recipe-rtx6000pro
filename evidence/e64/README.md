@@ -2,6 +2,8 @@
 
 **[Choose adaptive MTP-5](../../docs/CONFIG.md#choose-a-tp3-build) for sampled coding queues.** It fits four 262K requests with 265 MiB to spare on the tightest GPU. The separate build adds the checkpoint's DSpark predictor. Even with drafting disabled, it keeps the predictor in memory and accepts temperatures only from 0.2 to 1. Keep the [E71 target](../e71/README.md) for true greedy decoding.
 
+Two draft-free tests support the current settings. [Prompt packing](packed.md) helped four simultaneous 128-token inputs but lost at 129. [Doubling the chunk](prefill.md) saved 366 ms on the average fresh 128K start. When a 64K request joined three streams, every active client finished later. Both installed builds keep packing off and use 3,840 tokens per step.
+
 ## Adaptive finished more programs but started them later
 
 We ran **target → off → adaptive**, then reversed the order on three fresh starts. Target is the installed E71 build. Off and adaptive use the same signed predictor build, so compare those two to isolate drafting. All three used temperature 1, thinking off and fresh prompts. Each pair below gives the two launches in seed order.

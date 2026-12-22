@@ -1,0 +1,12 @@
+--- a/hyperflare_recipes/recipes/deepseek41/tp3_policy.py
++++ b/hyperflare_recipes/recipes/deepseek41/tp3_policy.py
+@@ -652,4 +652,9 @@
+             ladder = default_tp3_prefill_ladder(chunk) if use_rs else None
+             skip_suffix = default_tp3_skip_suffix(chunk, ladder)
++            if not row_shard_prefill and not dspark and chunk == 7680:
++                from ignition.components.capacity import prefill_capacities
++
++                ladder = tuple(sorted(set(prefill_capacities(chunk)) | set(prefill_capacities(chunk // 2))))
++                skip_suffix = tuple(sorted(set(skip_suffix) | set(default_tp3_skip_suffix(chunk // 2))))
+             rs_only_dma = bool(use_rs and chunk >= 1024 and chunk % (2 * world * 128) == 0)
+             idx_q_rows = 3072 if (use_rsa and chunk >= 3072) else 2048

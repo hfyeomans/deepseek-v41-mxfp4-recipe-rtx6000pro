@@ -35,6 +35,16 @@ What was read, what it established, and what is still open. Claims marked *prima
 
 [Our replay](EXPERIMENTS.md#independent-coding-agents) uses synthetic file reads and each worker's own live answer history, unlike MLCommons' fixed reconstruction. The same external jobs can produce different subsequent prompts. Record both hashes, score the programs produced in that run and keep the single-turn control. This is a workload test, not an MLPerf score.
 
+## The same batch can finish sooner while three clients wait longer
+
+**[E64, December 22](../evidence/e64/prefill.md).** Doubling the TP3 chunk sped up long prompts, but a late 64K input delayed all 18 active requests. [Sarathi-Serve §4.3](https://arxiv.org/html/2403.02310v3#S4.SS3) describes the tradeoff: smaller steps let decoders run sooner but can reread more cached keys and values. Our graph traces measure the time between opportunities to decode. They don't isolate memory traffic. [DistServe](https://arxiv.org/abs/2401.09670) measures throughput subject to application latency goals. A batch job can care about the last finish. An independent agent can start its next tool call when its own answer arrives.
+
+[Etalon §4.1](https://arxiv.org/html/2407.07000#S4.SS1) credits text already available before a gap. We replayed one token per update from first text, carrying unused tokens forward. At a hypothetical 20 tokens/s, the median extra time with nothing to consume was within 1 ms of zero across the 18 active streams. At 80 tokens/s it rose 262 ms. Neither rate measures a human. A client awaiting a complete answer can't spend that credit.
+
+[Tan et al. (CHI 2026)](https://dl.acm.org/doi/full/10.1145/3772318.3790716) varied initial delays between 2, 9 and 20 seconds in writing and advice tasks. That cannot resolve 4.4 versus 4.8 seconds for code. [Zhu et al. (CHI extended abstract)](https://dl.acm.org/doi/full/10.1145/3772363.3798936) found that pause placement mattered during Python tasks. Neither establishes 250 ms as a universal cutoff. Keep gap counts alongside excess time, completion and verified work per hour.
+
+Use **uncached tokens** for scheduling. [Nixon et al. §4.2](https://arxiv.org/html/2612.11778#S4.SS2) report roughly 129K median input tokens but only 500 uncached in another agent deployment. Their mix isn't ours. Measure fresh work and overlapping requests here before assigning a production weight to solo 128K results.
+
 ## DSpark can vary verification work independently of draft depth
 
 **E61b–d, 2026-12-18, primary inspection.** The local 1214 checkpoint (`8108c1f4`) specifies five draft positions and three prediction layers. They count different things. Shard 46 contains `mtp.2.confidence_head.proj.weight`: all 5,376 BF16 values are finite and nonzero, matching 5,120 hidden plus 256 Markov features. This removes a missing-weight concern. It does not prove calibrated confidence or a speedup.
