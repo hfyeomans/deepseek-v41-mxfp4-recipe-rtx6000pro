@@ -2,7 +2,7 @@
 
 **[Choose adaptive MTP-5](../../docs/CONFIG.md#choose-a-tp3-build) for sampled coding queues.** It fits four 262K requests with 265 MiB to spare on the tightest GPU. The separate build adds the checkpoint's DSpark predictor. Even with drafting disabled, it keeps the predictor in memory and accepts temperatures only from 0.2 to 1. Keep the [E71 target](../e71/README.md) for true greedy decoding.
 
-Two draft-free tests support the current settings. [Prompt packing](packed.md) helped four simultaneous 128-token inputs but lost at 129. [Doubling the chunk](prefill.md) saved 366 ms on the average fresh 128K start. When a 64K request joined three streams, every active client finished later. Both installed builds keep packing off and use 3,840 tokens per step.
+**Keep packing off and 3,840 tokens per step.** With drafts off, [packing](packed.md) helped four simultaneous 128-token inputs but lost at 129. [Doubling the chunk](prefill.md) saved 366 ms on the average fresh 128K start but delayed every active client when 64K joined. The [96-turn coding comparison](coding.md) gained 2.7–2.9% in correct work/hour. [Aligning graph sizes](alignment.md) helped the first interruption but moved the cost to later callers.
 
 ## Adaptive finished more programs but started them later
 
@@ -21,7 +21,7 @@ We ran **target → off → adaptive**, then reversed the order on three fresh s
 
 Adaptive finished **124 of 125** byte-identical correct answers sooner than off, but only eight started sooner. For those answers the paired median completion savings were 332 / 520 ms. Across all attempts, including failures, throughput rose 34.0% / 41.7%. Neither predictor mode had a coding gap above 250 ms.
 
-HumanEval gained seven verdicts and lost three. Strict grading gained six and lost four. The paired 95% intervals span zero: −0.30 to +3.05 percentage points on HumanEval and −1.22 to +2.44 on Plus. We resampled 164 tasks 5,000 times, keeping both seeds together. We count the timeout on 163 and the imperfect reference on 32 as nonpasses in [the stricter check](../e71/README.md#what-the-coding-tests-measure). These runs support a throughput gain, not an accuracy claim.
+HumanEval gained seven verdicts and lost three. Strict grading gained six and lost four. The paired 95% intervals span zero: −0.30 to +3.05 percentage points on HumanEval and −1.22 to +2.44 on Plus. We resampled 164 tasks 5,000 times, keeping both seeds together. We count the timeout on 163 and the imperfect reference on 32 as nonpasses in [the stricter check](../e71/README.md#repeat-the-same-work-before-comparing-different-histories). These runs support a throughput gain, not an accuracy claim.
 
 ## One stream gained 42%. Four fixed streams stayed close.
 

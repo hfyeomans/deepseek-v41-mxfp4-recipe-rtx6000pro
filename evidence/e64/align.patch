@@ -1,0 +1,25 @@
+--- a/hyperflare_recipes/recipes/deepseek41/bootstrap.py
++++ b/hyperflare_recipes/recipes/deepseek41/bootstrap.py
+@@ -26,3 +26,3 @@
+     PreparedScoredPrefill, PromptScoring, prefill_graph_count, prefill_modes,
+-    terminal_prefill_capacities,
++    scored_prefill_capacities, terminal_prefill_capacities,
+ )
+@@ -888,5 +888,6 @@
+         world = len(self.devices)
++        scored = scored_prefill_capacities(self.prefill_chunk_size) if self.prompt_logprobs else ()
+         fallback_prefill = [
+             capacity
+-            for capacity in self.prefill_capacities
++            for capacity in (*self.prefill_capacities, *scored)
+             if not _prefill_uses_dma(capacity, world, stream_overlap=self.stream_overlap)
+--- a/hyperflare_recipes/recipes/deepseek41/tp3_policy.py
++++ b/hyperflare_recipes/recipes/deepseek41/tp3_policy.py
+@@ -653,2 +653,7 @@
+             skip_suffix = default_tp3_skip_suffix(chunk, ladder)
++            if chunk == 3840 and stream_overlap and not row_shard_prefill and not dspark:
++                from hyperflare_recipes.components.prefill_capacity import aligned_prefill_capacities
++
++                ladder = aligned_prefill_capacities(chunk, alignment=2 * world * 128)
++                skip_suffix = tuple(n for n in skip_suffix if n in ladder)
+             rs_only_dma = bool(use_rs and chunk >= 1024 and chunk % (2 * world * 128) == 0)

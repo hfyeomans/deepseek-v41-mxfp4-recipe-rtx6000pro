@@ -44,6 +44,8 @@ The predictor accepts temperatures 0.2–1. It verified about 2.5 drafts per req
 
 **[E64: keep 3,840 for shared service](../evidence/e64/prefill.md).** At 7,680, solo 64K–128K prefill rose 8.2–9.0%. A 64K request joining three streams let the group finish 168 ms sooner on average but delayed all 18 active requests. Offering both graph sizes did not protect them.
 
+**[E64: four coding agents](../evidence/e64/coding.md).** The initial 5.94% / 6.67% gain in correct programs/hour at 7,680 depended on one program. With 96 different targets, both settings passed the same 92 and the gain fell to 2.95% / 2.73%. [Aligned 3,840](../evidence/e64/alignment.md) cut the first interruption by 470 ms but increased the median early gap on four 16K streams.
+
 **[E64: prompt packing stays off](../evidence/e64/packed.md).** With drafts off, packing reduced the time until all four clients saw text from 250 / 255 to 143 / 143 ms for simultaneous 128-token prompts after warmup. At 129 tokens it lost all 14 pairs. It also delayed the first burst after startup by 26–27%.
 
 **[E69, December 20: two Hyperflare starts without drafts](../evidence/e69/README.md#tp3-baseline-without-drafts).** All 15,360 routed experts occupied GPU memory. Engram used NVMe and a shared 32 GiB RAM cache. Each run served four simultaneous 262,144-token requests with host KV disabled. This required [extra GPU cache space for snapshots](../evidence/e69/README.md#four-full-contexts-need-more-than-four-windows-of-cache).

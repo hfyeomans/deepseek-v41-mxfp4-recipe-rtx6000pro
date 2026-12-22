@@ -23,6 +23,7 @@ python3 "$ROOT/scripts/tests/test_trace_prefix_memory.py"
 python3 "$ROOT/scripts/tests/test_step_profile.py"
 python3 "$ROOT/scripts/tests/test_summarize_power.py"
 python3 "$ROOT/scripts/tests/test_tp3_prefill.py"
+python3 "$ROOT/scripts/tests/test_agent_sessions.py"
 if bash "$ROOT/scripts/tests/run-kt-buffer-tests.sh"; then :; else
   rc=$?; if [[ $rc -ne 3 ]]; then echo "FAIL kt buffer-lifetime tests (exit $rc)"; exit 1; fi
 fi
