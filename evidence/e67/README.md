@@ -1,6 +1,6 @@
 # E67: release parity on Flash-1214
 
-**TP2 → TP3 → TP2 reproduced the same six programs on a clean checkout.** The [TP2](../e72/README.md#tp2-freeze) and [TP3](../e71/README.md) inference defaults stayed fixed. The [release checks](../../plan/EXPERIMENTS.md#release-parity) cover both existing installations and a clean setup on this [workstation](hardware.json).
+**Both clean defaults reproduced all 164 HumanEval programs against their own references.** Each passed 160. Keep the [TP2](../e72/README.md#tp2-freeze) and [TP3](../e71/README.md) settings. These [release checks](../../plan/EXPERIMENTS.md#release-parity) on the [same workstation](hardware.json) supplement the frozen benchmarks.
 
 ## Switching preserved both recipes
 
@@ -39,6 +39,38 @@ Both default launches stayed within 3.2% of frozen C1 and C4 rates. C2 fell 7.1%
 At 64K, the first C4 median fell from 118.27 to 99.89 tok/s without daemon coverage. On repeat, two busy batches delivered 100.84 and 101.13 tok/s, the quiet batch 113.64. All three admitted four clients together. With two clients, all three matched seeds ran slower on the busy launch, by 8.1–11.9%.
 
 The [host samples](tp2-host.jsonl) use the [E60 classifier](../e60/compaction.py) inside each decode window, excluding startup and both edges. No sampled interior had direct compaction stalls or swap-outs. This agrees with [earlier same-reply tests](../e60/README.md#e60f3-identical-replies-slowed-during-compaction). It cannot identify the cause of the unobserved first run. Keep the [frozen settings](../e64/architecture.md) and both repeats.
+
+## TP3 restored greedy decoding after adaptive MTP-5
+
+Across [three completed launches](tp3.jsonl), Hyperflare finished 3,020 requests, handled six intentional cancellations and reported zero failures. Each launch reproduced 390,546 scores over three passes, returned 16 correct tool pairs and released all four slots. Both standard launches selected the highest allowed score 4,096/4,096 times and matched all 40 reference batch replies.
+
+| Clean TP3 | Completed | Wall tok/s, C1 / C2 / C4 | Fresh input tok/s, 16K / 32K | First text, s, 16K / 32K | Least free VRAM |
+|---|---:|---:|---:|---:|---:|
+| Standard | 2,107 | 151.42 / 251.25 / 381.60 | 24,112 / 25,901 | 0.666 / 1.236 | 2,971 MiB |
+| Adaptive | 402 | 224.39 / 252.41 / 383.63 | 24,010 / 25,734 | 0.669 / 1.244 | 265 MiB |
+| Standard again | 511 | 151.53 / 251.33 / 381.29 | 24,058 / 25,836 | 0.668 / 1.237 | 2,971 MiB |
+
+Standard used temperature 0.2 for 512-token outputs and zero for prefill. Adaptive used 1 for both. Use [E64's matched runs](../e64/README.md#adaptive-finished-more-programs-but-started-them-later) to isolate drafting. After rollback all three wall rates returned within 0.1% of the first launch.
+
+Standard retrieved 6/6 facts at 64K, 262K, 512K and 1M. The longest prompt held 1,022,456 tokens. It also passed the 21,504-token mixed run, four image checks and eight reasoning checks. With four requests of 261,120 input and 1,024 output tokens each, all four streamed together for 10.37 s on standard and 9.68 s on adaptive. Neither used host KV.
+
+### Fixed inputs repeated. Live sessions depended on scheduling.
+
+Standard matched all 1,319 GSM8K responses (1,277 correct). Its greedy programs matched both previous [151/164 HumanEval+ panels](../e71/qualified-plus.jsonl) by digest. We did not regrade those programs on Plus. Live coding passed 44/48 solo and 45/48 with four clients. Against E71, five shared replies changed, two gained a pass and none lost one.
+
+The [16-client queue](tp3-queue.jsonl) finished in 103.94 and 98.29 s with four active slots. We replayed three changed long prompts and one control twice solo, reversing order, and twice with four clients staggered 150 ms apart. Within each schedule every reply repeated. Across schedules three diverged after 457, 1,154 and 1,926 characters. Each selected queued reply matched one of those two versions. Forced 512-token essays test repeatability, not correctness.
+
+Adaptive passed [158/164 HumanEval and 149/164 Plus](tp3-coding.jsonl) at temperature 1. The two earlier seed-zero runs passed 151 and 150 on Plus and differed on 94 programs. The new run differed from them on 94 and 89. Keep adaptive optional. An earlier attempt stopped when the separate CPU grader hit its 2 GiB limit. We excluded that launch from the table and graded the repeat offline. Task 163 failed the base tests and exhausted the grader limit on a larger case. It counts as a miss.
+
+### A free slot did not guarantee an immediate answer
+
+On both standard launches, each cancellation freed a slot within 23 ms. Replacements finished 557 / 221 ms after disconnect following long-context tests, versus 143 / 109 ms on rollback. [Earlier starts](recovery-history.jsonl) with the same prompts also varied. Adaptive took 574 / 540 ms. Each surviving client received 46–50 updates while the replacement waited for first text. All replacements finished before their peers. The runs had different prior loads, so they cannot isolate the cause of the delay.
+
+## OMP read and edited the same file on all three builds
+
+[OMP 19.8.8](omp.jsonl) used the [medium effort maps](../../docs/TROUBLESHOOTING.md#thinking-mode-surprises) and fresh copies of [bench_checks.py](../../scripts/bench_checks.py). TP2, adaptive TP3 and standard TP3 each named the functions in source order. In a second session each read the file, renamed `common_prefix_len` to `shared_prefix_len` and read it back. Only the requested name changed. One run per task checks integration, not relative speed.
+
+In the standard TP3 terminal, Escape interrupted a reply after 44 observed tokens. All four slots were free at the 64 ms check. The same session then answered `17 × 19` with `323`. The owner's hands-on comparison remains separate.
 
 ## The grader no longer mounts host files
 

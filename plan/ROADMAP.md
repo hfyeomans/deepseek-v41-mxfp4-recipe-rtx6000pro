@@ -24,7 +24,7 @@ Status vocabulary (same as TASKS.md): `done`, `ready`, `quiet-host`, `gpu-window
 
 **Phase 9: [adaptive TP3](../docs/CONFIG.md#choose-a-tp3-build) is optional.** With the same predictor loaded, drafting raised correct programs/hour 34–42% but added 93–204 ms to median first text. The standard TP3 build retains true greedy decoding. Keep [prompt packing](../evidence/e64/packed.md) off and [3,840 tokens per step](../evidence/e64/prefill.md) for shared service. Larger chunks sped up solo prompts but delayed every active client when a long prompt joined.
 
-**Phase 10: [clean switching passed](../evidence/e67/README.md).** A fresh TP2 build and separate install of the signed TP3 export reproduced the same six programs through TP2 → TP3 → TP2. Both recipes use the [tested effort mappings](../evidence/e65/README.md). [Alternative engines and rotated attention](../evidence/e66/README.md) still need compatible builds or disk space. Neither blocks release testing.
+**Phase 10: [both clean defaults passed](../evidence/e67/README.md).** Each reproduced all 164 reference programs. OMP read and edited the same file on both defaults and adaptive TP3. The owner's hands-on comparison remains. [Alternative engines and rotated attention](../evidence/e66/README.md) still need compatible builds or disk space. Neither blocks release testing.
 
 | Phase | Deliverable and exit decision |
 |---|---|
@@ -140,7 +140,7 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 | E73 | [REAP-inspired offline profiling](../evidence/e73/README.md) | T9.1a | done | Retaining counts and acting earlier cut simulated CPU routes from 9.80% to 9.35%. Even the optimistic bound was 8.203–8.270%. | Keep fixed `el8`. No live policy or extra reads. |
 | E65 | [Reasoning, clients and coordination](../evidence/e65/README.md) | T9.2 / T9.2a | done | Both passed 8/8 at 50 and 7/8 at 75. At 100 TP2 passed 6/8 and TP3 passed 5/8. Every miss hit the output cap. | Keep defaults. Map [OMP effort](../docs/TROUBLESHOOTING.md#thinking-mode-surprises) explicitly. No joint trial without safe moves. |
 | E66 | [Alternative engines and upstream](../evidence/e66/README.md) | T9.3 | partial | Ordered SGLang matched 720/720 sets. llama.cpp passed cache reuse. #511 preserved 301/301 tensors on one GPU. | No served comparison. New SGLang needs compatible KT, Hyperflare needs patch parity, and both new weight layouts need separate disk space. |
-| E67 | [Release parity](EXPERIMENTS.md#release-parity), clean installs and rollback | T10.0a–c, T10.1 | partial | [TP2 passed all four context sizes](../evidence/e67/README.md#tp2-reproduced-every-coding-verdict-across-the-rebuild). Both rollbacks restored the default. All 164 programs matched. | Finish clean TP3 qualification and rollback, then run the owner's OMP trial. |
+| E67 | [Release parity](EXPERIMENTS.md#release-parity), clean installs and rollback | T10.0a–c, T10.1 | partial | [Both context ladders and rollbacks passed](../evidence/e67/README.md). Standard TP3 recovered true greedy and all three wall rates within 0.1% after adaptive. | Compare both recipes in the [hands-on OMP trial](../evidence/e67/README.md#omp-read-and-edited-the-same-file-on-all-three-builds). |
 
 ## Historical roadmap (2026-10-09 through 2026-10-23)
 
