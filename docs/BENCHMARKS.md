@@ -26,6 +26,10 @@ The [target-only TP3 build](../evidence/e71/README.md) uses hybrid Engram, four 
 
 [TP3 at zero temperature](../evidence/e71/README.md#repeat-the-same-work-before-comparing-different-histories) passed 160/164 HumanEval, 151/164 strict HumanEval+ and 1,277/1,319 GSM8K twice. A cached conversation can take a different arithmetic path than a fresh prompt. The quality checks distinguish that from changing a verdict when replaying the same work.
 
+### Reasoning and the answer share the output limit
+
+On [four coding tasks](../evidence/e65/README.md) run once solo and once concurrently, TP2 and TP3 each passed 8/8 at effort 50 and 7/8 at 75. At 100, TP2 passed 6/8 and TP3 passed 5/8. Every miss exhausted 16,384 tokens. A separate solo cache review at 75 passed on both with OMP's 32,768-token limit. Use the [client maps](TROUBLESHOOTING.md#thinking-mode-surprises) to compare the same effort. The panel does not measure general coding accuracy.
+
 ### Adaptive TP3 trades first text for completed programs
 
 [E64](../evidence/e64/README.md) ran each mode twice at temperature 1 in opposite orders. Compare the last two columns to isolate drafting. The [launcher](CONFIG.md#choose-a-tp3-build) selects either the target or adaptive, never the disabled predictor control.

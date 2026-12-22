@@ -50,7 +50,7 @@ Both launch profiles keep expert placement fixed. The default uses 219 GPU and 1
 
 **Experimental only.** Four streams produced 20–25% more correct HumanEval programs per hour, including rollback. Returning to one stream took three requests to restore the map. The CPU routing and post-code quality checks missed their targets.
 
-Prefetch decides **when to read** a prompt's rows. Placement decides **where to compute** each expert. [E65](plan/EXPERIMENTS.md#one-policy-for-queued-reads-and-expert-swaps) will test whether coordinating those decisions helps when a fifth prompt arrives. See [how prefetch, placement and recovery deadlines interact](docs/ADAPTIVE.md) from one stream to four and back.
+Prefetch decides **when to read** a prompt's rows. Placement decides **where to compute** each expert. Neither recipe moves experts during a conversation. See [why we kept those decisions separate](docs/ADAPTIVE.md#a-fifth-prompt-queues-when-should-its-rows-be-read).
 
 ### The 2-GPU plan: three tiers
 

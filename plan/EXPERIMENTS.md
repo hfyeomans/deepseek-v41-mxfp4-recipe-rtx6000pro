@@ -350,6 +350,14 @@ First pin a vLLM revision and verify native TP3 on Flash-1214, including the 64 
 | E66 | Check llama.cpp after #31086 including short extensions, and newer SGLang separately against patched TP2. Record conversion/precision differences. Require correctness before speed comparisons. Reproduce #35257 on current upstream before any public report. |
 | E67 | Fresh checkout and documented install per supported topology. Verify pins, patch replay, effective knobs, isolation, full ladder and rollback to the previous known-good pin. Require zero undocumented setup steps and regenerate headline rows from those runs. |
 
+### Upstream compatibility before speed
+
+**E66.** Run each candidate in isolation. Keep the signed exports, launcher defaults and rollback untouched. A component pass does not qualify the serving path.
+
+- SGLang: run the [72-case probe](../evidence/t351/topk-v2-exact-probe.py) on the overlay and current upstream. Compare the selected scores separately from the selected positions. Test upstream's default and ordered modes in fresh processes, including overflowing bins. Check the CPU expert interface against the installed KT build before loading weights.
+- llama.cpp: build the upstream DeepSeek 4.1 fixture and run the compressed-cache test for short extensions. Check the Flash-1214 converter against local tensor samples and size the resulting model. Do not treat a synthetic fixture or a lower-precision conversion as a matched serve.
+- Hyperflare: run the [rotation](#hyperflare-upgrades) and tuning agreement tests, including the CUDA unpack path. Check the current patch stack, sampling bounds, layout fingerprints and separate storage before a full export.
+
 ### Release parity
 
 **E67 starts after Phase 9.** Freeze a reference for each recipe before editing. Measure first-party code, comments, README words and other documentation separately, excluding generated files and third-party sources. Report net reductions. Moving text to another file, deleting tests or compressing statements does not count.
@@ -507,6 +515,16 @@ Separately, on equal-output C4 requests, offer one verification row from a leadi
 3. A replay win earns a live test only after E58l.5 clears immediate and queued recovery. Require E58k's <8% CPU routes and ≥5% more verified tasks/hour in both orders, with protected quality, tails and capacity. Pass read signals to E65 only for measured contention. Otherwise retain the simpler control.
 
 **Clean restart control.** Keep all 17 E58l.5 orders and restore `el8` at every 448-step boundary. Compare forgetting counts with retaining the last 256 steps. First keep decisions at 64 and 320. Then let prior observations advance both decisions by 64 steps after the first wave. Keep 80 pairs per decision, one per step, 11 per layer across the wave. Check even a free, perfect ranking at the earlier cadence before considering a change to the serving path.
+
+### Match reasoning budgets before scoring code
+
+**E65 · Standard TP2 and TP3, drafts off.** Compare the chat endpoint's input IDs with Flash-1214's encoder, including omitted effort, `none`, client tiers and the actual coding prompts. Verify OMP's outgoing requests separately. Do not equate tier names, tokenizer counts or generated lengths with budgets.
+
+Use [the two open coding prompts](../scripts/bench-reasoning.py) (subarrays, LRU) and HumanEval 115 and 129. Send all four together at 50, 75, 100, then one at a time at 100, 75, 50. Use temperature zero, seed zero, fresh cache keys, 16,384 output tokens and natural stops. Report sandbox passes, first reasoning and answer times, total completion tokens and elapsed time including exhausted budgets. Count missing implementations as failures. Check ambiguous extractions by hand. These four targeted cases can reveal a failure, not establish a new general coding default.
+
+Separately verify two parallel tool calls per effort, two-stream pacing (seven 512-token trials after warmup), and a replacement after one of four clients disconnects. Require the replacement to finish before any surviving stream ends. Keep the existing defaults unless a broader test confirms a quality or time advantage without a regression.
+
+**Client limit check.** The solo TP3 LRU answer at 75 started just before the cutoff. Replay it once per engine with the 32,768-token limit OMP actually sends. Grade each new answer separately. Do not replace the original failures or assume a longer run shares the same prefix.
 
 ### One policy for queued reads and expert swaps
 

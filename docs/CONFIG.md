@@ -4,6 +4,8 @@
 
 **Choose `tp2` or `tp3` at launch.** No argument still starts TP2. A switch restarts the server and drops its conversation cache. Both use `http://127.0.0.1:8000/v1` and `dsv41-flash-hybrid` by default. Keep the same `PORT`, `SERVED_MODEL_NAME`, `API_KEY_FILE` and `CONTAINER_NAME` if you override them.
 
+**Set [reasoning effort](TROUBLESHOOTING.md#thinking-mode-surprises) explicitly when switching.** Omitting it means off on TP2 and 75 on TP3. Send `none` for off on either. For effort 50 use `high` on TP2 and `low` on TP3.
+
 | Recipe | Engine and devices | Capacity | `--wait` |
 |---|---|---|---|
 | `tp2` (default) | SGLang + KT, GPUs 0 and 1 plus CPU experts | 262,144 tokens × 4 at the default settings | Check the model, release shard pages and prime one long prompt. |

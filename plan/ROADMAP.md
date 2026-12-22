@@ -52,7 +52,7 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 | 9 · E64 | [Single-chunk interruptions](../evidence/e64/architecture.md#a-new-prompt-can-stop-an-existing-stream-for-two-seconds) | A 1,023-row arrival interrupted the leader for 2.11–2.30 s vs 1.14 s at 1,024. Just 11/267 coding batches would switch at 896. Keep 1,024. |
 | 9 · E64 / E66 | [Draft budgets](../evidence/e64/verification.md) and alternative engines | Keep the frozen table. Giving the slowest stream an extra check lost 16 / 26 commits in replay. No case for a larger drafter. |
 | 9 · E73 / E58l.5 / E58k | [Profile expert demand without pruning](../evidence/e73/README.md) | Native router weights are cheaper than output norms. Reopen only for a different move budget or longer safe residency across prefills. Test immediate and queued recovery before live moves. |
-| 9 · E65 | Coordinate queued Engram reads and expert moves | Show contention first. Beat the best simpler policy on verified tasks/hour without delaying rollback. |
+| 9 · E65 | [Coordinate queued Engram reads and expert moves](../evidence/e65/README.md#no-expert-moves-to-coordinate) | Stopped before a joint run. Neither recipe moves experts. Require safe recovery and measured contention to reopen. |
 
 ### Active experiment readout
 
@@ -136,7 +136,7 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 | E64 | [Cross-profile optimization](../evidence/e64/architecture.md) | T9.1 | done | D4 beat D0 by 15.6 / 14.4% at C4. Resident Hyperflare eliminated host expert transfers. | Keep TP2 deferral. No redesign or host change. |
 | E64 verification | [TP2 graph pricing and fairness](../evidence/e64/verification.md) | T9.1 | done | Median held-out error 19.50% frozen vs 23.84% refitted. Isolated 139 padded positions counted in a diagnostic. | Keep pricing and scheduling. Save the CUDA reproducer for upstream. |
 | E73 | [REAP-inspired offline profiling](../evidence/e73/README.md) | T9.1a | done | Retaining counts and acting earlier cut simulated CPU routes from 9.80% to 9.35%. Even the optimistic bound was 8.203–8.270%. | Keep fixed `el8`. No live policy or extra reads. |
-| E65 | Effort, agent quality and [one adaptive policy](EXPERIMENTS.md#one-policy-for-queued-reads-and-expert-swaps) | T9.2 / T9.2a | gpu-window | — | Test coordination only where early reads and swaps compete. No workload presets. |
+| E65 | [Reasoning, clients and coordination](../evidence/e65/README.md) | T9.2 / T9.2a | done | Both passed 8/8 at 50 and 7/8 at 75. At 100 TP2 passed 6/8 and TP3 passed 5/8. Every miss hit the output cap. | Keep defaults. Map [OMP effort](../docs/TROUBLESHOOTING.md#thinking-mode-surprises) explicitly. No joint trial without safe moves. |
 | E66 | Alternative engines and upstream | T9.3 | ready | [#511](RESEARCH.md#which-hyperflare-changes-belong-upstream) can remove padding. No isolated speed measurement. | Compare engines separately. After TP3 stability, [test rotation](EXPERIMENTS.md#hyperflare-upgrades) with identical prerequisites and separate shards. |
 | E67 | [Release parity](EXPERIMENTS.md#release-parity), clean installs and rollback | T10.0a–c, T10.1 | gpu-window | — | Compare both recipes before and after cleanup. Release only the reviewed, reproduced revision. |
 

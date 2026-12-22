@@ -265,15 +265,28 @@ Measured cost 0 (C1 61.0 / 58.1 / 57.5, C4 123.5 / 121.9 / 121.1 over three serv
 
 ## Thinking mode surprises
 
-Thinking is **off** by default on this overlay (`SGLANG_DEFAULT_THINKING=False`) and on until a request asks: any top-level `reasoning_effort` other than `none`, or `chat_template_kwargs: {"thinking": true}`. The recipe's own clients send `thinking: false` explicitly anyway. If your client sees long, slow answers with `reasoning_content` in the stream, it is sending an effort.
+**Send `reasoning_effort: "none"` to disable thinking on both recipes.** Omitting it turns thinking off on TP2 but selects effort 75 on TP3. Effort changes the prompt, not the output limit. Reasoning and the final answer share `max_tokens`.
 
-The effort is a number 1–100 that the server renders into the prompt ("reasoning effort: N"); named tiers are translated server-side, and the two tables disagree. SGLang's (`encoding_dsv41.py`, upstream, untouched by the patch series): `low` 25, `high` 50, `xhigh` 75, `max` 100. DeepSeek's reference `encoding.py` in the checkpoint: `low` 50, `high` 75, `max` 100, and DeepSeek's published numbers are at 100. So SGLang's `high` is DeepSeek's `low`. A tier SGLang does not know (OpenAI's `minimal`, `medium`) logs one warning and takes the server default, which is the `REASONING_EFFORT` knob (`high` = 50; a tier or an int 1–100, `REASONING_EFFORT=xhigh bash scripts/serve-hybrid.sh`). A known tier or an int budget in the request (`chat_template_kwargs: {"reasoning_effort": 75}`) always wins over the knob. Thinking is only ever a prompt prefix: nothing in the kernels, memory or qualification changes with it (T3.53).
+| Chat `reasoning_effort` | TP2 · SGLang | TP3 · Hyperflare |
+|---|---:|---:|
+| Omitted | Off | 75 |
+| `none` | Off | Off |
+| `minimal` | 50 (fallback) | 50 |
+| `low` | 25 | 50 |
+| `medium` | 50 (fallback) | 75 |
+| `high` | 50 | 75 |
+| `xhigh` | 75 | 75 |
+| `max` | 100 | 100 |
+
+[E65](../evidence/e65/README.md) checked the chat input tokens against the Flash-1214 encoder. On TP2, `REASONING_EFFORT=high` sets the fallback for an unrecognized tier. It does not turn thinking on.
+
+Use a **top-level tier name**. TP2 accepts `0.75` but rejects `75` at the top level. TP3 does the reverse. On TP2, passing `75` inside `chat_template_kwargs` gave chat the right budget, but `/v1/tokenize` rendered 50 at the same token count. A brief answer can also end thinking before it streams any reasoning text.
 
 ## Using the server from a coding agent (OMP, Amp, any OpenAI-compatible client)
 
-The server is a plain OpenAI-compatible endpoint: `http://127.0.0.1:8000/v1`, model `dsv41-flash-hybrid`, no key unless the serve was launched with `API_KEY_FILE` (then `Authorization: Bearer <file content>`). Context is whatever rung you launched (262K × 4 default since 2026-10-11; `CONTEXT_LENGTH=65536` for 64K × 4), so tell the client the same number or it will pack prompts the server refuses. Thinking is off until the client sends an effort (previous entry); a client that does should expect `reasoning_content` in the stream.
+Both recipes use `http://127.0.0.1:8000/v1` and `dsv41-flash-hybrid`. Match the client window to the [running recipe](CONFIG.md#switch-between-two-and-three-gpus). At 262,144 tokens with 32,768 reserved for output, the entire encoded prompt must fit in 229,376 tokens.
 
-OMP (`omp`, oh-my-pi) — add to `~/.omp/agent/models.yml` under `providers:` (explicit entries win over `/v1/models` discovery, which is how the context window and the DeepSeek reasoning field get set):
+For OMP (oh-my-pi), add this TP2 entry under `providers:` in `~/.omp/agent/models.yml`. If the server uses `API_KEY_FILE`, replace `auth: none` with `apiKey:` and the key value in your private config. The explicit model entry takes precedence over discovery.
 
 ```yaml
   sglang-dsv41:
@@ -282,30 +295,38 @@ OMP (`omp`, oh-my-pi) — add to `~/.omp/agent/models.yml` under `providers:` (e
     auth: none
     models:
       - id: dsv41-flash-hybrid
-        name: DeepSeek-V4.1-Flash hybrid (local SGLang)
-        contextWindow: 262144      # match CONTEXT_LENGTH of the running serve (262144 at the default rung since T3.46)
+        name: DeepSeek-V4.1-Flash (local)
+        contextWindow: 262144
         maxTokens: 32768
         reasoning: true
         compat:
           thinkingFormat: openai
           reasoningContentField: reasoning_content
           maxTokensField: max_tokens
-          stripDeepseekSpecialTokens: true
           supportsUsageInStreaming: true
           reasoningDisableMode: none-effort
           reasoningEffortMap:
-            minimal: low      # 25
-            low: low          # 25
-            medium: high      # 50
-            high: xhigh       # 75  = DeepSeek's reference default
-            xhigh: max        # 100 = DeepSeek's benchmark setting
+            minimal: low
+            low: low
+            medium: high
+            high: xhigh
+            xhigh: max
 ```
 
-The last two `compat` keys are what make OMP's `--thinking` levels mean something on this server (captured on the wire, 2026-10-12). Without them `thinkingFormat: openai` sends OpenAI's tier names as-is: `off` sends `minimal`, which is not `none`, so thinking turns **on** at the server default; `minimal` and `medium` are not in SGLang's table and also fall back to it — four of the six levels land on 50 and only `low` / `high` / `xhigh` (25 / 50 / 75) differ. `reasoningDisableMode: none-effort` makes `off` send `none` (thinking off); `reasoningEffortMap` renames the levels onto SGLang's tiers so each step is a distinct budget and OMP's `high` is DeepSeek's reference default. Map values are tier names (strings); the server's int budget is reachable only through `chat_template_kwargs`, which OMP does not send.
+For TP3, replace just `reasoningEffortMap` if you want `--thinking medium` to stay at 50. The TP2 map sends `high`, which means 75 on TP3.
 
-`auth: none` is for an unkeyed serve. When the serve was launched with `API_KEY_FILE` (any serve exposed through a tunnel), replace that line with `apiKey: "<contents of the key file>"` — OMP's validator accepts either — or every call, including the `/v1/models` discovery, comes back 401 "not authorized". OMP sends `maxTokens` (32,768 above) as `max_tokens`, so the 0051 clamp never triggers for it and the prompt room is the full context minus 32K. Do not also add a `modelOverrides:` entry for the same id: that map patches models *discovered* from `/v1/models`, and with an explicit `models:` entry it is redundant. Measured 2026-10-11 with four OMP agents on the 262K × 4 serve: 183 requests, aggregate decode 121 tok/s at 4 running (56.8 at 1).
+```yaml
+          reasoningEffortMap:
+            minimal: low
+            low: low
+            medium: low
+            high: high
+            xhigh: max
+```
 
-Then `omp --model sglang-dsv41/dsv41-flash-hybrid`, and for client-side latency numbers that do not touch the recipe's scripts: `omp bench sglang-dsv41/dsv41-flash-hybrid --detailed --par 4` (TTFT and tok/s p50 / p95, single-user vs 4 concurrent, prefill phase) and `--cache --cache-pairs 3` (cold / warm prompt-cache pairs through SGLang's radix cache). These are a second opinion from outside the container; the recipe's own numbers stay `bench-decode.py` / `bench-prefill.py` because they stamp the manifest.
+With the matching map, `off / medium / high / xhigh` select **off / 50 / 75 / 100** on both servers. Keep `reasoningDisableMode: none-effort`: without it OMP 19.8.8 sent `minimal` for `off`, enabling thinking. `persistent` omitted the field, so the server defaults differed.
+
+Run `omp --model sglang-dsv41/dsv41-flash-hybrid --thinking medium`. For client timings, use `omp bench sglang-dsv41/dsv41-flash-hybrid --detailed --par 4`. Use the [recipe benchmarks](BENCHMARKS.md) for comparisons tied to a launch manifest.
 
 Amp — a Custom URL model-provider connection (`chat-completions` format) gives a thread the served model with per-thread usage (input / output / cached tokens), tool calls and timings visible in the thread, which is why T3.35 runs through Amp. Two things the OMP route does not need: **Amp's servers make the request, so `127.0.0.1:8000` is not reachable** — expose the port over HTTPS first (`tailscale funnel 8000` on this box, or any tunnel) and launch the serve with an API key the tunnel's callers must present; and the mapping names a canonical Amp model that the custom endpoint stands in for, e.g. `openai/gpt-5.6 -> dsv41-flash-hybrid` (the thread selects that canonical model; the connection rewrites the id). The key is the `API_KEY_FILE` knob (T3.35): `API_KEY_FILE=~/.config/dsv41/api-key CONTEXT_LENGTH=262144 bash scripts/serve-hybrid.sh` passes the file's content as `--api-key`; the manifest and the `resolved:` line record the path only, `--print` redacts the flag. Export the same `API_KEY_FILE` in the shell that runs the evidence scripts — every one of them (and `release-smoke.sh`) sends `Authorization: Bearer` through `openai_client.auth_headers()`; SGLang exempts only `/health*` and `/metrics`, so a bare `curl /v1/models` returning 401 on a keyed serve is the expected shape, not a fault.
 
