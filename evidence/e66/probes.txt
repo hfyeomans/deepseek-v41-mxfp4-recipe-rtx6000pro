@@ -1,0 +1,49 @@
+[kt-interface]
+{"source": "overlay", "line": 380, "version": "0.7.0.post4", "error": null, "mask": true, "clamp": true, "count": false}
+{"source": "upstream", "line": 216, "version": "0.7.0.post4", "error": "KTMoEWrapper.__new__() missing 1 required positional argument: 'gpu_experts_mask'", "mask": false, "clamp": false, "count": true}
+[sgo-next]
+total overlay 720 720 720 0
+[sg1-next]
+total 1 720 720 166 493
+28 passed in 4.37s
+[sg2-next]
+total 2 720 720 720 0
+28 passed in 4.36s
+[fixture]
+0.00.000.939 I main: using seed 1214, stdev 0.100000
+0.00.386.114 I main: models: 1 passed, 0 failed (of 1)
+[samples-resolved]
+token map / compressed / moduli / multipliers 129280 99092 48 8
+expert blocks 3136
+exact engram elements 3584
+[plan]
+source 93418
+{"counts": {"MXFP4": 120, "engram_BF16": 1, "BF16": 351, "F32": 571}, "bytes": {"MXFP4": 288777830400, "engram_BF16": 393227699200, "BF16": 16360931328, "F32": 474120640}, "total": 698840581568}
+GGUF metadata accepted 70
+[rotation-next]
+39 passed in 5.13s
+14 passed in 16.79s
+[policy]
+temperature 0 admission, minimum [False, False]
+temperature 0.2 admission, minimum [True, True]
+temperature 1.0 admission, minimum [True, True]
+{"draft": false, "groups": [107, 107, 106], "bytes_per_group": 15138848, "layout": "9d92cae9af8a454ab71396324cc378fa2141b67e837ef7b36877e3d0ba210d19", "padded": "337bc9d66d285a295725f4bfa8c0fbd882136dca88d93435fd0ce59166314393"}
+{"draft": true, "groups": [115, 115, 114], "bytes_per_group": 15138848, "layout": "9d92cae9af8a454ab71396324cc378fa2141b67e837ef7b36877e3d0ba210d19", "padded": "337bc9d66d285a295725f4bfa8c0fbd882136dca88d93435fd0ce59166314393"}
+[swapped]
+ValueError: layer 0: wq_b differs from checkpoint
+[E71 patch replay]
+1197 stopped at 0001-reject-unsupported-sampling.patch
+error: patch failed: helios/src/server/http.rs:460
+error: helios/src/server/http.rs: patch does not apply
+511 clean 0002-align-engram-scoring-blocks.patch
+511 clean 0005-target-only-greedy.patch
+511 clean sum3.patch
+511 stopped at prefill.patch
+error: patch failed: hyperflare_recipes/components/linear.py:228
+error: hyperflare_recipes/components/linear.py: patch does not apply
+error: patch failed: hyperflare_recipes/components/moe.py:1105
+error: hyperflare_recipes/components/moe.py: patch does not apply
+flashinfer clean ordered.patch
+flashinfer stopped at hierarchical.patch
+error: patch failed: flashinfer/experimental/b12x/attention/dsa_indexer/_mxfp4_preparation.py:1139
+error: flashinfer/experimental/b12x/attention/dsa_indexer/_mxfp4_preparation.py: patch does not apply

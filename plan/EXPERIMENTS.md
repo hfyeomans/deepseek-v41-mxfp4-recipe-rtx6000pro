@@ -358,6 +358,8 @@ First pin a vLLM revision and verify native TP3 on Flash-1214, including the 64 
 - llama.cpp: build the upstream DeepSeek 4.1 fixture and run the compressed-cache test for short extensions. Check the Flash-1214 converter against local tensor samples and size the resulting model. Do not treat a synthetic fixture or a lower-precision conversion as a matched serve.
 - Hyperflare: run the [rotation](#hyperflare-upgrades) and tuning agreement tests, including the CUDA unpack path. Check the current patch stack, sampling bounds, layout fingerprints and separate storage before a full export.
 
+If a separate export does not fit, check #511's layout on one card. Pack all 40 target and three predictor attention layers from Flash-1214, reconstruct each from three unequal slices and compare the values and scales byte for byte. Reject a swapped-rank control. This checks the layout only, not cross-card transfers, logits or speed.
+
 ### Release parity
 
 **E67 starts after Phase 9.** Freeze a reference for each recipe before editing. Measure first-party code, comments, README words and other documentation separately, excluding generated files and third-party sources. Report net reductions. Moving text to another file, deleting tests or compressing statements does not count.

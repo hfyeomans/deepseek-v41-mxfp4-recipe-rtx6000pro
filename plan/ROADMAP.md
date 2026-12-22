@@ -24,6 +24,8 @@ Status vocabulary (same as TASKS.md): `done`, `ready`, `quiet-host`, `gpu-window
 
 **Phase 9: [adaptive TP3](../docs/CONFIG.md#choose-a-tp3-build) is optional.** With the same predictor loaded, drafting raised correct programs/hour 34–42% but added 93–204 ms to median first text. The standard TP3 build retains true greedy decoding. Keep [prompt packing](../evidence/e64/packed.md) off and [3,840 tokens per step](../evidence/e64/prefill.md) for shared service. Larger chunks sped up solo prompts but delayed every active client when a long prompt joined.
 
+**December 22: keep the qualified builds for Phase 10.** [Both passed all eight targeted coding attempts at effort 50](../evidence/e65/README.md). [None of the alternative stacks](../evidence/e66/README.md) qualified for a live comparison. Track those separately while [freezing the release references](EXPERIMENTS.md#release-parity).
+
 | Phase | Deliverable and exit decision |
 |---|---|
 | 5. Control and migration | Isolate two cards and qualify 1214 on its own. Verify the default launch and publish the tested rungs. Keep 1017 for rollback. |
@@ -137,7 +139,7 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 | E64 verification | [TP2 graph pricing and fairness](../evidence/e64/verification.md) | T9.1 | done | Median held-out error 19.50% frozen vs 23.84% refitted. Isolated 139 padded positions counted in a diagnostic. | Keep pricing and scheduling. Save the CUDA reproducer for upstream. |
 | E73 | [REAP-inspired offline profiling](../evidence/e73/README.md) | T9.1a | done | Retaining counts and acting earlier cut simulated CPU routes from 9.80% to 9.35%. Even the optimistic bound was 8.203–8.270%. | Keep fixed `el8`. No live policy or extra reads. |
 | E65 | [Reasoning, clients and coordination](../evidence/e65/README.md) | T9.2 / T9.2a | done | Both passed 8/8 at 50 and 7/8 at 75. At 100 TP2 passed 6/8 and TP3 passed 5/8. Every miss hit the output cap. | Keep defaults. Map [OMP effort](../docs/TROUBLESHOOTING.md#thinking-mode-surprises) explicitly. No joint trial without safe moves. |
-| E66 | Alternative engines and upstream | T9.3 | ready | [#511](RESEARCH.md#which-hyperflare-changes-belong-upstream) can remove padding. No isolated speed measurement. | Compare engines separately. After TP3 stability, [test rotation](EXPERIMENTS.md#hyperflare-upgrades) with identical prerequisites and separate shards. |
+| E66 | [Alternative engines and upstream](../evidence/e66/README.md) | T9.3 | partial | Ordered SGLang matched 720/720 sets. llama.cpp passed cache reuse. #511 preserved 301/301 tensors on one GPU. | No served comparison. New SGLang needs compatible KT, Hyperflare needs patch parity, and both new weight layouts need separate disk space. |
 | E67 | [Release parity](EXPERIMENTS.md#release-parity), clean installs and rollback | T10.0a–c, T10.1 | gpu-window | — | Compare both recipes before and after cleanup. Release only the reviewed, reproduced revision. |
 
 ## Historical roadmap (2026-10-09 through 2026-10-23)
