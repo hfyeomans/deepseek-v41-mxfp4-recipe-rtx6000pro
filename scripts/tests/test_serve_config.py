@@ -176,6 +176,14 @@ def test_explicit_tp_pair() -> None:
         assert p.returncode == 2 and "TP_GPU_IDS" in p.stderr, (bad, p.stderr)
 
 
+def test_resolve_from_checkout_root() -> None:
+    result = subprocess.check_output(
+        [sys.executable, "-c", "import os, serve_config as sc; print(sc.resolve(os.environ, recipe='tp3')['SNAPSHOT'])"],
+        cwd=ROOT, env={"HOME": str(ROOT), "PYTHONPATH": "scripts"}, text=True,
+    )
+    assert result.strip() == sc.resolve({})["SNAPSHOT"]
+
+
 def test_explicit_recipe_preview() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         key = Path(tmp) / "key file"
