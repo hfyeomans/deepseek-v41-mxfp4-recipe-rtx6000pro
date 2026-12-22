@@ -506,6 +506,8 @@ Separately, on equal-output C4 requests, offer one verification row from a leadi
 2. Measure held-out absolute error in exposed wait per step and net milliseconds saved after observation, movement, synchronization, restoration and lost cache hits. Test learned statistics retained across clean prefills separately from physical moves. For early reads compare against cache coverage and queue age alone using actual read deadlines and discarded bytes. Keep a signal only if it lowers error and adds net time savings on held-out sessions. Skip CPU placement on fully resident TP3.
 3. A replay win earns a live test only after E58l.5 clears immediate and queued recovery. Require E58k's <8% CPU routes and ≥5% more verified tasks/hour in both orders, with protected quality, tails and capacity. Pass read signals to E65 only for measured contention. Otherwise retain the simpler control.
 
+**Clean restart control.** Keep all 17 E58l.5 orders and restore `el8` at every 448-step boundary. Compare forgetting counts with retaining the last 256 steps. First keep decisions at 64 and 320. Then let prior observations advance both decisions by 64 steps after the first wave. Keep 80 pairs per decision, one per step, 11 per layer across the wave. Check even a free, perfect ranking at the earlier cadence before considering a change to the serving path.
+
 ### One policy for queued reads and expert swaps
 
 **E65, after E58h and E60.** Can a short pause in optional expert transfers keep a queued prompt's first read off the critical path? Use only observed load, cache coverage and recent routes. No task labels or user-selected workload modes. Keep the qualified control for each topology. A GPU-only engine with no host expert transfers has no such conflict.
