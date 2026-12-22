@@ -8,10 +8,10 @@ Status: `done`, `ready` (can run now), `quiet-host` (GPU-free but needs the host
 |---|---|---|---|
 | T0.1 | Read shard headers of the three V4.1-Flash checkpoints; classify bytes per component | done | `evidence/budget-*.json`, `scripts/checkpoint-budget.py` |
 | T0.2 | Hardware inventory without identifiers | done | `evidence/hardware-inventory.json`, `scripts/hardware-inventory.sh` |
-| T0.3 | Feasibility calculator; validate against the 0xSero 4-GPU layout | done | `scripts/feasibility-calc.py`, FEASIBILITY.md §3 |
-| T0.7 | Extend the calculator with the three-tier `hybrid-cpu` layout, Engram tiering modes, 2/3/4-GPU comparison and decode ceilings; tests | **done** | FEASIBILITY.md §3a, README verdict |
+| T0.3 | Feasibility calculator; validate against the 0xSero 4-GPU layout | done | [Calculator](../scripts/feasibility-calc.py) |
+| T0.7 | Extend the calculator with the three-tier `hybrid-cpu` layout, Engram tiering modes, 2/3/4-GPU comparison and decode ceilings; tests | **done** | [Capacity estimate](../docs/FEASIBILITY.md#reproduce-the-original-capacity-estimate) |
 | T0.8 | Research CPU-expert engines: KTransformers sglang-kt (V4-Flash only, MXFP4 on AVX2), llama.cpp `deepseek41` branch, community 2-GPU attempts | **done** | RESEARCH.md |
-| T0.4 | Audit the source document's claims against primary sources | done | FEASIBILITY.md §6, RESEARCH.md |
+| T0.4 | Audit the source document's claims against primary sources | done | [Source audit](RESEARCH.md#source-document-audit) |
 | T0.5 | DIMM part number, rated and configured speed, CAS latency | **done** (KF564R32-32 × 8, SPD 4800, configured 6400 = EXPO; CL not exposed by SMBIOS, vendor CL32) | HARDWARE.md memory table |
 | T0.6 | Record PSU model and wall circuit capacity | **done** (1,500 W; circuit still unrecorded) — verdict: 4 × 300 W does not fit, see T4.0 | HARDWARE.md power table |
 
@@ -23,7 +23,7 @@ Status: `done`, `ready` (can run now), `quiet-host` (GPU-free but needs the host
 | T1.2 | E1 DRAM bandwidth | **done** | `evidence/e1-dram-bandwidth.json` |
 | T1.3 | E4 PCIe H2D/D2H per GPU and both concurrently | **done** — 53 GiB/s per card, 106 GiB/s both | `evidence/e2-e4-gpu-pcie-bandwidth.json` |
 | T1.4 | E2 GDDR7 device bandwidth | **done** — ≈1,470 GB/s D2D | `evidence/e2-e4-gpu-pcie-bandwidth.json` |
-| T1.5 | Recompute the hybrid ceilings from T1.3/T1.7/T1.8 (`--dram-gbps`, `--pcie-gbps-per-gpu`, CPU ms/token); update FEASIBILITY.md §3a | **done** — defaults 125 / 57; CPU 50, PCIe 46, split 78 tok/s | FEASIBILITY.md §3a, README |
+| T1.5 | Recompute the hybrid ceilings from T1.3/T1.7/T1.8 (`--dram-gbps`, `--pcie-gbps-per-gpu`, CPU ms/token) | **done**: defaults 125 / 57; CPU 50, PCIe 46, split 78 tok/s | [Original estimate](../docs/FEASIBILITY.md#reproduce-the-original-capacity-estimate) |
 | T1.7 | E6 stage 0: `bench-cpu-expert.py` CPU expert GEMV in the torch container, GPU-free | **done** — bf16 GEMV 76 ms/token = 94 GB/s at 16 thr; `read`/`int8-deq` variants invalid (see E6) | `evidence/e6-stage0-cpu-expert-gemv.json` |
 | T1.8 | E1b: torch DRAM read bandwidth (`scripts/bench-dram-read.py`), replacing the Python lower bound | **done** — 125 GB/s read at 16 thr; CCD-fabric limit | `evidence/e1b-dram-read-bandwidth.json` |
 | T1.9 | E4b: CPU read vs GPU DMA contention on host DRAM (`scripts/bench-dram-contention.py`) | **done** — additive (0.98), 234 GB/s combined → Option B2 split | `evidence/e4b-dram-contention-cpu-vs-dma.json` |
@@ -271,9 +271,9 @@ Work top to bottom. [Protocols](EXPERIMENTS.md#dual-profile-experiments) define 
 | T9.2a | E65: [coordinate queued reads and expert swaps](EXPERIMENTS.md#one-policy-for-queued-reads-and-expert-swaps) without workload presets. | [Stopped at prerequisites](../evidence/e65/README.md#no-expert-moves-to-coordinate). Require safe placement recovery and a measured conflict before live comparison. |
 | T9.3 | E66: T3.7 / #1 and newer SGLang comparison; revisit T3.51 only on reproduction. | [Component checks complete](../evidence/e66/README.md). No #35257 reproduction. Serve only with compatible KT or room for the full GGUF. |
 | T9.3 TP3 | E66: [compare #511 rotating attention groups against padding](EXPERIMENTS.md#hyperflare-upgrades). | [301/301 tensor checks passed on one GPU](../evidence/e66/README.md#tp3-rotation-preserved-the-checkpoint-slices). Three-card timing blocked on patch compatibility, true greedy and separate export space. |
-| T10.0a | E67: [simplify the whole codebase](EXPERIMENTS.md#release-parity) after Phase 9. Start with the T3.16i review. | Capture both baselines first. Cut duplication, dead paths and commentary. Verify each change against the same contracts. |
-| T10.0b | E67: independent security review of both recipes, including the installer, runtime and graders. | Use Claude Mythos if available. Verify findings locally, fix them separately and retest. |
-| T10.0c | E67: edit all documentation, README first. Review T3.45 separately. | Lead with the two working launch paths. Replace repeated prose with tables, diagrams and links. Verify every command and benchmark claim. |
+| T10.0a | E67: [simplify both recipes](EXPERIMENTS.md#release-parity) against frozen references. | [Complete](../evidence/e67/README.md). Shared launcher and benchmark logic. Tested 2,430 configurations and 71 offline contracts. |
+| T10.0b | E67: independent security review of both recipes, including the installer, runtime and graders. | [Complete](../evidence/e67/README.md#the-grader-no-longer-mounts-host-files). Fixed the findings. Both installed builds passed the authenticated round trip. |
+| T10.0c | E67: shorten operator docs, starting with the [README](../README.md). | Check instructions against clean installs. Keep historical measurements, pins and T3.45 separate. |
 | T10.1 | E67: reproduce the reviewed revision from clean installs, [switch](EXPERIMENTS.md#switching-recipes), test in OMP with the owner and rehearse rollback. | Test both profiles for interactive coding, first useful tool call, interruptions and long sessions before release. No history rewrite or artifact deletion without separate approval. |
 
 ## Standing rules

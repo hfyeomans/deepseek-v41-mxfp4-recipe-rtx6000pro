@@ -141,7 +141,7 @@ Use the same prompts and seeds as the 512-token test above, widths 1–4 in orde
 | GSM8K median / p95 TTFT, ms (seed 0) | 77 / 131 | 123 / 200 |
 | GSM8K median / p95 TTFT, ms (seed 1) | 77 / 133 | 124 / 203 |
 
-The [coding captures](coding.jsonl) used separate starts. Among [116 byte-identical correct replies](paired-coding.jsonl), adaptive finished 102 sooner and started six sooner. For outputs of 64 tokens or fewer in both modes, only 3 of 14 finished sooner. The short subset is small. Strict Plus reuses the same programs and [grader caveats](../e71/README.md#what-the-coding-tests-measure).
+The [coding captures](coding.jsonl) used separate starts. Among [116 byte-identical correct replies](paired-coding.jsonl), adaptive finished 102 sooner and started six sooner. For outputs of 64 tokens or fewer in both modes, only 3 of 14 finished sooner. The short subset is small. Strict Plus reuses the same programs and [grader caveats](../e71/README.md#repeat-the-same-work-before-comparing-different-histories).
 
 After each timing panel, run [GSM8K](../../scripts/bench-gsm8k.py) at temperature 1 with seed 0 forward, then seed 1 reversed in the second pair. Keep each question paired across both seeds. Adaptive gained 21 verdicts and lost 17, a net **+0.15 percentage points** (95% task bootstrap −0.34 to +0.68, 5,000 resamples, seed 7014). That does not show an accuracy gain or prove equivalence. Correct answers/hour rose 18.7% and 13.1%. Only 41 of 2,638 sampled responses matched byte for byte. Free-running queues and fixed-length batches exercise different draft widths, output lengths and admission patterns.
 

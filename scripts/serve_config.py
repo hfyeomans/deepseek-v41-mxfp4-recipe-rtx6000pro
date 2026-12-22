@@ -131,18 +131,10 @@ REGISTRY: tuple[Knob, ...] = (
     Knob("CONTAINER_NAME", "str", "dsv41-kt", "docker container name; `docker rm -f` it to stop."),
     Knob("SERVED_MODEL_NAME", "str", "dsv41-flash-hybrid", "Name the OpenAI-compatible API serves.", sink=SERVER_ARG),
     Knob("BIND_ADDRESS", "str", "127.0.0.1",
-         "Host interface the port is published on. Empty = loopback (T3.43a / R5: before 2026-10-11 an empty value "
-         "published on every interface). A non-loopback bind is refused without API_KEY_FILE unless PROFILE=developer."),
+         "Host interface. Empty selects loopback. Other interfaces require `API_KEY_FILE` unless `PROFILE=developer`."),
     Knob("API_KEY_FILE", "str", "",
-         "Path to a file holding one bearer token; non-empty mounts it read-only into the container, where the "
-         "server reads it (SGLANG_API_KEY_FILE, overlay patch 0052; T3.43c / R23: before, the key sat on the "
-         "container argv, visible to `ps` and `docker inspect`), after which every "
-         "endpoint but /health* and /metrics needs `Authorization: Bearer`. A path, not the key, so the manifest "
-         "and the resolved line never carry the secret. The evidence scripts read the same variable "
-         "(openai_client.auth_headers). Set it whenever the port is exposed beyond this host (T3.35: tailscale funnel). "
-         "Checked at resolve time: a regular file holding exactly one non-empty line (openai_client.read_api_key, "
-         "the reader the clients use), so a directory or a multi-line key fails the launch instead of 401-ing every "
-         "evidence script against a healthy server (T3.43a / R4)."),
+         "Path to a private file you own (`chmod 0600`) containing one bearer token. The launcher mounts it "
+         "read-only. The probes read the same file. See [authentication](#authentication-and-trust)."),
     Knob("PORT", "int", "8000", "Host port mapped to the container's 30000."),
     Knob("HF_MODEL_DIR", "str", lambda r: _home(".cache/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash-1214"),
          "Hub model directory under ~/.cache/huggingface/hub, mounted read-only at /hfm. "
@@ -155,11 +147,8 @@ REGISTRY: tuple[Knob, ...] = (
     Knob("OVERLAY_DIR", "str", lambda r: _home("dev/src/sglang-dsv41-overlay"),
          "SGLang overlay checkout; its python/sglang is bind-mounted over the image's."),
     Knob("KERNEL_CACHE_DIR", "str", lambda r: _home(".cache/dsv41-recipe/kernel-cache"),
-         "Host directory bind-mounted at the container's /root/.cache/sglang (Triton, DeepGEMM, FlashInfer "
-         "autotune and the CUDA JIT caches). Before 2026-10-11 the cache died with the container, so every serve "
-         "re-compiled the first prefill's Triton kernels on the first user request (+14 s on a 16K prompt, T3.47 / "
-         "E40). Keyed by kernel source hash, so an overlay or image change is a miss, not a stale hit. "
-         "Empty = ephemeral, as before.", empty_disables=True, evidence="evidence/t310/"),
+         "Host path for compiled kernels and tuning results. Empty disables reuse across container restarts.",
+         empty_disables=True, evidence="evidence/t310/"),
     Knob("MANIFEST_DIR", "str", lambda r: _home(".cache/dsv41-recipe/manifests"),
          "Where each launch writes its evidence manifest (scripts/evidence_manifest.py); current.json is the "
          "one the evidence scripts stamp with."),
@@ -168,38 +157,23 @@ REGISTRY: tuple[Knob, ...] = (
          "VDDG 950 mV / EXPO 6400 (BIOS guide T3-F1v, Boot 12). The manifest records it beside the HSMP-measured "
          "FCLK/MCLK so a mismatch is visible.", evidence="docs/BIOS-OPTIMIZATION-GUIDE.md"),
     Knob("KT_NUM_GPU_EXPERTS", "int", "219",
-         "Adaptive K=5 uses 204 GPU / 180 CPU to fit the draft stages. Qualified uses 219 / 165. "
-         "Routed experts per layer resident on the GPUs (contiguous IDs 0..N-1 of 384; the rest run on the "
-         "CPU through kt-kernel). ~0.33 GB per expert per rank. 208 -> 226 at T3.6g once the KV pool was capped; "
-         "230 rejected (E29: needs chunk 2048 + fraction 0.975, fails the NLL gate); 226 -> 219 on 2026-10-08 "
-         "(E34d-ii + T3.28) to afford CHUNKED_PREFILL_SIZE=8192: prefill +38/+47 % at 16K/32K, C1 wall -1.9 %, "
-         "pooled NLL +0.00075 +- 0.00098. 226/158 + 4096 is the measured fallback.",
+         "GPU-resident routed experts per layer, selected by `KT_EXPERT_MAP`. The CPU holds the remaining "
+         "165 of 384. Adaptive uses 204 GPU and 180 CPU to fit the predictor.",
          sink=SERVER_ARG, evidence="evidence/t328/README.md, evidence/t36g-placement/, evidence/t36g2-placement-r2/"),
     Knob("KT_EXPERT_MAP", "str", lambda r: _repo("config/expert-map-el8-mix-219.json"),
          "Per-layer EL8 map mounted at /expert-map.json. The loader puts the selected experts first without "
          "changing routing. Adaptive uses the 204 map; qualified uses the 219 map. Empty selects checkpoint "
          "order on the drafts-off base.", sink=SERVER_ARG, empty_disables=True, evidence="evidence/t38b/, evidence/e61/"),
     Knob("KT_CPUINFER", "int", "16",
-         "kt-kernel worker threads; one per physical core. E26 A1 on the 16-core 9955WX: 14 and 16 are a plateau, "
-         "24 costs -12 %, 30 collapses to 5 tok/s (workers beyond the core count float on SMT siblings and starve "
-         "the two TP-rank launch threads). T3.39: 14 workers gained 9% on 16K prefill before the FlashInfer "
-         "workspace fix, then lost 11–25% on 99128a7e. Both tests predate shared weight arenas. Keep 16 here.",
+         "CPU expert workers. One per physical core on the 9955WX. Extra workers compete with GPU launch threads.",
          sink=SERVER_ARG, evidence="evidence/e26-single-user/, evidence/t339/"),
     Knob("HOST_THREAD_CPUS", "str", "auto",
-         "T3.52 / E44: cpulist (taskset syntax, e.g. `16-31`) the server process tree starts on (`docker run "
-         "--entrypoint taskset -c <list> python3 ...`). kt-kernel pins its KT_CPUINFER workers to the first "
-         "logical CPU of each physical core regardless of the inherited mask, while every other thread (the TP0 "
-         "scheduler, the busy-spinning TP1 main thread, tokenizer, HTTP) floats on every CPU and stalls the "
-         "CPU-tier fork-join whenever it lands on a worker's core: C4 reads 106 or 123 on the same serve. `auto` = "
-         "the SMT siblings of the workers' cores from the host's sysfs topology (16-31 on the 9955WX; no-op "
-         "with a warning on a host without SMT). A list that overlaps a worker CPU is refused (the forced "
-         "collision read C4 33.8). Empty = floating threads, the pre-T3.52 behaviour. Qualified 2026-10-12 with `auto` (`evidence/t352/`) and flipped to the default the same day on owner approval: every release gate green, C4 126.7 / 123.0 with no 106 mode, C1 60.7 / 60.3, NLL bit-identical, decode numerics unchanged; paired A/B/A/B on the same serve puts prefill at -0.7…-1.9 % pinned (the Engram gather, scheduler and tokenizer share 16 logical CPUs instead of 32).",
+         "CPU list for server threads. `auto` selects the expert workers’ SMT siblings (`16-31` here) and warns "
+         "if none exist. Explicit lists must avoid worker CPUs. Empty leaves server threads unpinned.",
          evidence="evidence/t341/serve-stock/, evidence/t352/"),
     Knob("KT_MAX_DEFERRED", "int", "4",
-         "Expert deferral D (E21): each token's D lowest-scored routed experts are computed during the next layer "
-         "and added one layer late. D=4: +22 % C1 over D=0, NLL within gate (T3.28: +0.00066 +- 0.00103 on the "
-         "forced CPU path). D=5 fails the NLL gate (+0.00287, T3.15) and greedy consistency; D=6 loses 0.23 nats. "
-         "0 disables.", sink=SERVER_ARG, evidence="evidence/e21-deferral/, evidence/t315-d5/, evidence/t328/"),
+         "Maximum low-scoring expert contributions per token added one layer late. Zero disables overlap. "
+         "Five and six failed quality tests.", sink=SERVER_ARG, evidence="evidence/e21-deferral/, evidence/t315-d5/, evidence/t328/"),
     Knob("KT_GPU_PREFILL_MIN_TOKENS", "int", "1024",
          "Minimum uncached rows in a prefill batch for GPU streaming. Each GPU copies weights directly from "
          "shared pinned host memory, one layer at a time. Below the cutoff, kt-kernel runs the host experts "
@@ -219,14 +193,8 @@ REGISTRY: tuple[Knob, ...] = (
     Knob("DSPARK_SPS_TABLE", "str", "", "Frozen TP2 cost table for compact verification. Adaptive uses "
          "evidence/e61/compact.json. Absent on qualified and developer.", sink=SERVER_ARG, evidence="evidence/e61/"),
     Knob("NGRAM", "flag", "0",
-         "NGRAM=1 turns on SGLang n-gram speculation (--speculative-algorithm NGRAM: drafts come from a suffix "
-         "cache of the request's own tokens, no draft model, no extra weights). E23 R6: pays only where the "
-         "output copies spans of the prompt; a verify of N rows routes N rows' worth of CPU experts. Exclusive "
-         "with DSPARK. NOT RECOMMENDED (T3.9h-b / E43): on DSV4 it runs the chain-only verify (patch 0059) and "
-         "wins +60-76 % C1 on copy workloads but loses 26 % on review and 63 % at C4, and under rejected draft "
-         "rows the decode state is wrong (teacher-forced probe: one emitted token at -20.5 nats, 8 flips > 0.5 "
-         "nats on review; spec-off reads 0 / 1). Reproduces with the target runner eager, so it is a verify-path "
-         "state defect, not a CUDA-graph one; open as T3.9h-c.",
+         "Draft from the request's own tokens instead of DSpark. **Avoid:** rejected drafts can leave incorrect "
+         "decode state (E43). Copy tasks gained speed, but reviews and four-client runs slowed down.",
          sink=SERVER_ARG, evidence="evidence/e23-spec-decode/r6-ngram/, evidence/t39hb/"),
     Knob("NGRAM_DRAFT_TOKENS", "int", "5",
          "--speculative-num-draft-tokens for NGRAM (verify window incl. the root; SGLang's default is 12, which "
@@ -236,22 +204,13 @@ REGISTRY: tuple[Knob, ...] = (
          "--speculative-ngram-max-bfs-breadth for NGRAM (1 = one chain per step; SGLang's default 10 builds a "
          "tree, more verify rows).", sink=SERVER_ARG, evidence="evidence/e23-spec-decode/r6-ngram/"),
     Knob("MEM_FRACTION_STATIC", "float", "0.96",
-         "SGLang static fraction. 0.92 -> 0.96 at T3.6g (the pool is capped by MAX_TOTAL_TOKENS, so the fraction "
-         "only has to leave room for prefill transients and capture). 0.962 is the qualified value for the 512K x 1 "
-         "rung, where 0.96 silently caps the pool at 505,856 tokens and 400s longer inputs.",
+         "Static memory fraction. Use `0.962` above 262K for a single slot. At `0.96` the KV pool can fall short of the advertised context.",
          sink=SERVER_ARG, evidence="evidence/e34-indexer-memory/b-ii/512k/, evidence/t329/"),
     Knob("CONTEXT_LENGTH", "int", "262144",
-         "Served context. 32K -> 64K on 2026-10-07 (E34a + soak); 64K -> 262K x 4 on 2026-10-11 (T3.37 / T3.46: the "
-         "262K x 4 pool costs no prefill or decode against 64K x 4 on the T3.39 overlay, 12 gates + E27-shape soak passed, "
-         "stress trough 596 MiB after T3.39 removed the per-call FlashInfer workspace). 64K x 4 remains a per-rung "
-         "override (CONTEXT_LENGTH=65536); 128K/512K/1M x 1 are single-slot rungs (T3.29; 512K and 1M need "
-         "MEM_FRACTION_STATIC=0.962, guarded). Values above 1,048,576 are refused: the ladder stops there (T3.43a / R24).",
+         "Combined input and output tokens per request, up to 1,048,576. See [tested combinations](BENCHMARKS.md#qualified-contexts) for slot counts and memory settings.",
          sink=SERVER_ARG, evidence="evidence/t337/, evidence/e34-indexer-memory/, evidence/t329/README.md"),
     Knob("CHUNKED_PREFILL_SIZE", "int", "8192",
-         "Prefill chunk. 4096 -> 8192 on 2026-10-08 together with 226 -> 219 experts (E34d-ii, T3.28): first-turn "
-         "TTFT is what chunk buys for long coding sessions. 16384 is +22 % prefill but costs 14 experts (E34d-iv); "
-         "2048 frees ~1.5 GB per rank but costs 40 % of prefill (E29). The fused-MoE prefill workspace scales with "
-         "the chunk (E34d), so 8192 only fits beside <= 219 experts.",
+         "Maximum prefill tokens per step. Larger chunks need more temporary VRAM. At 8,192 the launcher allows at most 219 GPU experts.",
          sink=SERVER_ARG, evidence="evidence/e34-indexer-memory/d-ii/, evidence/t328/README.md"),
     Knob("MAX_RUNNING_REQUESTS", "int", "4", "Decode slots. 4 at the 262K default and at 64K; above 262K: 1 "
          "(T3.29; 512K / 1M x >1 never run). 262K x 4 needs the expandable lever (T3.31 idea 8; default on).",
@@ -282,10 +241,7 @@ REGISTRY: tuple[Knob, ...] = (
     Knob("ENGRAM_FILE_THREADS", "int", "16", "Threads of ENGRAM_FILE_PREFETCH=pool only (E18).",
          sink=CONTAINER_ENV, container_name="SGLANG_DSV41_ENGRAM_FILE_THREADS", evidence="evidence/e18-engram-file/"),
     Knob("ENGRAM_CHUNK_AHEAD", "flag", "1",
-         "With ENGRAM_FILE_PREFETCH=ahead, the post-hasher break also hashes the chunked request's next prefill chunk "
-         "and queues both tables' rows behind the current chunk's on the worker, so they land while this chunk's "
-         "layers run instead of 0.3-0.6 s late after the next hasher on a cold page cache (T3.20 (c)). 0 = per-chunk "
-         "fetch only (A/B comparator).",
+         "With `ENGRAM_FILE_PREFETCH=ahead`, fetch both tables’ rows for the next chunk while the current chunk runs. Zero fetches only the current chunk.",
          sink=CONTAINER_ENV, container_name="SGLANG_DSV41_ENGRAM_CHUNK_AHEAD", evidence="evidence/t320-engram-prefetch/chunk-ahead/"),
     Knob("ENGRAM_ADMISSION_PREFETCH", "flag", "0",
          "Off. Requires an experimental overlay. E55c fetched first-chunk rows at admission on a separate worker. "
@@ -318,55 +274,29 @@ REGISTRY: tuple[Knob, ...] = (
     Knob("KT_ALLOW_UNSAFE_DEFERRAL", "flag", "0", "Bypass the D>=5 refusal (fails the NLL gate, T3.15).", sink=GUARD, unsafe=True),
     Knob("ALLOW_UNKNOWN_KNOBS", "flag", "0", "Accept variables in an owned name family (OWNED_PREFIXES) this registry does not declare.", sink=GUARD, unsafe=True),
     Knob("SGLANG_DSV41_EXPANDABLE_SEGMENTS_AFTER_CAPTURE", "flag", "1",
-         "T3.31 idea 8: after CUDA-graph capture, empty the cache and switch the allocator to expandable segments "
-         "so chunk-sized prefill temporaries stop fragmenting (262K x 4 at chunk 8192 OOMed on a 320 MiB request "
-         "with 1.05 GiB reserved-but-unallocated). Graph pools, weights and the KV pool stay ordinary segments. "
-         "Default since 2026-10-09 on the T3.31 64K x 4 soak (NLL 0 moved, C1/C4/prefill within noise, "
-         "+390 MiB min free under stress); set 0 for the pre-flip allocator.",
+         "Reduce fragmentation by using expandable segments for prefill buffers after graph capture. "
+         "Weights, graph pools and KV stay in ordinary segments. Required for 262K × 4.",
          sink=CONTAINER_ENV, evidence="evidence/t331/64k4-lever-soak/, evidence/e34-indexer-memory/d-v-a/262k-4slot-idea8/"),
     Knob("KT_REJECT_NAN_ROWS", "flag", "1",
-         "T3.13 / C10: a batch row whose next-token logits hold NaN/+Inf fails that request alone (HTTP 500, "
-         "err_type NonFiniteLogits, streamed as an error chunk) while the other rows keep decoding and the server "
-         "stays up. Well-formed rows are bit-identical (-Inf masks are kept). 0 = stock SGLang: sample from "
-         "sanitized logits / finish silently on an out-of-vocab id.",
+         "Fail only requests with NaN or positive infinity in next-token logits (`NonFiniteLogits`, HTTP 500 or "
+         "a stream error). Keep negative-infinity masks. Other requests continue.",
          sink=CONTAINER_ENV, container_name="SGLANG_DSV41_REJECT_NAN_ROWS", evidence="evidence/e24-nan/c10/"),
     Knob("SGLANG_DSV41_CLAMP_MAX_NEW_TOKENS", "flag", "1",
-         "T3.35: a request whose prompt fits the context but whose max_tokens would overrun it gets max_new_tokens "
-         "clamped to the remaining budget (one logger.info line) instead of the stock HTTP 400. Coding agents send "
-         "a fixed ceiling (Amp: max_completion_tokens 128000), which otherwise turns a 262K server into a 134K one. "
-         "The scheduler already clamps the same way, so accepted requests are unchanged; over-length prompts are "
-         "still rejected. 0 = stock 400.",
+         "Cap requested output at the space left after the prompt instead of returning HTTP 400. Prompts that exceed context still fail.",
          sink=CONTAINER_ENV, evidence="evidence/t335/"),
     Knob("SGLANG_FLASHINFER_MOE_FUSED_FINALIZE", "flag", "0",
-         "T3.15b / E38: the FlashInfer cutlass MXFP4 fused-MoE *fused finalize* sums the top-k expert outputs "
-         "in a run-dependent order on every decode step, one of the two sources of the bs=1 greedy drift. 0 "
-         "(default since 2026-10-11, T3.15c) takes the unfused finalize; with SGLANG_DSV41_SORT_DECODE_TOPK=1 "
-         "temperature-0 output is bit-identical run to run (C1 / C4 / prefill unchanged, pooled dNLL -0.0003 "
-         "bit-stable across serves). 1 = the upstream default (fused; greedy drifts 320-390 chars at bs=1).",
+         "Leave off for repeatable greedy decoding. Fused finalization can sum expert outputs in a different order on each run.",
          sink=CONTAINER_ENV, evidence="evidence/t315b/, evidence/t315c/"),
     Knob("SGLANG_DSV41_SORT_DECODE_TOPK", "flag", "1",
-         "T3.15b / E38, overlay patches 0053 / 0054: past 512 prompt tokens the indexer top-k emits the same "
-         "sparse slots in a run-dependent order and the SM120 sparse decode kernel is order-sensitive; 1 "
-         "(default since 2026-10-11, T3.15c) sorts the decode top-k by logical position, the other half of "
-         "bit-reproducible greedy decode. 0 = the unsorted stock order. Residual past ~14K tokens: the top-k "
-         "kernel's own tie-break (T3.15d), logprobs only.",
+         "Sort selected sparse attention slots by logical position before decode. On SM120 the same slots in a different order can change the result.",
          sink=CONTAINER_ENV, evidence="evidence/t315b/, evidence/t315c/"),
     Knob("SGLANG_DSV41_FP8_GEMV", "flag", "0",
-         "T3.41, overlay patch 0060: at decode M <= 4 the seven dense W8A8 [32, 32] block-scaled projections "
-         "take an FMA row-dot GEMV (kernels/t341/) instead of the E20 tensor-core tiles; the per-(N, K, M) table "
-         "in the overlay's configs/gemv,*.json holds only sweep winners (L2-cold, in-graph: 1.1-1.45 TB/s vs "
-         "~780 GB/s, +3 to +51 % per call (+12 to +51 % at M=1)). Served (E44): C1 +1-2 %, C4 flat, decode numerics within the "
-         "spec-off baseline, NLL cannot see it (prefill-only). Stays 0 until a pinned paired A/B shows >= +2 % C1. "
-         "Prefill and M > 4 are untouched. 0 = E20 Triton path.",
+         "Use FP8 matrix-vector kernels for selected dense projections at decode batches of one to four. "
+         "Gained 1–2% solo, none at C4. No effect on prefill.",
          sink=CONTAINER_ENV, evidence="evidence/t341/"),
     Knob("REASONING_EFFORT", "str", "high",
-         "The V4.1 reasoning budget the server renders when a thinking-mode request names no tier it knows: "
-         "SGLang's tiers are low=25, high=50, xhigh=75, max=100 (a lower scale than DeepSeek's reference "
-         "encoding.py, low=50 / high=75 / max=100, benchmarks at 100), or an int 1..100. Thinking itself is off "
-         "unless the request asks (a `reasoning_effort` other than `none`, or `chat_template_kwargs.thinking`). "
-         "A request that names a known tier or an int budget wins over this default; an unknown tier "
-         "(OpenAI's minimal / medium) logs one warning and takes it. Only the prompt prefix changes; no kernel "
-         "or memory effect.",
+         "Fallback when thinking is requested without a recognized tier. Use `low` (25), `high` (50), `xhigh` (75), "
+         "`max` (100) or 1–100. This does not enable thinking. [Client fields differ](TROUBLESHOOTING.md#thinking-mode-surprises).",
          sink=CONTAINER_ENV, container_name="SGLANG_DSV41_REASONING_EFFORT"),
     Knob("KT_NAN_INJECT", "str", "",
          "T3.13 / C10 test hook: row=<r>,bs=<b>,step=<n>,layer=<l> adds NaN to row r's hidden state after MoE "
@@ -389,10 +319,7 @@ REGISTRY: tuple[Knob, ...] = (
     Knob("SGLANG_BCG_DEBUG_INPUTS", "flag", "0", "Breakable CUDA graph: log segment inputs.", sink=DIAGNOSTIC_ENV),
     Knob("SGLANG_BCG_DEBUG_LAYER_BREAKS", "flag", "0", "Breakable CUDA graph: log where the graph breaks.", sink=DIAGNOSTIC_ENV),
     Knob("SGLANG_DSV41_STEP_FINGERPRINT_DIR", "str", "",
-         "T3.15e per-step per-layer decode fingerprint recorder (dsv4/step_fingerprint.py): each rank writes "
-         "<dir>/rank<r>.pt with order-independent sums of the indexer input / logits / selected slots / sparse "
-         "q / o for every decode step and layer (container path; bind-mount a host dir with EXTRA_DOCKER_ARGS). "
-         "Bisects the 14,775-token greedy residual. Never set in a serve that is measured.",
+         "Container directory for per-rank decode fingerprints by layer and step. Bind-mount it to retain the files. Leave unset for timing runs.",
          sink=DIAGNOSTIC_ENV, evidence="evidence/t315e/"),
     Knob("SGLANG_DSV41_STEP_FINGERPRINT_TRIGGER_SEQ_LEN", "int", "0",
          "With the recorder on: when row 0's compressed indexer sequence length equals this value, also dump "

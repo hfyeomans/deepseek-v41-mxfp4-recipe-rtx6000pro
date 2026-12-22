@@ -243,10 +243,11 @@ def main() -> int:
         print(f"  KV: {args.sequences} x {args.context_tokens:,} tokens @ {KV_BYTES_PER_TOKEN} B/token")
         resident_rows = [r for r in rows if not r["layout"].startswith("hybrid")]
         hybrid_rows = [r for r in rows if r["layout"].startswith("hybrid")]
+        uneven = f" ({ATTENTION_HEADS} heads do not split evenly; padded TP is outside this estimate)"
         if resident_rows:
             print(f"  {'GPUs':>4s} {'layout':14s} {'usable VRAM':>12s} {'need':>9s} {'margin':>9s} {'per-GPU':>9s} {'host need':>10s} {'host margin':>12s}  verdict")
             for r in resident_rows:
-                tp = "" if r["tp_valid"] else " (TP invalid: 64 heads; needs EP/PP)"
+                tp = "" if r["tp_valid"] else uneven
                 print(f"  {r['gpus']:4d} {r['layout']:14s} {r['usable_vram_gib']:12.1f} {r['vram_need_gib']:9.1f} {r['vram_margin_gib']:9.1f} "
                       f"{r['per_gpu_need_gib']:9.1f} {r['host_need_gib']:10.1f} {r['host_margin_gib']:12.1f}  {'FITS' if r['fits'] else 'DOES NOT FIT'}{tp}")
         if hybrid_rows:
@@ -254,7 +255,7 @@ def main() -> int:
                   f"DRAM {args.dram_gbps:.0f} GB/s; PCIe {args.pcie_gbps_per_gpu:.0f} GB/s/GPU; GPU {args.gpu_ms_per_token} ms/token; skew {args.activation_skew})")
             print(f"  {'GPUs':>4s} {'GPU experts':>11s} {'CPU experts':>11s} {'CPU GiB':>8s} {'host need':>10s} {'host margin':>12s} {'GiB/token':>9s} {'CPU ceiling':>11s} {'PCIe ceiling':>12s} {'split ceiling':>13s}  verdict")
             for r in hybrid_rows:
-                tp = "" if r["tp_valid"] else " (TP invalid: 64 heads; needs EP/PP)"
+                tp = "" if r["tp_valid"] else uneven
                 print(f"  {r['gpus']:4d} {r['gpu_experts']:5d} ({r['gpu_expert_fraction']*100:3.0f}%) {r['cpu_experts']:11d} {r['cpu_expert_gib']:8.1f} "
                       f"{r['host_need_gib']:10.1f} {r['host_margin_gib']:12.1f} {r['dram_bytes_per_token_gib']:9.2f} "
                       f"{r['decode_ceiling_cpu_tok_s']:8.0f} t/s {r['decode_ceiling_pcie_stream_tok_s']:9.0f} t/s {r['decode_ceiling_split_tok_s']:10.0f} t/s  {'FITS' if r['fits'] else 'DOES NOT FIT'}{tp}")

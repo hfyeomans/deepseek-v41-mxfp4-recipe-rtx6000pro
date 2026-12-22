@@ -1,8 +1,8 @@
-# BIOS / firmware optimisation map — ASUS Pro WS WRX90E-SAGE SE, Threadripper PRO 9955WX, 8 × DDR5-6400 RDIMM
+# Firmware trials on the 9955WX and ASUS WRX90E-SAGE SE
 
-Status (updated 2026-09-23): **standing BIOS configuration = profile slot 3** — Tier 1 policy from Boot 1 (RAS hygiene + fabric/IO latency policy), EXPO DDR5-6400, **FCLK 2100 MHz with VSOC 1.05 V / VDDG CCD+IOD 950 mV** (Tier 3, owner-set, adopted after two clean cold boots, 30-min `stressapptest` and 20-min `stress-ng --verify`; §6–§7). Slot 2 = the same without the FCLK/voltage change (fallback). Tier 2 (JEDEC) was rejected, MEMCLK 6600 had no effect, FCLK 2200 reaches GRUB but will not boot the kernel at the allowed voltages — **firmware tuning is complete**; the only open item is the served 20K soak at these voltages. Sections 1–5 are the original 2026-09-22 map and protocol; every change made followed them. Every further change would still need a separate, explicit owner approval for the exact change set, a saved profile, and the checklist in §5. Written 2026-09-22 from the E25 host-memory revalidation ([plan/EXPERIMENTS.md E25](../plan/EXPERIMENTS.md), evidence in `evidence/e25-dram-revalidation/`) and a full read of the ASUS TR5-series BIOS manual (§0).
+**Historical tests, September 22–23, 2026.** These screens and settings describe BIOS 1317. The [current workstation](HARDWARE.md) runs 1405. Neither recipe requires you to copy these voltages. Preserve your settings and follow §5 before any separately approved firmware change.
 
-Why this document exists: E25 confirmed directly that this host's CPU cores read DRAM at **125 GB/s of the 409.6 GB/s the eight DDR5-6400 channels can deliver**, and that the ceiling is **≈ 62–63 GB/s per CCD** — two threads on one CCD already saturate it, four threads split across the two CCDs already reach the socket ceiling. The DIMMs, the channel count and the memory clock are not the limit; the CCD→IO-die fabric is. That reframes which BIOS knobs can matter for the V4.1 hybrid (CPU expert tier, PCIe DMA, NCCL) and which cannot.
+[E25](../evidence/e25-dram-revalidation/) measured 62–63 GB/s per CPU chiplet and 125 GB/s together, well below the eight memory channels’ theoretical 409.6 GB/s. Slot 3 raised the fabric clock to 2,100 MHz and reached 131–132 GB/s. Slot 2 kept the original clock as a fallback. At 2,200 MHz the kernel would not boot. See §§6–7 for the tests and recovery log.
 
 ## 0. Sources
 
@@ -13,7 +13,7 @@ Why this document exists: E25 confirmed directly that this host's CPU cores read
 | Level1Techs forum, "PSA: ASUS Pro WS WRX90E-SAGE SE BIOS 1317 errata" | Community report that `Refresh Interval` (tREFI) resets to 12643 on POST under 1317; **community report, unverified here** | `https://forum.level1techs.com/t/psa-asus-pro-ws-wrx90e-sage-se-bios-1317-errata/246753` |
 | `scripts/bios-inventory.sh` → `evidence/e25-dram-revalidation/bios-inventory.txt` | Read-only sysfs/procfs inventory of what the OS sees (this is the "current value" column) | this repo |
 | `scripts/hsmp-clocks.py` → `evidence/bios-trials/<boot>/hsmp-*.json` | Live FCLK / MCLK / DDR-controller bandwidth / socket power from the kernel `hsmp_acpi` driver (`/dev/hsmp`), unprivileged; run after every POST to confirm a requested clock took | this repo |
-| `docs/HARDWARE.md` § System memory | DIMM part numbers, SPD vs configured speed, channel population (from the owner-run `dmidecode`) | this repo |
+| [CPU and system memory](HARDWARE.md#cpu-and-system-memory) | DIMM part numbers, configured speed and channel population | this repo |
 
 Menu paths below are the manual's names. Where the manual lists an item under both *Ai Tweaker* and *Advanced → AMD Overclocking* / *AMD CBS*, the CBS path is the one AGESA reads last; set a knob in one place only.
 

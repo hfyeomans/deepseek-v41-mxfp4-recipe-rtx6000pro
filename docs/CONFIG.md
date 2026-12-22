@@ -163,29 +163,9 @@ For example, a fresh 9,215-token prompt alone takes two passes. The GPUs stream 
 
 ## Configuration rules
 
-Every knob `scripts/serve-hybrid.sh` honours is declared once in
-[`scripts/serve_config.py`](../scripts/serve_config.py) (T3.19e): type, default, where the value
-goes (`server-arg` → an `sglang.launch_server` flag, `container-env` → always passed with `-e`,
-`diagnostic-env` → passed with `-e` only when you set it, `launcher` → used by the script itself,
-`guard` → exists only to bypass a refusal) and the evidence that set the default. The launcher
-evals the registry's output, so the `resolved:` line and the `FAIL config:` refusals come from
-one place; `scripts/tests/test_serve_config.py` pins both to goldens.
+On TP2, **environment values override the profile, which overrides [registry defaults](../scripts/serve_config.py)**. The launcher checks the result before starting Docker. It rejects invalid values, removed settings, known unsafe combinations and typos in names it owns, such as `KT_*` and `DSPARK*`. An empty `MAX_TOTAL_TOKENS` or `CUDA_GRAPH_BS` delegates sizing to SGLang.
 
-Rules the registry enforces before any docker call:
-
-- an unknown `KT_*` / `DSPARK*` variable in the environment is refused (a mistyped knob used to
-  run the default while the log claimed otherwise); `ALLOW_UNKNOWN_KNOBS=1` under
-  `PROFILE=developer` passes it through;
-- (T3.24b) an `unsafe` knob, an `EXTRA_*` escape hatch or a diagnostic set to a non-default value
-  is refused under every profile but `developer`, with the message naming `PROFILE=developer`;
-- a removed knob is refused with the experiment that removed it;
-- a value that does not parse as its type is refused;
-- the T3.16b / E34d / T3.29 fit and quality refusals apply (each names its override);
-- `MAX_TOTAL_TOKENS=""` and `CUDA_GRAPH_BS=""` mean "let SGLang derive it".
-
-Probe without starting anything: `DRY_RUN=1 scripts/serve-hybrid.sh` (resolved line only) or
-`scripts/serve-hybrid.sh --print` (resolved line + the docker command). Regenerate the table
-below with `python3 scripts/serve_config.py markdown`; `scripts/ci.sh` fails when it is stale.
+`PROFILE=developer` permits diagnostic variables, `EXTRA_*` arguments and explicit guard overrides. Setting `ALLOW_UNKNOWN_KNOBS=1` there disables the unknown-name check. Keep these out of measured defaults. A preview cannot prove the settings fit.
 
 ## Using a cached checkpoint
 
@@ -234,80 +214,19 @@ bash scripts/serve-hybrid.sh --wait
 
 The builder checks both source hashes and reads back both outputs before publishing the directory. Launch checks the layout and local file identities without hashing hundreds of GiB again. To audit all bytes, run `python3 scripts/packed_engram.py verify "$ENGRAM_PACKED_DIR"`. A missing or stale cache stops launch. Build into a new directory or **stop the server, run `unset ENGRAM_PACKED_DIR` and relaunch** to read the original files.
 
-## Profiles (T3.24a)
+## Save local TP2 settings
 
-`PROFILE=<name>` (default `qualified`) loads [`config/profiles/<name>.env`](../config/profiles/)
-between the registry defaults and the environment:
+Copy [`qualified.env`](../config/profiles/qualified.env) outside the checkout. Edit existing `NAME=value` lines, set `export PROFILE="$HOME/my-tp2.env"` to your copy and preview it. Use literal paths or `{repo}` for the repository root. The parser does not run shell commands or expand `$HOME` inside the file. It rejects duplicate or unknown keys and nested `PROFILE` settings. A file named `developer.env` has developer privileges.
 
-    registry default  <  profile file  <  environment
+Recheck your copy after upgrades. The manifest and `resolved:` line list **environment overrides**. `overrides=[]` does not mean a custom file matches the shipped profile. `python3 scripts/serve_config.py check-profiles` checks the shipped files only.
 
-so an env override is still an experiment on top of a named profile. The `resolved:` line ends
-with `profile=<name> overrides=[KNOB ...]` (the knobs the environment set, in registry order;
-`DRY_RUN` is never listed) and the launch manifest records both (`PROFILE`, `PROFILE_OVERRIDES`),
-so every evidence file names the profile it was measured on and what was changed on top of it.
+**Neither recipe reads `.env`.** That file belongs to the legacy `scripts/serve.sh` launcher. Putting a key path there leaves this server unauthenticated. Export settings or use a [systemd drop-in](../systemd/dsv41-flash.service.in). Keep the same environment for readiness, benchmarks and shutdown. On TP2, `python3 scripts/serve_config.py endpoint` shows the URL, model and container.
 
-To save local settings, copy `config/profiles/qualified.env` outside the checkout, edit the **existing** values and set `export PROFILE="$HOME/my-tp2.env"` to the copy's path. Preview it before launch. The file is data: use literal paths, not shell commands or `$HOME` inside it. A custom file inherits missing settings from the registry, not another profile. Recheck your copy after upgrades. `overrides=[]` means no environment overrides, not that the file matches the shipped recipe.
-
-- A profile is `KNOB=value` lines (`#` comments, optional quotes, `{repo}` = the recipe root).
-  Every key must be a non-removed registry knob under its canonical name; a mistyped value, an
-  unknown or removed knob, a duplicate, or `PROFILE` itself is refused (rc 2, naming file:line).
-- `unsafe` knobs (`ALLOW_UNTESTED_FIT`, `KT_ALLOW_UNSAFE_DEFERRAL`, `ALLOW_UNKNOWN_KNOBS`), the
-  `EXTRA_*` escape hatches and the diagnostics (`diagnostic-env` sink: `KT_NAN_PROBE_MIN_TOKENS`,
-  `KT_NAN_INJECT`, `KT_TIMELINE*`, `SGLANG_BCG_DEBUG_*`, `KT_FORCE_SYNC_SUBMIT`) are refused in
-  every profile except one whose file is named `developer.env` (`PROFILE=developer`, or a local
-  copy `PROFILE=/path/to/developer.env`).
-- **The same rule holds for the environment (T3.24b):** setting one of those knobs to a
-  non-default value under any other profile is refused (rc 2) with a message naming
-  `PROFILE=developer`, so a measured serve under `qualified` can never carry a guard bypass, an
-  injected server flag or a probe, and every experiment that does is recorded as
-  `profile=developer overrides=[...]` in the resolved line and the manifest. A knob set to its
-  default (`ALLOW_UNTESTED_FIT=0`, `KT_TIMELINE=0`, `EXTRA_SERVER_ARGS=`) is not an experiment and
-  is accepted. `KT_NAN_PROBE_MIN_TOKENS` moved from `container-env` to `diagnostic-env` here: the
-  overlay's own default is 0, so the default docker command simply no longer carries it, and
-  `KT_REJECT_NAN_ROWS` (C10) owns NaN handling in a release serve.
-- The guards judge the resolved values, so a profile at 226 / 4096 is held to the same E34d /
-  T3.29 refusals as the environment.
-- `python3 scripts/serve_config.py check-profiles` checks the shipped profiles against the
-  registry. `qualified.env` and `developer.env` use the drafts-off base. `adaptive.env`
-  changes four settings together: GPU expert count, map, DSpark and the verification table.
-  The generated defaults below describe a launch with no overrides.
-- A value that is a path (`KT_EXPERT_MAP`) is written as `{repo}/config/...` in the shipped
-  profiles; `PROFILE=<path>` (anything containing a `/`) loads a file outside `config/profiles/`.
-- Not the legacy `scripts/serve.sh` / `load-env.sh` `PROFILE` (`4gpu-sglang` / `2gpu-attempt`,
-  the 4-GPU path); those names are refused here as unknown profiles.
-
-## Where the hybrid reads its knobs (and where it does not)
-
-The hybrid launcher reads **the environment and `config/profiles/<PROFILE>.env` only**. It never
-reads the repo `.env` file: that file (`config/example.env` → `.env`, port 8010, container
-`dsv41-flash-rtxpro6000`, `GPU_DEVICES`) belongs to the legacy all-GPU `scripts/serve.sh` chain,
-whose knob names collide with this registry's (`PROFILE`, `PORT`, `CONTAINER_NAME`), so one file
-cannot serve both. Set hybrid knobs as `KNOB=value scripts/serve-hybrid.sh`, `export` them, or in
-a systemd drop-in (`systemd/dsv41-flash.service.in` shows the `Environment=` form). An
-`API_KEY_FILE=` line in `.env` therefore does **not** key the hybrid (T3.43a / R36).
-
-`stop.sh`, `wait-ready.py` and `release-smoke.sh` resolve the same environment through
-`python3 scripts/serve_config.py endpoint` (`URL= MODEL= CONTAINER=`), so the probe and the stop
-address the container the launcher started; the legacy chain passes `--url` / `--container`
-explicitly. After a chat completion, `wait-ready.py` requests eviction of the 46 non-Engram shards
-(`--keep-shard-cache` opts out) and sends one chunk + 1,000-token prime prefill (`--no-prime`), see
-T3.10 / E40; `KERNEL_CACHE_DIR` below persists the kernel caches across serves (clear with
-`docker run --rm -v ~/.cache/dsv41-recipe/kernel-cache:/c alpine sh -c 'rm -rf /c/*'`, the
-container writes it as root). An environment variable in an owned name family (`KT_*`, `DSPARK*`, `NGRAM*`,
-`ENGRAM_*`, `SGLANG_DSV41_*`, `CUDA_GRAPH_*`, `EXTRA_*`, `ALLOW_*`, `MEM_FRACTION*`,
-`CONTEXT_LENGTH*`, `CHUNKED_PREFILL*`, `MAX_RUNNING*`, `MAX_TOTAL*`, …; the full list is
-`OWNED_PREFIXES` in `serve_config.py`) that is not a declared knob is refused, so a typo cannot
-launch the default while the log claims the override; variables outside those families
-(`CUDA_VISIBLE_DEVICES`, `HF_TOKEN`) pass through untouched.
-
-**Experimental overlays (E53).** The shipped overlay has no readers for row caching,
-admission prefetch or live mask logging. `--print` and launch both refuse to enable them.
-Select the matching experimental `OVERLAY_DIR` first. Row cache and admission need
-`ENGRAM_FILE_PREFETCH=ahead`. Mask logging needs the `stat` recorder and a dump;
-`RUNTIME_EXPERT_MASK_DIR` only changes where that logger writes. A source check catches
-missing readers, not inactive runtime paths. Verify hits or emitted records before timing.
+For cache experiments, `wait-ready.py --keep-shard-cache` keeps the 46 ordinary shards cached and `--no-prime` skips the long prompt. `KERNEL_CACHE_DIR` persists compiled kernels separately. Row caching, admission prefetch and live mask logging need [experimental overlays](../evidence/e53/). Confirm hits or log records before timing.
 
 ## All launcher settings
+
+The TP2 registry sends `server-arg` settings to SGLang, `container-env` into Docker and `diagnostic-env` only when set. `launcher` and `guard` stay on the host. Regenerate this table with `python3 scripts/serve_config.py markdown`.
 
 <!-- generated: python3 scripts/serve_config.py markdown -->
 | knob | type | default | sink | doc | evidence |
@@ -318,33 +237,33 @@ missing readers, not inactive runtime paths. Verify hits or emitted records befo
 | `TP_GPU_IDS` | str | `0,1` | launcher | Two ascending host nvidia-smi indices (e.g. 0,2). Docker exposes only this pair to TP2. Check PCI bus IDs after a hardware change. Release smoke takes the pair from the launch manifest. | evidence/e49/ |
 | `CONTAINER_NAME` | str | `dsv41-kt` | launcher | docker container name; `docker rm -f` it to stop. |  |
 | `SERVED_MODEL_NAME` | str | `dsv41-flash-hybrid` | server-arg | Name the OpenAI-compatible API serves. |  |
-| `BIND_ADDRESS` | str | `127.0.0.1` | launcher | Host interface the port is published on. Empty = loopback (T3.43a / R5: before 2026-10-11 an empty value published on every interface). A non-loopback bind is refused without API_KEY_FILE unless PROFILE=developer. |  |
-| `API_KEY_FILE` | str | `""` | launcher | Path to a file holding one bearer token; non-empty mounts it read-only into the container, where the server reads it (SGLANG_API_KEY_FILE, overlay patch 0052; T3.43c / R23: before, the key sat on the container argv, visible to `ps` and `docker inspect`), after which every endpoint but /health* and /metrics needs `Authorization: Bearer`. A path, not the key, so the manifest and the resolved line never carry the secret. The evidence scripts read the same variable (openai_client.auth_headers). Set it whenever the port is exposed beyond this host (T3.35: tailscale funnel). Checked at resolve time: a regular file holding exactly one non-empty line (openai_client.read_api_key, the reader the clients use), so a directory or a multi-line key fails the launch instead of 401-ing every evidence script against a healthy server (T3.43a / R4). |  |
+| `BIND_ADDRESS` | str | `127.0.0.1` | launcher | Host interface. Empty selects loopback. Other interfaces require `API_KEY_FILE` unless `PROFILE=developer`. |  |
+| `API_KEY_FILE` | str | `""` | launcher | Path to a private file you own (`chmod 0600`) containing one bearer token. The launcher mounts it read-only. The probes read the same file. See [authentication](#authentication-and-trust). |  |
 | `PORT` | int | `8000` | launcher | Host port mapped to the container's 30000. |  |
 | `HF_MODEL_DIR` | str | `derived` | launcher | Hub model directory under ~/.cache/huggingface/hub, mounted read-only at /hfm. Set both HF_MODEL_DIR and SNAPSHOT to use another checkpoint. |  |
 | `SNAPSHOT` | str | `8108c1f477ea07125394e8be834696f6f9b13cfe` | launcher | Checkpoint snapshot under HF_MODEL_DIR/snapshots. | PROVENANCE.md, evidence/e52/ |
 | `SERIAL_SHARD_LOAD` | flag | `1` | server-arg | Open checkpoint shards in sequence while keeping parallel tensor copies. Zero uses SGLang's buffered reader. | evidence/e72/ |
 | `OVERLAY_DIR` | str | `derived` | launcher | SGLang overlay checkout; its python/sglang is bind-mounted over the image's. |  |
-| `KERNEL_CACHE_DIR` | str | `derived` | launcher | Host directory bind-mounted at the container's /root/.cache/sglang (Triton, DeepGEMM, FlashInfer autotune and the CUDA JIT caches). Before 2026-10-11 the cache died with the container, so every serve re-compiled the first prefill's Triton kernels on the first user request (+14 s on a 16K prompt, T3.47 / E40). Keyed by kernel source hash, so an overlay or image change is a miss, not a stale hit. Empty = ephemeral, as before. | evidence/t310/ |
+| `KERNEL_CACHE_DIR` | str | `derived` | launcher | Host path for compiled kernels and tuning results. Empty disables reuse across container restarts. | evidence/t310/ |
 | `MANIFEST_DIR` | str | `derived` | launcher | Where each launch writes its evidence manifest (scripts/evidence_manifest.py); current.json is the one the evidence scripts stamp with. |  |
 | `BIOS_SLOT` | str | `3` | launcher | BIOS profile the operator booted, as declared (not read from firmware): 3 = FCLK 2100 / VSOC 1.05 V / VDDG 950 mV / EXPO 6400 (BIOS guide T3-F1v, Boot 12). The manifest records it beside the HSMP-measured FCLK/MCLK so a mismatch is visible. | docs/BIOS-OPTIMIZATION-GUIDE.md |
-| `KT_NUM_GPU_EXPERTS` | int | `219` | server-arg | Adaptive K=5 uses 204 GPU / 180 CPU to fit the draft stages. Qualified uses 219 / 165. Routed experts per layer resident on the GPUs (contiguous IDs 0..N-1 of 384; the rest run on the CPU through kt-kernel). ~0.33 GB per expert per rank. 208 -> 226 at T3.6g once the KV pool was capped; 230 rejected (E29: needs chunk 2048 + fraction 0.975, fails the NLL gate); 226 -> 219 on 2026-10-08 (E34d-ii + T3.28) to afford CHUNKED_PREFILL_SIZE=8192: prefill +38/+47 % at 16K/32K, C1 wall -1.9 %, pooled NLL +0.00075 +- 0.00098. 226/158 + 4096 is the measured fallback. | evidence/t328/README.md, evidence/t36g-placement/, evidence/t36g2-placement-r2/ |
+| `KT_NUM_GPU_EXPERTS` | int | `219` | server-arg | GPU-resident routed experts per layer, selected by `KT_EXPERT_MAP`. The CPU holds the remaining 165 of 384. Adaptive uses 204 GPU and 180 CPU to fit the predictor. | evidence/t328/README.md, evidence/t36g-placement/, evidence/t36g2-placement-r2/ |
 | `KT_EXPERT_MAP` | str | `derived` | server-arg | Per-layer EL8 map mounted at /expert-map.json. The loader puts the selected experts first without changing routing. Adaptive uses the 204 map; qualified uses the 219 map. Empty selects checkpoint order on the drafts-off base. | evidence/t38b/, evidence/e61/ |
-| `KT_CPUINFER` | int | `16` | server-arg | kt-kernel worker threads; one per physical core. E26 A1 on the 16-core 9955WX: 14 and 16 are a plateau, 24 costs -12 %, 30 collapses to 5 tok/s (workers beyond the core count float on SMT siblings and starve the two TP-rank launch threads). T3.39: 14 workers gained 9% on 16K prefill before the FlashInfer workspace fix, then lost 11–25% on 99128a7e. Both tests predate shared weight arenas. Keep 16 here. | evidence/e26-single-user/, evidence/t339/ |
-| `HOST_THREAD_CPUS` | str | `auto` | launcher | T3.52 / E44: cpulist (taskset syntax, e.g. `16-31`) the server process tree starts on (`docker run --entrypoint taskset -c <list> python3 ...`). kt-kernel pins its KT_CPUINFER workers to the first logical CPU of each physical core regardless of the inherited mask, while every other thread (the TP0 scheduler, the busy-spinning TP1 main thread, tokenizer, HTTP) floats on every CPU and stalls the CPU-tier fork-join whenever it lands on a worker's core: C4 reads 106 or 123 on the same serve. `auto` = the SMT siblings of the workers' cores from the host's sysfs topology (16-31 on the 9955WX; no-op with a warning on a host without SMT). A list that overlaps a worker CPU is refused (the forced collision read C4 33.8). Empty = floating threads, the pre-T3.52 behaviour. Qualified 2026-10-12 with `auto` (`evidence/t352/`) and flipped to the default the same day on owner approval: every release gate green, C4 126.7 / 123.0 with no 106 mode, C1 60.7 / 60.3, NLL bit-identical, decode numerics unchanged; paired A/B/A/B on the same serve puts prefill at -0.7…-1.9 % pinned (the Engram gather, scheduler and tokenizer share 16 logical CPUs instead of 32). | evidence/t341/serve-stock/, evidence/t352/ |
-| `KT_MAX_DEFERRED` | int | `4` | server-arg | Expert deferral D (E21): each token's D lowest-scored routed experts are computed during the next layer and added one layer late. D=4: +22 % C1 over D=0, NLL within gate (T3.28: +0.00066 +- 0.00103 on the forced CPU path). D=5 fails the NLL gate (+0.00287, T3.15) and greedy consistency; D=6 loses 0.23 nats. 0 disables. | evidence/e21-deferral/, evidence/t315-d5/, evidence/t328/ |
+| `KT_CPUINFER` | int | `16` | server-arg | CPU expert workers. One per physical core on the 9955WX. Extra workers compete with GPU launch threads. | evidence/e26-single-user/, evidence/t339/ |
+| `HOST_THREAD_CPUS` | str | `auto` | launcher | CPU list for server threads. `auto` selects the expert workers’ SMT siblings (`16-31` here) and warns if none exist. Explicit lists must avoid worker CPUs. Empty leaves server threads unpinned. | evidence/t341/serve-stock/, evidence/t352/ |
+| `KT_MAX_DEFERRED` | int | `4` | server-arg | Maximum low-scoring expert contributions per token added one layer late. Zero disables overlap. Five and six failed quality tests. | evidence/e21-deferral/, evidence/t315-d5/, evidence/t328/ |
 | `KT_GPU_PREFILL_MIN_TOKENS` | int | `1024` | container-env | Minimum uncached rows in a prefill batch for GPU streaming. Each GPU copies weights directly from shared pinned host memory, one layer at a time. Below the cutoff, kt-kernel runs the host experts on the CPU. Set 0 to disable streaming. This does not change expert placement for decode. | evidence/t339/window2/, evidence/e60/ |
 | `KT_GPU_PREFILL_LOG` | flag | `0` | container-env | Log per-chunk streamed-prefill timing. |  |
 | `KT_NAN_PROBE_MIN_TOKENS` | int | `0` | diagnostic-env | Per-layer non-finite check on forwards of >= N MoE tokens (E22d/E24 diagnosis; 0 = off). Was 1 in the E24 qualification serves; a diagnostic since T3.24b now that KT_REJECT_NAN_ROWS (C10) owns rejection. | evidence/e24-nan/ |
 | `DSPARK` | flag | `0` | server-arg | Enable the model's MTP draft stages (3.85 GiB per rank). Use PROFILE=adaptive for compact verification. DSPARK=1 alone selects fixed verification and does not make room for the drafts. | evidence/e23-spec-decode/, evidence/e61/ |
 | `DSPARK_K` | int | `5` | server-arg | DSPARK block size; tested 1..5 (E23 R0-R3). | evidence/e23-spec-decode/ |
 | `DSPARK_SPS_TABLE` | str | `""` | server-arg | Frozen TP2 cost table for compact verification. Adaptive uses evidence/e61/compact.json. Absent on qualified and developer. | evidence/e61/ |
-| `NGRAM` | flag | `0` | server-arg | NGRAM=1 turns on SGLang n-gram speculation (--speculative-algorithm NGRAM: drafts come from a suffix cache of the request's own tokens, no draft model, no extra weights). E23 R6: pays only where the output copies spans of the prompt; a verify of N rows routes N rows' worth of CPU experts. Exclusive with DSPARK. NOT RECOMMENDED (T3.9h-b / E43): on DSV4 it runs the chain-only verify (patch 0059) and wins +60-76 % C1 on copy workloads but loses 26 % on review and 63 % at C4, and under rejected draft rows the decode state is wrong (teacher-forced probe: one emitted token at -20.5 nats, 8 flips > 0.5 nats on review; spec-off reads 0 / 1). Reproduces with the target runner eager, so it is a verify-path state defect, not a CUDA-graph one; open as T3.9h-c. | evidence/e23-spec-decode/r6-ngram/, evidence/t39hb/ |
+| `NGRAM` | flag | `0` | server-arg | Draft from the request's own tokens instead of DSpark. **Avoid:** rejected drafts can leave incorrect decode state (E43). Copy tasks gained speed, but reviews and four-client runs slowed down. | evidence/e23-spec-decode/r6-ngram/, evidence/t39hb/ |
 | `NGRAM_DRAFT_TOKENS` | int | `5` | server-arg | --speculative-num-draft-tokens for NGRAM (verify window incl. the root; SGLang's default is 12, which would route 12 rows of CPU experts per step; 5 matches DSpark's K=4 window). | evidence/e23-spec-decode/r6-ngram/ |
 | `NGRAM_BREADTH` | int | `1` | server-arg | --speculative-ngram-max-bfs-breadth for NGRAM (1 = one chain per step; SGLang's default 10 builds a tree, more verify rows). | evidence/e23-spec-decode/r6-ngram/ |
-| `MEM_FRACTION_STATIC` | float | `0.96` | server-arg | SGLang static fraction. 0.92 -> 0.96 at T3.6g (the pool is capped by MAX_TOTAL_TOKENS, so the fraction only has to leave room for prefill transients and capture). 0.962 is the qualified value for the 512K x 1 rung, where 0.96 silently caps the pool at 505,856 tokens and 400s longer inputs. | evidence/e34-indexer-memory/b-ii/512k/, evidence/t329/ |
-| `CONTEXT_LENGTH` | int | `262144` | server-arg | Served context. 32K -> 64K on 2026-10-07 (E34a + soak); 64K -> 262K x 4 on 2026-10-11 (T3.37 / T3.46: the 262K x 4 pool costs no prefill or decode against 64K x 4 on the T3.39 overlay, 12 gates + E27-shape soak passed, stress trough 596 MiB after T3.39 removed the per-call FlashInfer workspace). 64K x 4 remains a per-rung override (CONTEXT_LENGTH=65536); 128K/512K/1M x 1 are single-slot rungs (T3.29; 512K and 1M need MEM_FRACTION_STATIC=0.962, guarded). Values above 1,048,576 are refused: the ladder stops there (T3.43a / R24). | evidence/t337/, evidence/e34-indexer-memory/, evidence/t329/README.md |
-| `CHUNKED_PREFILL_SIZE` | int | `8192` | server-arg | Prefill chunk. 4096 -> 8192 on 2026-10-08 together with 226 -> 219 experts (E34d-ii, T3.28): first-turn TTFT is what chunk buys for long coding sessions. 16384 is +22 % prefill but costs 14 experts (E34d-iv); 2048 frees ~1.5 GB per rank but costs 40 % of prefill (E29). The fused-MoE prefill workspace scales with the chunk (E34d), so 8192 only fits beside <= 219 experts. | evidence/e34-indexer-memory/d-ii/, evidence/t328/README.md |
+| `MEM_FRACTION_STATIC` | float | `0.96` | server-arg | Static memory fraction. Use `0.962` above 262K for a single slot. At `0.96` the KV pool can fall short of the advertised context. | evidence/e34-indexer-memory/b-ii/512k/, evidence/t329/ |
+| `CONTEXT_LENGTH` | int | `262144` | server-arg | Combined input and output tokens per request, up to 1,048,576. See [tested combinations](BENCHMARKS.md#qualified-contexts) for slot counts and memory settings. | evidence/t337/, evidence/e34-indexer-memory/, evidence/t329/README.md |
+| `CHUNKED_PREFILL_SIZE` | int | `8192` | server-arg | Maximum prefill tokens per step. Larger chunks need more temporary VRAM. At 8,192 the launcher allows at most 219 GPU experts. | evidence/e34-indexer-memory/d-ii/, evidence/t328/README.md |
 | `MAX_RUNNING_REQUESTS` | int | `4` | server-arg | Decode slots. 4 at the 262K default and at 64K; above 262K: 1 (T3.29; 512K / 1M x >1 never run). 262K x 4 needs the expandable lever (T3.31 idea 8; default on). | evidence/t329/README.md |
 | `SGLANG_LOGPROB_CHUNK_SIZE` | int | `512` | container-env | A return_logprob request materialises chunk x 129,280-vocab fp32 logits (1.06 GB at SGLang's 2048) and a CUDA OOM there kills the server, not the request (E29). 512 is bit-identical and no slower. | evidence/t36g2-placement-r2/ |
 | `MAX_TOTAL_TOKENS` | int | `derived` | server-arg | KV pool cap (T3.6g): slots x context + one 16K chunk. Left to the fraction SGLang sized the pool 15x too large (E26 A4). MAX_TOTAL_TOKENS="" lets the fraction size it again. | evidence/e26-single-user/ |
@@ -353,7 +272,7 @@ missing readers, not inactive runtime paths. Verify hits or emitted records befo
 | `ENGRAM_PACKED_DIR` | str | `""` | launcher | Optional local Flash-1214 cache built by scripts/packed_engram.py (195.32 GiB extra). Mounted read-only at /engram-packed. Empty uses original shards; an invalid cache stops launch. | evidence/e55/storage.md |
 | `ENGRAM_FILE_PREFETCH` | str | `ahead` | container-env | How the Engram rows left in the checkpoint shard are fetched (T3.20/E36): ahead = layer 14's rows advised and gathered on a worker thread from layer 1's break; sync = serial MADV_WILLNEED per distinct page in the break; pool = the E18 per-row thread pool (A/B comparator). | evidence/t320-engram-prefetch/ |
 | `ENGRAM_FILE_THREADS` | int | `16` | container-env | Threads of ENGRAM_FILE_PREFETCH=pool only (E18). | evidence/e18-engram-file/ |
-| `ENGRAM_CHUNK_AHEAD` | flag | `1` | container-env | With ENGRAM_FILE_PREFETCH=ahead, the post-hasher break also hashes the chunked request's next prefill chunk and queues both tables' rows behind the current chunk's on the worker, so they land while this chunk's layers run instead of 0.3-0.6 s late after the next hasher on a cold page cache (T3.20 (c)). 0 = per-chunk fetch only (A/B comparator). | evidence/t320-engram-prefetch/chunk-ahead/ |
+| `ENGRAM_CHUNK_AHEAD` | flag | `1` | container-env | With `ENGRAM_FILE_PREFETCH=ahead`, fetch both tables’ rows for the next chunk while the current chunk runs. Zero fetches only the current chunk. | evidence/t320-engram-prefetch/chunk-ahead/ |
 | `ENGRAM_ADMISSION_PREFETCH` | flag | `0` | container-env | Off. Requires an experimental overlay. E55c fetched first-chunk rows at admission on a separate worker. It helped behind four active decodes but slowed every idle request. | evidence/e55/admission.md |
 | `ENGRAM_ROW_CACHE_MB` | int | `0` | container-env | Off. E55b budgets MiB across both ranks and tables including tags. The older T3.48 overlay allocates per rank and rounds up. Neither ships in the default overlay. | evidence/e55/ |
 | `DECODER_SWA_BOUNDED_REPLAY` | flag | `0` | server-arg | Off. The launcher refuses both variants: 128 rows lost accuracy and 2560 slowed prefill and failed on short extends. | evidence/e35-bounded-replay/, evidence/e35ii/ |
@@ -367,13 +286,13 @@ missing readers, not inactive runtime paths. Verify hits or emitted records befo
 | `ALLOW_UNTESTED_FIT` **(unsafe)** | flag | `0` | guard | Bypass the VRAM-fit refusals below to run an experiment on purpose. |  |
 | `KT_ALLOW_UNSAFE_DEFERRAL` **(unsafe)** | flag | `0` | guard | Bypass the D>=5 refusal (fails the NLL gate, T3.15). |  |
 | `ALLOW_UNKNOWN_KNOBS` **(unsafe)** | flag | `0` | guard | Accept variables in an owned name family (OWNED_PREFIXES) this registry does not declare. |  |
-| `SGLANG_DSV41_EXPANDABLE_SEGMENTS_AFTER_CAPTURE` | flag | `1` | container-env | T3.31 idea 8: after CUDA-graph capture, empty the cache and switch the allocator to expandable segments so chunk-sized prefill temporaries stop fragmenting (262K x 4 at chunk 8192 OOMed on a 320 MiB request with 1.05 GiB reserved-but-unallocated). Graph pools, weights and the KV pool stay ordinary segments. Default since 2026-10-09 on the T3.31 64K x 4 soak (NLL 0 moved, C1/C4/prefill within noise, +390 MiB min free under stress); set 0 for the pre-flip allocator. | evidence/t331/64k4-lever-soak/, evidence/e34-indexer-memory/d-v-a/262k-4slot-idea8/ |
-| `KT_REJECT_NAN_ROWS` | flag | `1` | container-env | T3.13 / C10: a batch row whose next-token logits hold NaN/+Inf fails that request alone (HTTP 500, err_type NonFiniteLogits, streamed as an error chunk) while the other rows keep decoding and the server stays up. Well-formed rows are bit-identical (-Inf masks are kept). 0 = stock SGLang: sample from sanitized logits / finish silently on an out-of-vocab id. | evidence/e24-nan/c10/ |
-| `SGLANG_DSV41_CLAMP_MAX_NEW_TOKENS` | flag | `1` | container-env | T3.35: a request whose prompt fits the context but whose max_tokens would overrun it gets max_new_tokens clamped to the remaining budget (one logger.info line) instead of the stock HTTP 400. Coding agents send a fixed ceiling (Amp: max_completion_tokens 128000), which otherwise turns a 262K server into a 134K one. The scheduler already clamps the same way, so accepted requests are unchanged; over-length prompts are still rejected. 0 = stock 400. | evidence/t335/ |
-| `SGLANG_FLASHINFER_MOE_FUSED_FINALIZE` | flag | `0` | container-env | T3.15b / E38: the FlashInfer cutlass MXFP4 fused-MoE *fused finalize* sums the top-k expert outputs in a run-dependent order on every decode step, one of the two sources of the bs=1 greedy drift. 0 (default since 2026-10-11, T3.15c) takes the unfused finalize; with SGLANG_DSV41_SORT_DECODE_TOPK=1 temperature-0 output is bit-identical run to run (C1 / C4 / prefill unchanged, pooled dNLL -0.0003 bit-stable across serves). 1 = the upstream default (fused; greedy drifts 320-390 chars at bs=1). | evidence/t315b/, evidence/t315c/ |
-| `SGLANG_DSV41_SORT_DECODE_TOPK` | flag | `1` | container-env | T3.15b / E38, overlay patches 0053 / 0054: past 512 prompt tokens the indexer top-k emits the same sparse slots in a run-dependent order and the SM120 sparse decode kernel is order-sensitive; 1 (default since 2026-10-11, T3.15c) sorts the decode top-k by logical position, the other half of bit-reproducible greedy decode. 0 = the unsorted stock order. Residual past ~14K tokens: the top-k kernel's own tie-break (T3.15d), logprobs only. | evidence/t315b/, evidence/t315c/ |
-| `SGLANG_DSV41_FP8_GEMV` | flag | `0` | container-env | T3.41, overlay patch 0060: at decode M <= 4 the seven dense W8A8 [32, 32] block-scaled projections take an FMA row-dot GEMV (kernels/t341/) instead of the E20 tensor-core tiles; the per-(N, K, M) table in the overlay's configs/gemv,*.json holds only sweep winners (L2-cold, in-graph: 1.1-1.45 TB/s vs ~780 GB/s, +3 to +51 % per call (+12 to +51 % at M=1)). Served (E44): C1 +1-2 %, C4 flat, decode numerics within the spec-off baseline, NLL cannot see it (prefill-only). Stays 0 until a pinned paired A/B shows >= +2 % C1. Prefill and M > 4 are untouched. 0 = E20 Triton path. | evidence/t341/ |
-| `REASONING_EFFORT` | str | `high` | container-env | The V4.1 reasoning budget the server renders when a thinking-mode request names no tier it knows: SGLang's tiers are low=25, high=50, xhigh=75, max=100 (a lower scale than DeepSeek's reference encoding.py, low=50 / high=75 / max=100, benchmarks at 100), or an int 1..100. Thinking itself is off unless the request asks (a `reasoning_effort` other than `none`, or `chat_template_kwargs.thinking`). A request that names a known tier or an int budget wins over this default; an unknown tier (OpenAI's minimal / medium) logs one warning and takes it. Only the prompt prefix changes; no kernel or memory effect. |  |
+| `SGLANG_DSV41_EXPANDABLE_SEGMENTS_AFTER_CAPTURE` | flag | `1` | container-env | Reduce fragmentation by using expandable segments for prefill buffers after graph capture. Weights, graph pools and KV stay in ordinary segments. Required for 262K × 4. | evidence/t331/64k4-lever-soak/, evidence/e34-indexer-memory/d-v-a/262k-4slot-idea8/ |
+| `KT_REJECT_NAN_ROWS` | flag | `1` | container-env | Fail only requests with NaN or positive infinity in next-token logits (`NonFiniteLogits`, HTTP 500 or a stream error). Keep negative-infinity masks. Other requests continue. | evidence/e24-nan/c10/ |
+| `SGLANG_DSV41_CLAMP_MAX_NEW_TOKENS` | flag | `1` | container-env | Cap requested output at the space left after the prompt instead of returning HTTP 400. Prompts that exceed context still fail. | evidence/t335/ |
+| `SGLANG_FLASHINFER_MOE_FUSED_FINALIZE` | flag | `0` | container-env | Leave off for repeatable greedy decoding. Fused finalization can sum expert outputs in a different order on each run. | evidence/t315b/, evidence/t315c/ |
+| `SGLANG_DSV41_SORT_DECODE_TOPK` | flag | `1` | container-env | Sort selected sparse attention slots by logical position before decode. On SM120 the same slots in a different order can change the result. | evidence/t315b/, evidence/t315c/ |
+| `SGLANG_DSV41_FP8_GEMV` | flag | `0` | container-env | Use FP8 matrix-vector kernels for selected dense projections at decode batches of one to four. Gained 1–2% solo, none at C4. No effect on prefill. | evidence/t341/ |
+| `REASONING_EFFORT` | str | `high` | container-env | Fallback when thinking is requested without a recognized tier. Use `low` (25), `high` (50), `xhigh` (75), `max` (100) or 1–100. This does not enable thinking. [Client fields differ](TROUBLESHOOTING.md#thinking-mode-surprises). |  |
 | `KT_NAN_INJECT` | str | `""` | diagnostic-env | T3.13 / C10 test hook: row=<r>,bs=<b>,step=<n>,layer=<l> adds NaN to row r's hidden state after MoE layer l on rank 0's n-th bs=b decode replay (kt_nan_inject.py). Never set in a serve that is measured. | evidence/e24-nan/c10/ |
 | `KT_TIMELINE` | flag | `0` | diagnostic-env | T3.19a per-layer decode timeline recorder (kt_timeline.py). | evidence/t319/a/ |
 | `KT_TIMELINE_DIR` | str | `""` | diagnostic-env | Where the timeline recorder writes (container path). |  |
@@ -387,7 +306,7 @@ missing readers, not inactive runtime paths. Verify hits or emitted records befo
 | `SGLANG_BCG_DEBUG_EAGER` | str | `""` | diagnostic-env | Breakable CUDA graph: `draft` or `target` runs that runner's graph segments eagerly on the static buffers (the other runner keeps captured graphs); localizes a graph-only miscompute. Any other value (including `1`) is ignored by the overlay. |  |
 | `SGLANG_BCG_DEBUG_INPUTS` | flag | `0` | diagnostic-env | Breakable CUDA graph: log segment inputs. |  |
 | `SGLANG_BCG_DEBUG_LAYER_BREAKS` | flag | `0` | diagnostic-env | Breakable CUDA graph: log where the graph breaks. |  |
-| `SGLANG_DSV41_STEP_FINGERPRINT_DIR` | str | `""` | diagnostic-env | T3.15e per-step per-layer decode fingerprint recorder (dsv4/step_fingerprint.py): each rank writes <dir>/rank<r>.pt with order-independent sums of the indexer input / logits / selected slots / sparse q / o for every decode step and layer (container path; bind-mount a host dir with EXTRA_DOCKER_ARGS). Bisects the 14,775-token greedy residual. Never set in a serve that is measured. | evidence/t315e/ |
+| `SGLANG_DSV41_STEP_FINGERPRINT_DIR` | str | `""` | diagnostic-env | Container directory for per-rank decode fingerprints by layer and step. Bind-mount it to retain the files. Leave unset for timing runs. | evidence/t315e/ |
 | `SGLANG_DSV41_STEP_FINGERPRINT_TRIGGER_SEQ_LEN` | int | `0` | diagnostic-env | With the recorder on: when row 0's compressed indexer sequence length equals this value, also dump that step's full top-k input row and selected set for every indexer source layer (ring of 128). | evidence/t315e/ |
 | `KT_B2_UVA_EXPERTS` *(removed)* | str | `""` | guard | KT_B2_UVA_EXPERTS / KT_B2_MAX_TOKENS were removed at T3.16j (B2 rejected, E30); unset them. |  |
 | `KT_B2_MAX_TOKENS` *(removed)* | str | `""` | guard | KT_B2_UVA_EXPERTS / KT_B2_MAX_TOKENS were removed at T3.16j (B2 rejected, E30); unset them. |  |

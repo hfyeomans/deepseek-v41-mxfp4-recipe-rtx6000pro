@@ -24,7 +24,7 @@ Status vocabulary (same as TASKS.md): `done`, `ready`, `quiet-host`, `gpu-window
 
 **Phase 9: [adaptive TP3](../docs/CONFIG.md#choose-a-tp3-build) is optional.** With the same predictor loaded, drafting raised correct programs/hour 34–42% but added 93–204 ms to median first text. The standard TP3 build retains true greedy decoding. Keep [prompt packing](../evidence/e64/packed.md) off and [3,840 tokens per step](../evidence/e64/prefill.md) for shared service. Larger chunks sped up solo prompts but delayed every active client when a long prompt joined.
 
-**December 22: keep the qualified builds for Phase 10.** [Both passed all eight targeted coding attempts at effort 50](../evidence/e65/README.md). [None of the alternative stacks](../evidence/e66/README.md) qualified for a live comparison. Track those separately while [freezing the release references](EXPERIMENTS.md#release-parity).
+**Phase 10: [verify clean installs](../evidence/e67/README.md).** Both installed recipes passed TP2 → TP3 → TP2 before and after the security fixes. Keep the [tested effort mappings](../evidence/e65/README.md). [Alternative engines and rotated attention](../evidence/e66/README.md) still need compatible builds or disk space. Neither blocks release testing.
 
 | Phase | Deliverable and exit decision |
 |---|---|
@@ -140,7 +140,7 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 | E73 | [REAP-inspired offline profiling](../evidence/e73/README.md) | T9.1a | done | Retaining counts and acting earlier cut simulated CPU routes from 9.80% to 9.35%. Even the optimistic bound was 8.203–8.270%. | Keep fixed `el8`. No live policy or extra reads. |
 | E65 | [Reasoning, clients and coordination](../evidence/e65/README.md) | T9.2 / T9.2a | done | Both passed 8/8 at 50 and 7/8 at 75. At 100 TP2 passed 6/8 and TP3 passed 5/8. Every miss hit the output cap. | Keep defaults. Map [OMP effort](../docs/TROUBLESHOOTING.md#thinking-mode-surprises) explicitly. No joint trial without safe moves. |
 | E66 | [Alternative engines and upstream](../evidence/e66/README.md) | T9.3 | partial | Ordered SGLang matched 720/720 sets. llama.cpp passed cache reuse. #511 preserved 301/301 tensors on one GPU. | No served comparison. New SGLang needs compatible KT, Hyperflare needs patch parity, and both new weight layouts need separate disk space. |
-| E67 | [Release parity](EXPERIMENTS.md#release-parity), clean installs and rollback | T10.0a–c, T10.1 | gpu-window | — | Compare both recipes before and after cleanup. Release only the reviewed, reproduced revision. |
+| E67 | [Release parity](EXPERIMENTS.md#release-parity), clean installs and rollback | T10.0a–c, T10.1 | partial | [All 328 saved coding verdicts held](../evidence/e67/README.md) in the isolated grader. Six switch probes reproduced the same programs. | Test both context ladders and recovery from clean installs, then run the owner's OMP trial. |
 
 ## Historical roadmap (2026-10-09 through 2026-10-23)
 

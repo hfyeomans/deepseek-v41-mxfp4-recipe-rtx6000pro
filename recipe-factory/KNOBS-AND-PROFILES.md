@@ -198,7 +198,7 @@ CPU fits the 1,500 W PSU only with the CPU PPT capped (see `docs/HARDWARE.md` po
 
 ## 4. How a new recipe builds its own table
 
-1. Copy the registry (see [TEMPLATE/serve_config.py](TEMPLATE/serve_config.py)); declare the new engine's knobs
+1. Copy the [template registry](TEMPLATE/scripts/serve_config.py); declare the new engine's knobs
    in the same shape (type/default/sink/evidence), with owned prefixes so typos refuse.
 2. Fill the trade-off table **only from stamped evidence** — each row cites an evidence directory, and the
    headline numbers come from the generated table, never typed.

@@ -18,7 +18,7 @@ TIER PLAN
   kv_cache                     0.87  vram             262,144 tokens x 4 slots @ 890 B/token
 
 LEVER SETTINGS (the resolved line)
-  engine=sglang-hybrid (ADOPT - the primary CPU-hybrid tier) - serves CPU-hybrid MoE that does not fit VRAM; chunk_workspace_model=sglang-fused-moe (engine profile)
+  engine=sglang mode=hybrid (ADOPT - the reference recipe's engine) - serves GPU-resident or CPU-hybrid MoE; chunk_workspace_model=sglang-fused-moe (engine profile)
   experts gpu=8760 cpu=6600 map=fitted_static cpu_share=15% deferral D=4 chunk=8192 kv=0.87 GiB (0.5% VRAM) engram=nvme
 
 MARGINS

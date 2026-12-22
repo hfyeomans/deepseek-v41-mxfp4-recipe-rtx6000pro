@@ -73,8 +73,8 @@ is verifiable from the repo alone. Full playbook: [METHODOLOGY.md](METHODOLOGY.m
 
 Read the checkpoint's *structure* without downloading weights: safetensors header budget per component (experts,
 Engram/embedding tables, draft heads, attention, embeddings), the hardware inventory, and every existing recipe
-for the model family (the landscape above, plus the source-document audit pattern of `docs/FEASIBILITY.md §6`:
-every claim audited against evidence). Run the placement calculator across layouts × GPU counts with measured
+for the model family. [Check claims against primary sources](../plan/RESEARCH.md#source-document-audit).
+Run the placement calculator across layouts × GPU counts with measured
 bandwidths and a **calibration point** — a known deployment whose numbers the calculator must reproduce before
 its new rows are trusted. **Exit:** a placement table that says, per layout and GPU count, *fits / does not fit,
 with margins*, and a ranked list of paths.

@@ -11,11 +11,22 @@ Everything this recipe changes in SGLang, as `git format-patch` files on top of 
 
 ## Apply
 
+For a new TP2 install, run this from the recipe root. It checks out the base in the launcher's default directory, applies the patches and verifies the resulting files. Set `OVERLAY_DIR` to an unused absolute path for a side-by-side install and keep it exported for TP2 only.
+
 ```bash
-git clone https://github.com/sgl-project/sglang && cd sglang
-git checkout --detach da64c5cbb8cf6bfd39be19da43573fdfd484c43a
-git am /path/to/recipe/patches/sglang/*.patch
-git rev-parse 'HEAD^{tree}'        # must print 0b416cc0a416ba0b2418ae28b467f9fdc34dd3ea (OVERLAY_TREE in SERIES.env)
+(
+  set -eu
+  source patches/sglang/SERIES.env
+  dest=${OVERLAY_DIR:-"$HOME/dev/src/sglang-dsv41-overlay"}
+  mkdir -p "$(dirname "$dest")"
+  mkdir "$dest"
+  git -C "$dest" init -q
+  git -C "$dest" fetch --depth=1 https://github.com/sgl-project/sglang.git "$OVERLAY_BASE"
+  git -C "$dest" checkout --detach "$OVERLAY_BASE"
+  git -C "$dest" -c user.name=recipe -c user.email=recipe@localhost am "$PWD"/patches/sglang/*.patch
+  test "$(git -C "$dest" rev-parse 'HEAD^{tree}')" = "$OVERLAY_TREE"
+  echo "Verified $PATCH_COUNT patches in $dest"
+)
 ```
 
 **Upgrading:** stop the server first. From a clean TP2 freeze checkout at 0067 (tree `c9466ef45ee56540f5f5d4ec0ccf74c561df2415`), run `git am /path/to/recipe/patches/sglang/006[89]-*.patch`. From 0064 use `006[5-9]-*.patch`, or from 0066 use `006[7-9]-*.patch`. Verify the resulting tree as above. No image rebuild is needed.

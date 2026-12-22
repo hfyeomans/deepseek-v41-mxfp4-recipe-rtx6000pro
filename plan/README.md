@@ -4,7 +4,7 @@
 
 Ship two independently qualified Flash-1214 MXFP4 recipes on the 9955WX. [TP2](../evidence/e72/README.md#tp2-freeze) stays frozen on SGLang + KT at 262K × 4. [Native Hyperflare TP3](../evidence/e71/README.md) keeps all routed experts on the GPUs, supports true greedy decoding and repeated every greedy coding program across two passes. The [third-card worker](../evidence/e62/README.md) failed its output check and is not part of TP3. [Switch by restarting](../docs/CONFIG.md#switch-between-two-and-three-gpus) without changing clients. TP2 must work without the third card or a Hyperflare install.
 
-**Current plan (2026-12-21 UTC):** [P5–P10 and results](ROADMAP.md#active-roadmap), [ordered work](TASKS.md#dual-profile-tasks), [experiment protocols](EXPERIMENTS.md#dual-profile-experiments). P0–P4 below preserve the original assumptions and alternatives; their estimates are not current targets.
+**Phase 10: [release parity](EXPERIMENTS.md#release-parity).** See [P5–P10 and results](ROADMAP.md#active-roadmap) and [ordered work](TASKS.md#dual-profile-tasks). P0–P4 below preserve the original assumptions and alternatives. Their estimates are not current targets.
 
 ## Scope decision (Phase 0 result)
 
@@ -34,7 +34,7 @@ The memory math in [docs/FEASIBILITY.md](../docs/FEASIBILITY.md) rules out V4.1-
 - Exact byte budget of the three V4.1-Flash checkpoints from shard headers ([`evidence/budget-*.json`](../evidence/)).
 - Hardware inventory ([`evidence/hardware-inventory.json`](../evidence/hardware-inventory.json)); DIMMs verified (8 × Kingston FURY Renegade Pro KF564R32-32 at 6400 MT/s); PSU 1,500 W.
 - Feasibility calculator with the 0xSero 4-GPU layout as the calibration point, extended with the `hybrid-cpu` layout (GPU/CPU expert split, Engram tiering, DRAM and PCIe decode ceilings) and 2/3/4-GPU comparison.
-- Source audit of the Google Doc: two correct claims, four nonexistent flags, one wrong-model size. See FEASIBILITY.md §6 and [RESEARCH.md](RESEARCH.md).
+- [Source audit](RESEARCH.md#source-document-audit): verified sizes, flags and model IDs against primary sources.
 
 Exit criterion met: a placement table that says, per layout and GPU count, fits or does not, with margins.
 
@@ -42,7 +42,7 @@ Exit criterion met: a placement table that says, per layout and GPU count, fits 
 
 E1 DRAM bandwidth (done: 146 GB/s Python lower bound; C/STREAM follow-up pending), E3 Engram-style random gather from DRAM and both NVMe drives (done), **E6 stage 0 CPU expert GEMV throughput** (GPU-free, in a torch container without `--gpus`), E2 GPU memory bandwidth, E4 PCIe host-to-device bandwidth per GPU. These replace every *vendor spec* and *estimate* row in HARDWARE.md with a measurement and set the hybrid's decode ceiling.
 
-Exit criterion: HARDWARE.md has no "estimate" rows left; FEASIBILITY.md §3a is recomputed with measured `--dram-gbps` and a measured CPU compute time per token.
+Exit criterion: use [measured bandwidth](../docs/HARDWARE.md) and CPU compute time in the [capacity estimate](../docs/FEASIBILITY.md#reproduce-the-original-capacity-estimate).
 
 ### P2 — Baseline
 

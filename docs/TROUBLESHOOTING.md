@@ -1,271 +1,32 @@
 # Troubleshooting
 
-## `preflight.sh` fails with "checkpoint does not fit"
+Flash-1214 runs on [TP2 (SGLang + KT) or TP3 (Hyperflare)](CONFIG.md#switch-between-two-and-three-gpus). C1–C4 mean one to four concurrent requests. Run commands from the repository root. Save the launch's `resolved:` line and container logs before restarting. Redact secrets before sharing them.
 
-This is the expected outcome on two RTX PRO 6000. It is not a configuration problem. The calculator output above the failure line shows the margin (about −112 GiB with Engram in host DRAM). Options: see [FEASIBILITY.md §4](FEASIBILITY.md). To run experiment E5 anyway, set `ALLOW_UNQUALIFIED=1` and expect the container to die during weight load with a CUDA OOM at roughly 140 GiB demanded per GPU.
+[Access](#access-and-http-errors) · [Thinking](#thinking-mode-surprises) · [OMP and Amp](#using-the-server-from-a-coding-agent-omp-amp-any-openai-compatible-client) · [Launch](#launch-failures) · [Memory](#tp2-runs-out-of-vram) · [Speed](#slow-loading-prefill-or-decode) · [Wrong answers](#wrong-answers-and-failed-requests) · [Graph failures](#tp2-graph-and-kernel-errors) · [Hardware](#hardware) · [Evidence](#evidence-and-ci)
 
-## Huge pages and background compaction
+## Access and HTTP errors
 
-**`HugePages_Total: 0` is normal.** TP2 keeps about 136 GiB of CPU experts in shared memory and reads Engram from files. The separate four-card experiment requests transparent huge pages for its in-memory Engram table. Neither path uses a static HugeTLB pool. Reserving 160 GiB on this host would leave only 87 GiB for ordinary allocations, too little for the TP2 experts alone.
+Both recipes default to `http://127.0.0.1:8000/v1` and model `dsv41-flash-hybrid`. Give recipe probes `--url http://127.0.0.1:8000` **without** `/v1`; they append the route. In particular, `verify.py` otherwise tries the legacy port 8010.
 
-If streaming slows while RAM looks plentiful, check `kcompactd0` CPU time alongside the gaps between updates. Linux can rearrange pages in the background even when no application is waiting for a large allocation. A flat `compact_stall` counter only rules out new direct compaction stalls. See the [same-answer comparison](../evidence/e60/README.md#e60f3-identical-replies-slowed-during-compaction).
+| Symptom | Check and fix |
+|---|---|
+| Connection refused or wrong model after switching | Wait for the [launcher's `--wait` check](#slow-loading-prefill-or-decode) to pass. An open port isn't enough. Match `PORT` and `SERVED_MODEL_NAME` to the [running container](CONFIG.md#preview-switch-and-verify), not a preview. Switching clears the conversation cache. |
+| `/health` works but `/v1/models` returns 401 | A keyed server expects `Authorization: Bearer <token>`. TP2 exempts `/health*` and `/metrics`. Test the actual API with and without credentials: expect the configured model and 401 respectively. |
+| TP3 returns 400 before generating | Remove unsupported overrides such as `top_p: 0.9` or `top_k: 1`. Both builds default to temperature 1. `TP3_MTP=adaptive` accepts 0.2–1; for greedy generation at 0 use the [target-only build](CONFIG.md#choose-a-tp3-build). |
+| Empty `/v1/completions` reply, instant `finish_reason: "stop"` | A short bare prompt can produce EOS immediately. Use `/v1/chat/completions` for the chat template or give raw completions an unfinished sentence. |
+| Stop button leaves a slot busy | Close the HTTP response. Merely stopping reads can leave generation running to its limit. [E65](../evidence/e65/README.md#clients-kept-streaming-through-replacement) finished a replacement in 344 ms on TP2 and 110 ms on TP3 while all three peers kept streaming. On four-slot TP2, `python3 scripts/verify-disconnect-abort.py --output disconnect.json` checks for a free slot within 10 s. |
 
-Use `bash scripts/serve-hybrid.sh --wait` once. It already runs `wait-ready.py`, which asks Linux to discard cached copies of the ordinary weight shards after load and leaves the Engram files alone. Run the separate check only if you launched without `--wait`. Avoid system-wide cache drops and [unverified memory tuning](../plan/RESEARCH.md#which-memory-controls-reach-tp2).
+### The key is set but the client still fails
 
-## SM120 pitfalls reported by the community for DeepSeek-V4 / V4.1
+1. Set [API_KEY_FILE](CONFIG.md#authentication-and-trust) in the launch environment, **not** the legacy `.env`. Use a regular file owned by the launching user, mode `0600`, containing one token on one line without whitespace. Both launchers mount it read-only at `/run/secrets/api-key`. TP2 uses `SGLANG_API_KEY_FILE`; TP3 uses `--api-key-file`. Never put a secret in `EXTRA_*`, argv or evidence.
+2. For [recipe clients](../scripts/openai_client.py), `unset API_KEY` and export the same `API_KEY_FILE`. A nonempty `API_KEY` overrides the file for clients only. The launcher's `--wait` clears that override, so it can succeed while a separate probe fails. Check the destination before sending credentials.
+3. On TP2 [apply the overlay](../patches/sglang/README.md#apply) through 0069. Patches 0068–0069 are required for keyed launches. **Rotate keys used on older builds**: the [switch test](../evidence/e71/README.md#switching-recipes) caught one in startup logs.
 
-From vLLM issues #47266 and #56700 and the 0xSero SGLang recipe. Not all reproduce on every build; check before applying.
-
-| Symptom | Cause | Mitigation |
-|---|---|---|
-| Server hangs at startup with no log progress | DeepGEMM / FlashInfer autotune on SM120 | Disable autotune for the affected backend; SGLang cookbook says leave backends on auto |
-| Crash during CUDA graph capture | Capture pool exceeds memory or unsupported kernel in graph | `--enforce-eager` (vLLM) / `--disable-cuda-graph` (SGLang); expect lower decode throughput |
-| Wrong answers only on prompts ≥ 100K tokens | FP8 KV scale layout bug | Use `KV_CACHE_DTYPE=auto` (BF16) or a build that includes the fix; `verify.py --context 262144` catches it |
-| MXFP4 experts run slowly | Marlin fallback instead of native FP4 grouped GEMM (vLLM #30135) | Check the kernel selection in the server log; compare against SGLang's FlashInfer MXFP4 path |
-| All-reduce errors or NCCL hang on PCIe boxes | Custom all-reduce on non-NVLink topology | `--disable-custom-all-reduce` (vLLM); confirm `nvidia-smi topo -p2p r` shows OK |
-| Sparse MLA dispatch error | FlashInfer SM120 dispatch gap for some head configurations | Use the SGLang preview image, which the 4-GPU recipe proved on SM120 |
-
-## `dsv41-kt` dies at decode graph capture with `ImportError: libnvrtc.so.12`
-
-Seen on the first T3.6d serve (2026-09-21). The traceback ends in `deep_gemm/__init__.py`, reached from `deepseek_v4_backend._fp4_paged_mqa_logits`. The base image (`dev-dsv41`, CUDA 13) is fine; the culprit is `pip install --no-deps kt-kernel==0.7.0.post4`. That wheel vendors ~1,000 files that are not kt-kernel at top level — a cu12 `deep_gemm` (832 files, 139-line `__init__` without `fp8_fp4_paged_mqa_logits`), `sgl_kernel` **0.3.21** (replacing 0.4.6.post1 and its `flashmla_ops`/`spatial_ops` `.so`), `triton_kernels`, `flash_attn_origin`, mscclpp — and `--no-deps` unpacks all of them over the base copies. `kt_kernel` itself imports none of them.
-
-Fix (in `config/Dockerfile.dsv41-kt` since this date): download the wheel, run `config/prune_wheel.py` to keep only `kt_kernel/`, `kt_kernel.libs/` and the dist-info, install the pruned wheel. `config/kt_smoke.py` now fails the build if `sgl_kernel/version.py` ≠ 0.4.6.post1, if `deep_gemm/__init__.py` lacks the function, or if any `deep_gemm/*.so` links `libcudart.so.12`/`libnvrtc.so.12`. Rule for any future `--no-deps` install: list `site-packages` top-level entries before and after and diff them.
-
-Do not "fix" this by installing `sgl-deep-gemm==0.2.0` or by moving the image to CUDA 12 — the base already has the right cu13 deep_gemm; the job is to stop overwriting it.
-
-Runs made on the clobbered image (E17 one-layer test, E18 Engram bench) did not touch `sgl_kernel` or `deep_gemm`, so their numbers stand.
-
-## `dsv41-kt` dies in `deep_gemm.fp8_fp4_paged_mqa_logits` with `deep_gemm_metadata=None`
-
-Second T3.6d blocker (2026-09-21). On SM120 SGLang defaults `SGLANG_FP8_PAGED_MQA_LOGITS_TORCH=1` and `SGLANG_OPT_USE_TILELANG_INDEXER=1` (the torch/TileLang fallbacks for the indexer), but V4.1-Flash's low-ratio indexer calls the FP4 DeepGEMM kernel unconditionally and expects the metadata those fallbacks never build.
-
-Fix: launch with `--enable-deepseek-v4-fp4-indexer` **and** `-e SGLANG_OPT_USE_TILELANG_INDEXER=0 -e SGLANG_FP8_PAGED_MQA_LOGITS_TORCH=0`. The cu13 `deep_gemm` in `dsv41-kt:recipe` runs the FP4 indexer on SM120 fine once it is actually asked to.
-
-## `Unsupported BCG output type: LogitsProcessorOutput` from the breakable decode graph
-
-Third T3.6d blocker. `--cuda-graph-backend-decode breakable` (needed because the Engram `file` lookup is a graph break) copies outputs between graph segments and only knew tensors and containers, not the `LogitsProcessorOutput` dataclass the model returns.
-
-Fix: overlay commit `cd55166a` (`breakable_cuda_graph_backend.py`) recurses into dataclasses. Upstream instead moved logits out of the graph (#40222) and no longer needs `breakable` for Engram; our `file` layout still does, so keep the overlay until the layout is ported onto that design.
-
-## `sparse_mla_sm120_prefill.cu dispatch_dsv4_dual` aborts during the server's warmup prefill
-
-Fourth T3.6d blocker. FlashInfer 0.6.18 compiles the SM120 DSv4 dual-pool prefill kernel only for `extra_page_block_size ∈ {64, 2}`. SGLang pages each compressed KV pool at `page_size // compress_ratio`, so with the default 256-token page the V4.1 pools come out at c1 = 256, c2 = 128, c4 = 64, c128 = 2 — and V4.1's `compress_ratios` (5×0, 20×1, 18×2) means 20 layers hit the unsupported 256 and 18 more the unsupported 128. The decode kernel takes `pbs_extra` at runtime and is unaffected; only prefills with more than 64 query rows (the warmup, every real prompt) crash.
-
-Fix: overlay `cd55166a` in `flash_mla_sm120.py` — when the extra pool's page size is not 64 or 2 and divides by 64, re-page the touched pages to 64 through `_split_kv_pages_to_64(..., buffer_tag="extra")` (the tag keeps a separate cache buffer from the SWA split). Cost: ≈ 2–3 GB per card out of the ≈ 7 GB "available" pool; GPU used went 90 → 93.1 GB per card. A real fix is a FlashInfer build that instantiates 128/256, or running SGLang with `--page-size 64`.
-
-## DSpark on: `illegal memory access` in `dspark_verify.py … breakable_cuda_graph.py replay → seg.replay()` on the first decode after a long prompt
-
-E23 attempts 5–7. Short prompts (≤ 512 tokens) speculate, but with a low accept rate (0.26–0.57) and garbled tool calls; the first target-verify step after a 5,376- or 13,463-token prompt dies with `cudaErrorIllegalAddress` inside the breakable graph replay. `CUDA_LAUNCH_BLOCKING=1` names no kernel because the fault surfaces at graph replay. **Eager mode runs the same prompt correctly** (needles 3/3, accept rate 0.77, tool call parsed), so the graph replay, not the kernels, is wrong.
-
-**Status: fixed 2026-09-23 (overlay `838490a6`) — two independent bugs, both in the CUDA-graph path.** A third, only at four concurrent requests, is the next entry (bug C, kt-kernel). All three share one shape — a captured graph holding a pointer that the eager path later frees — and one diagnostic: log allocations with a `capturing` flag and compare the sizes the graph asked for with the sizes the cache registered.
-
-- **Bug A — wrong tokens / low acceptance in graph mode (accept 0.26–0.57, garbled tool calls; eager 0.77).** Root cause: the model's multi-stream overlap (`alt_streams`) runs inside the captured verify graph and the side-stream work is not ordered against the main stream at replay. `SGLANG_OPT_USE_MULTI_STREAM_OVERLAP=0` restores eager-equivalent output (probe 171 tokens exact, 3-needle verify 7/7, accept ≈ 0.9 on the counting probe, 0.6–0.7 on prose). ~~The recipe passes it through `EXTRA_DOCKER_ENV` for every DSpark launch; the proper fix (gate the overlap off only for spec draft/verify forwards) is T3.9 follow-up work.~~ **Closed in code 2026-09-24 (review C4, overlay `5b531732`):** `arg_groups/dspark_overlap_gate.py`, called from the SM120 block of `model_hook.py`, forces the overlap off whenever `--speculative-algorithm DSPARK` is set on SM120 (log line `DSpark on SM120: multi-stream overlap forced off in code ...` before model load) and raises `OverlapGateError` if the launch env explicitly sets `SGLANG_OPT_USE_MULTI_STREAM_OVERLAP=1`. Plain decode (spec off, the qualified profile) is untouched: it is qualified *with* the overlap on. Both branches verified on a DSpark launch killed before weight load (`evidence/t316-review-intake/c4-overlap-gate/`); 7 CPU tests in `ci.sh`. The finer gate (off only for draft/verify forwards, on for the target decode within a DSpark server) stays open as an optimisation if E23 ever re-opens.
-- **Bug B — `cudaErrorIllegalAddress` / Xid 31 in the first attention layer of a verify step, second request or first mixed batch.** Root cause: `_split_kv_pages_to_64` in the overlay's `flash_mla_sm120.py` kept its page mask and split-output buffers as *grow-only* tensors in `get_resources().buffers` and **freed the old tensor on growth**. Warmup only touches the SWA pool (mask N=71), the verify graphs were captured with that pointer baked into the `zero_()` memset and the `_page_mark_kernel`/`_page_split_kernel` launches, and the first real prefill after capture grew the shared mask to N=1093–1206 for the compressed pools. Every replay then wrote the freed block: while the caching allocator reused it the graph-input dump showed `positions`/`out_cache_loc` reading back as int8 page marks (`65792` = bytes `00 01 01 00` = pages 1,2 marked), and once the segment was released the captured write hit unmapped memory. Eager never faults because it always uses the current buffer. Fix: retired buffers stay alive for the process (a graph is self-consistent with the buffer it captured because a pool's page count is static), `reserve_split_buffers()` pre-sizes mask and split buffers from the real pool geometry at backend init (log line `[sm120-split] reserved page-split buffers from pools …`), a grow after capture ~~logs at ERROR~~ **raises `SM120SplitBufferSealedError` once `reserve_split_buffers()` has sealed the key (overlay `9ecd54a6`, 2026-09-24, review C5; the ERROR log remains only for keys the reservation never listed)**, and `_page_mark_kernel` drops indices ≥ pool size. Init log line to look for: `[sm120-split] sealed page-split buffers: mask N=577, split pages={'': 280, 'extra': 2308}` on both ranks, before any capture. If the seal error ever fires, the pool geometry passed to `reserve_split_buffers()` is wrong (a pool changed size after init, or a pool is missing from the list); do not "fix" it by re-enabling growth. Discriminator ladder that got there: layer-granular graph breaks (`SGLANG_BCG_DEBUG_LAYER_BREAKS=all`) put the fault in layer 0 → in-graph index guard (`SGLANG_SM120_IDX_GUARD=1`) counted zero out-of-range indices → graph-input dump (`SGLANG_BCG_DEBUG_INPUTS=1`) showed the page-mark bytes → allocation log with pointers showed the grow after capture. Fixed run: probe/verify pass, C1/C3/C4 512-token matrix completes with zero faults.
-- Not the cause (ruled out on the way): attention indices past the pool (guard counted 0), stale `full_to_swa_index_mapping`, kt-kernel buffer overwrite, sampler, MTP heads, Engram. FlashInfer's SM120 sparse-MLA kernel treats negative indices as invalid but has **no upper-bound check** on positive ones, which is why a bad index would have been silent.
-
-Earlier hypothesis tested and falsified (attempt 8): `DeepseekV4AttnBackend.shared_read_ends` returns `IN_REPLAY` for DSpark target-verify on the assumption that "DSPARK verify replays one full (non-breakable) graph", while our recipe runs `--cuda-graph-backend-decode breakable` (the Engram `file` lookup is a graph break), so later segments re-read scheduler-shared buffers (`req_to_token`, KV metadata) after the in-graph marker and the overlap scheduler could rewrite them for the next batch mid-verify. The non-DSpark branch of the same function says `POST_REPLAY` for that reason, so the overlay was changed to return `IN_REPLAY` only when `check_cuda_graph_backend(Phase.DECODE, Backend.BREAKABLE)` is false. **The IMA reproduced unchanged with that fix in place** (attempt 8 log, local `evidence/e23-spec-decode/crash/attempt8-shared-read-fix-still-ima.log`; `*.log` is gitignored), so the early marker is at most a latent race, not this fault. The change is kept because the non-breakable assumption is still wrong for this recipe, but it is not the fix.
-
-Bisect steps that were planned before the fix (kept for the method; `--debug-cuda-graph` was not needed in the end): `EXTRA_SERVER_ARGS="--debug-cuda-graph"` (every op eager, but through the same segmented capture/replay path — separates "kernel inside a replayed segment" from "segment plumbing"); then the target-verify metadata path — the decode runner's `init_forward_metadata_out_graph` / `init_forward_metadata_in_graph` and the verify branch of `deepseek_v4_backend.py` — checking that the per-segment metadata (`seq_lens`, KV indices, the re-paged extra pool from the `_split_kv_pages_to_64` fix) is sized for `bs × (K+1)` tokens after a long prefix, since short prompts survive and long ones fault.
-
-Two traps met on the way:
-- `--disable-cuda-graph` is `no_cli` in this fork and, in `arg_groups/cuda_graph_hook.py`, the explicit `--cuda-graph-backend-decode breakable` that `serve-hybrid.sh` always passes wins over both `--disable-cuda-graph` and `--disable-decode-cuda-graph`. To run eager, append `EXTRA_SERVER_ARGS="--cuda-graph-backend-decode disabled"` (argparse last-wins). `--debug-cuda-graph` is the middle ground: every op eager but still through the breakable capture/replay path.
-- Eager target-verify on the vision-capable DSV4 model entered `_prepare_mm_embeddings` (TARGET_VERIFY is `is_extend()` and text-only requests still carry a `MultimodalInputs` object) and died with `TypeError: 'NoneType' object is not iterable` in `_count_mm_tokens_in_extend` because a verify batch has no `extend_prefix_lens_cpu`. Overlay fix in `models/deepseek_v4.py`: skip the mm-embedding branch for `is_decode_or_idle()` and `is_target_verify()`, matching the vision check two lines below. Graph mode never saw it because the captured dummy batch has `mm_inputs=None`.
-
-## DSpark on, four concurrent requests: rank 0 dies with `Fatal Python error: Segmentation fault` in `torch/cuda/graphs.py replay` — or Xid 31 `ENGINE CE4 … FAULT_PDE ACCESS_TYPE_VIRT_WRITE @ 0x0`
-
-E23 R1 (K=5, D=4) and R2 (K=5, D=0). C1, C2 and C3 pass; **every C4 run** dies in the target-verify replay, either as a host segfault inside `cuGraphLaunch` (rank 0 only, all worker threads idle, the scheduler thread in `dspark_verify.py run_non_compact → _forward_prepared_verify → decode_cuda_graph_runner.execute → BreakableCUDAGraph.replay → seg.replay()`), or as a copy-engine MMU write fault surfacing later as `CUDA error: unspecified launch failure` in the Engram graph break. `KT_MAX_DEFERRED=0` did not change it (R2), so it is not the deferral path. `SGLANG_BCG_DEBUG_SYNC=1` with the new pre-segment-0 sync passed silently, so the fault is in the graph launch itself, not inherited from the preceding prefill or draft step.
-
-**Status: root-caused and fixed 2026-09-23 (Bug C; kt-kernel, not the overlay).** Patch `config/kt-kernel-patches/0001-experts-base-temp-buffer-lifetime.patch`, applied by `config/Dockerfile.dsv41-kt`; ~~until the image is rebuilt, bind-mount it with `EXTRA_DOCKER_ARGS` (see `scripts/serve-hybrid.sh`)~~ (retired: the image carries patches 0001–0003, and `EXTRA_DOCKER_ARGS` is developer-profile-only since T3.24b — see [Retired workarounds](#retired-workarounds-what-an-old-evidence-readme-or-launch-log-may-still-show)). Evidence `evidence/e23-spec-decode/r3/`.
-
-- **Root cause — a CUDA graph baked kt-kernel's single reusable *temp* pinned buffer, which the next eager call freed.** `kt_kernel/experts_base.py KExpertsCPUBuffer.get_buffer(hidden_states)` keys its pinned host buffers (input, expert ids, weights, output, bsz) and the `output_gpu` tensor on the flattened token count. Sizes listed in `capture_bs` get a permanent entry in `capture_buffers`; any other size shares **one** class-level `temp_buffer`, replaced (and thereby freed) whenever a different size arrives. The check order is `capture_buffers` → `temp_bs` → allocate, so a size that was first requested *before* SGLang called `KTMoEWrapper.set_capture_batch_sizes(...)` is stuck in the temp slot even after it is registered. That is exactly what happens under speculation: the flashinfer AutoTuner dummy forward runs the max verify shape (bs 4 × 6 tokens = **24**) 26 s before the target-verify runner exists, while `capture_bs` is still `[]` (`KT_BUF alloc temp buffer bs=24 (prev temp_bs=0, capture_bs=[], captured=[])`), then the bs=4 verify graph is captured and `get_buffer(24)` returns the temp tuple — the graph bakes its D2H/H2D memcpy nodes and the host-callback task pointers to it — then the bs=3 capture allocates 18 and **replaces the temp**. The final cache reads `captured=[6, 12, 18]`: 24 is missing. Every later bs=4 verify (only C4 reaches it) copies into freed pinned memory: a host segfault when the driver touches the unmapped host pages at launch, or a CE write fault if the copy runs. ~~Spec-off C4 has been stable since E21, consistent with the plain decode runner registering `[1, 2, 3, 4]` before its autotune dummy run (inferred from the code order, not re-verified with the instrumentation).~~ **Corrected 2026-09-23 (same day, after the image rebuild):** the plain spec-off decode graph has the *same* defect at bs=4 — the rebuilt image logs `KT_BUF promote temp buffer bs=4 into capture_buffers (capture_bs=[1, 2, 4])` during capture, so on the unpatched build the bs=4 decode graph was baked to the temp tuple that the first prefill freed. It never crashed because the freed pinned pages stayed mapped in torch's caching host allocator and were recycled by later tuples; it **silently corrupted rows 1–3** instead — see the next entry.
-- **Fix 1 (root cause):** when `get_buffer` finds the size in the temp slot *and* in `capture_bs`, promote the exact tuple into `capture_buffers` instead of returning the temp (log line `KT_BUF promote temp buffer bs=24 into capture_buffers`); the final cache is now `[6, 12, 18, 24]`.
-- **Fix 2 (defence in depth):** replaced temp buffers are retired behind a `torch.cuda.Event` recorded on the current stream and only dropped once `event.query()` is true (bounded list, oldest synchronised if > 16 pending). kt's eager path is fully stream-asynchronous — `copy_(non_blocking)` D2H → `submit_with_cuda_stream` host callback → CPU experts → H2D — and the C++ tasks hold raw `data_ptr()`s that torch's caching host allocator cannot see, so back-to-back different-size prefills (the R3 log shows 193 → 166 → 132 → 256-token temps seconds apart) could free a buffer the CPU workers were still writing. No crash was attributed to this path, but it is the same class of bug.
-- **Verification:** no fix → C4 segfault on the first verify (`r3/k5-d0-nofix-c4-segfault.txt`); with the patch → C4 96/128/128-token probes 3/3 pass at K=5 D=0, then the full K=5 D=4 matrix (`r3/k5-d4-fix.*`), zero Xid in the kernel log. Diagnostic that found it in one launch: log every `get_buffer` allocation with `capture_bs`, the registered keys and `torch.cuda.is_current_stream_capturing()`; the culprit is the size that appears in a capture but never in the registered list.
-- **Upstream status:** kt-kernel `main` still has the single temp slot (checked 2026-09-23); issue kvcache-ai/ktransformers#1815 (two RTX PRO 6000, four running requests, SIGSEGV with speculative decoding — "we do not support speculative decoding currently") and #2009 (MTP SIGSEGV in graph replay) are this bug. Candidate PR in `docs/research/OPEN-SOURCE-PLAN.md`.
-- Ruled out on the way: deferral (R2), token-count vs C++ scratch limits (`_check_qlen_fits_cpp_buffers` uses `chunked_prefill_size`), overlap-scheduler ordering (pre-segment sync), the SM120 page-split scratch (Bug B, already fixed), a DSpark buffer sized `max_bs` indexed by pool slot (all `max_bs` buffers are indexed by batch position).
-
-## C4 decode drops from ≈ 148 to ≈ 50 tok/s after the bug C patch — and four identical greedy prompts in one batch return four different answers on the old build
-
-**Status: understood 2026-09-23. The patched speed is the correct one; the old C3/C4 speed was the bug.** Evidence `evidence/e23-spec-decode/r3/batch-consistency/` and `r3/decode-patched-*.json`; the doc-wide correction is the "Erratum" section in [BENCHMARKS.md](BENCHMARKS.md).
-
-- **Symptom that started it:** the rebuilt image (`dsv41-kt:recipe`, bug C patch applied) ran C1 at 38.4–39.2 tok/s as before but C4 at 49–51 summed / 45–47 wall instead of the 145–148 / 132 recorded since E19. A/B with the pristine `experts_base.py` bind-mounted over the patched image (`EXTRA_DOCKER_ARGS="-v <pristine>:/opt/sglang/lib/python3.12/site-packages/kt_kernel/experts_base.py:ro"`) restored C4 148 — so the patch, not the rebuild, changed the number. A variant that allocates a fresh permanent tuple at capture instead of promoting the temp was equally slow, so buffer *identity* was not the mechanism. `py-spy` on the TP0 scheduler during C4 decode: 90 % of samples blocked in the Engram eager break's D2H copy (`engram.py _engram_file_rows`), i.e. waiting for the captured segment; zero samples in kt Python — the extra ≈ 53 ms per bs=4 step was inside the graph segment (CPU-expert host callbacks), not Python overhead.
-- **Why the old build was fast:** the unpatched bs=4 decode graph's memcpy nodes and host-callback task pointers referenced the freed temp tuple. The C++ task reads the batch size and the expert ids through those raw pointers; after the first prefill recycled the pages, the bs=4 graph computed CPU experts for effectively one row and copied stale bytes for the rest — so its step time equalled a bs=1 step, which is exactly the "near-linear batching" the recipe reported. Same-prompt vs distinct-prompt C4 "costing the same" (E19 item 3) was the same bug.
-- **Correctness test (new gate, `scripts/verify-batch-consistency.py --same-prompt`):** four identical greedy prompts submitted together (temperature 0, one bs=4 batch); rows must come back byte-identical, or at least share hundreds of characters (rows admitted at different steps see a different batch composition for their first tokens — legitimate drift, typically ≥ 200 chars). Pristine build, C4: row 0 matches the bs=1 reference for 502/509 chars, rows 1–2 diverge at char 16 with a different (still fluent) essay, row 3 answers `The phrase "Explain" is incomplete and lacks context` — it lost the prompt (`batch-consistency/pristine-same-c4.json`). Pristine C3: rows 1–2 diverge at char 16 (bs=3 pads into the bs=4 graph). Pristine C2: both rows correct (bs=2 had a permanent buffer). Patched image: C3 rows byte-identical, C4 min pairwise prefix 225 chars (`patched-same-c3.json`, `patched-same-c4.json`). The E19 "greedy 12-token logprob check at bs=4" that passed compared only the first stream — row 0, the one row the bug computed correctly.
-- **What the correct speed says about the CPU tier:** patched image, D=4, 256 tokens, distinct prompts, 3 runs: C1 39.2 summed / 34.0 wall, C2 44.9 / 40.6, C3 38.3 / 35.8, C4 50.8 / 47.0 (`r3/decode-patched-c1234.json`). Step time ≈ 8 ms + 17.7 ms × rows. Same-prompt C4 (all rows route to the same experts) is 56.2 / 49.6 — only 11 % faster than distinct — so kt's CPU cost is per (token, expert) evaluation, not per distinct expert's weight bytes: at M ≤ 4 the MXFP4 CPU kernel does not amortise weight reads across rows. Batching is worth ≈ +30 % aggregate at C4 for a 3× lower per-stream rate; C3 loses to C2 because it pads to the bs=4 graph.
-- **Rules that come out of it:** (1) every captured batch size gets the same-prompt gate before a number is recorded (TASKS standing rules); (2) any scaling result that is *better* than the cost model predicts is a bug signal first, a discovery second; (3) quality gates (`nll-score.py`, `verify.py`) run at bs=1 and cannot see a row-2..N defect — do not read a passing NLL as evidence about concurrency.
-
-## `NGRAM=1` passes every gate but emits a token the model itself scores at −20 nats (a seventh `|---` in a six-column table), or the review prompt reads 8+ decode-vs-teacher-forced flips
-
-**Status: known, not fixed (T3.9h-b / E43, 2026-10-12). The `NGRAM` knob is not recommended; the fix is T3.9h-c.** Evidence `evidence/t39hb/`.
-
-- **Symptom:** with `NGRAM=1` (chain-only verify, patch 0059) and a cold n-gram corpus (accept 1.1–1.8), `scripts/spec-consistency.py --flush-cache` reports copy-table 383 / 384 with a 20.5-nat gap at output position 20, review ≈ 354 / 384 with 8 flips > 0.5 nats, long12000 ≈ 368 / 384 with 6. Spec-off reads 384 / 384, 1 and 1 (max gap 0.75 nats). NLL, `greedy-drift.py` and the needles pass on both serves.
-- **Why the gates miss it:** `nll-score.py` scores under teacher forcing (no draft is ever rejected), `greedy-drift.py` compares the serve with itself, and the needle gate only needs the right answer somewhere in the output. The defect needs a rejected draft row in the previous step; a warm corpus (accept ≈ 5) hides it (384 / 384, max |Δlogp| 0.000).
-- **What is excluded:** CUDA-graph replay (`SGLANG_BCG_DEBUG_EAGER=target` reproduces it bit-identically — note `=1` is a silent no-op, the overlay reads `draft|target`), the multi-stream overlap (forced off on SM120 with NGRAM), the kt CPU tier (bit-reproducible, E38), the offline C128 ring (cleared), the online C128 path (off).
-- **Where to look (T3.9h-c):** `deepseek_v4_backend.py` raw-verify path — the c4 indexer compress states and index-k store written for rejected rows (`_low_ratio_compress_torch(..., fuse_index_store=True)`), the SWA paged ring (`storage=paged` under NGRAM) for rejected positions, `seq_lens` vs the accepted length when only the bonus token is kept; diff against DSpark's verify, which never calls the C128 clear and measured ≤ 0.6 nats in E23.
-- **Rule:** any speculative path must pass `spec-consistency.py --flush-cache` within the spec-off baseline on all four prompts before a throughput number is recorded for it.
-
-## One request returns HTTP 500 `non-finite logits (NaN/Inf) were produced for this request; it was aborted, the server keeps serving` (err_type `NonFiniteLogits`)
-
-Since overlay `682fc6a0` (T3.13 / C10, 2026-10-10) this is the designed outcome of a NaN: the sampler flags any batch row whose next-token logits hold NaN or +Inf, the scheduler aborts *that* request with `FINISH_ABORT(500, NonFiniteLogits)`, and the other rows of the batch finish normally — the server does not assert, there is no Xid and no faulted GPU channel. Both TP ranks log `[non-finite-logits] rid=<id> row=<r> mode=decode|prefill` at ERROR; grep that line for the request id and keep `docker logs dsv41-kt`. The row is rewritten (NaN → −1e30, +Inf → 1e30, −Inf kept for grammar masks) only so the sampling kernels do not assert on it; nothing is clamped into a token and nothing is retried — E24 rule 4 still wants a reproducer for every sighting, and the entries below (zero-fill, D≥5, E22c) say where the past ones came from. Verified with the injection hook: `PROFILE=developer KT_NAN_INJECT=row=1,bs=4,step=3,layer=20 bash scripts/serve-hybrid.sh` (`KT_NAN_INJECT` is a diagnostic knob; the default `qualified` profile refuses it) then `scripts/verify-nan-rejection.py` (1 of 4 → 500, 3 complete, `evidence/e24-nan/c10/`). Rollback: `KT_REJECT_NAN_ROWS=0` restores the pre-C10 behaviour (the sampler asserts on the whole batch). If the 500 arrives with no `[non-finite-logits]` line, it is a different 500 — read the tokenizer-manager traceback.
-
-## `probability tensor contains either inf, nan or element < 0` after minutes of clean serving
-
-Fifth T3.6d blocker (attempt 5, 12 minutes in). Device-side assert in sampling on the first decode after a 4-sequence prefill with **distinct** prompts; the async error surfaces wherever the next sync happens (`engram.py _engram_file_rows` inside the breakable replay), which is misleading. Not reproducible on demand: every prompt alone, C3/C4 distinct at 64 tokens, and the original c2→c4 256-token sequence all passed on attempt 6.
-
-If it fires: save `docker logs dsv41-kt` (the file is the only evidence; the crash dump interleaves both ranks), `docker rm -f dsv41-kt`, relaunch with `bash scripts/serve-hybrid.sh`. A GPU left at "100 % utilization, 2 MiB, ~95 W" with no process after the crash is a faulted channel the driver still counts as busy — see the dedicated entry below; **correction 2026-09-22:** creating a new context does *not* clear it (a full GEMM/copy test on GPU0 ran at full speed and the card still read 100 % / P0 afterwards); only `nvidia-smi --gpu-reset` or a reboot does. Suspects and probes are in E19 item 8.
-
-Third sighting on attempt 7 (E20, 2026-09-22): first decode after a 1-running + 3-new distinct-prompt prefill, assert on both TP ranks. Not the tuned E20 GEMM — `kernels/e20/check_sglang_w8a8_path.py` ran the real SGLang path at M 1–1,025 for all seven shapes, 70/70 finite. Probe applied in overlay `1d6a98d3`: the page-split scratch buffer in `flash_mla_sm120.py::_split_kv_pages_to_64` was `torch.empty`, so any destination page the touched-page mask never marked held stale VRAM bytes — and in FP8 e4m3 `0x7F`/`0xFF` are NaN, which fits a non-deterministic, first-mixed-batch, both-ranks failure. Now `torch.zeros`. Attempt 8 passed the exact reproducer; the soak result is in E20 item 6 and `evidence/t36d-first-serve/attempt8-soak/`. If it fires again after this, the next probe is `SGLANG_SM120_FLASHMLA_BACKEND=triton` to move the SM120 prefill kernel out of the picture.
-
-**Deterministic variant (E21, 2026-09-22):** with `KT_MAX_DEFERRED=5` or `6` (`--kt-max-deferred-experts-per-token`) the same assert fires on the *first* bs=4 decode step, every time, and D=6 also costs +0.23 nats on `nll-score.py`. This is a different bug from the zero-fill one above — it reproduces on demand and is tied to deferring ≥ 5 of the CPU-tier experts per token. Leave the default `KT_MAX_DEFERRED=4` (E21 default; +22 % C1, ΔNLL −0.006, soak-clean at bs 1–4). Log of the D=5 crash: `evidence/e21-kt-fixed-floor/serve-d5-crash.log`; ~~root cause is open (T3.6d3)~~ **root cause: kt-kernel bug C (closed 2026-09-23, T3.15).** On the patched image `KT_MAX_DEFERRED=5` ran capture, the first bs=4 steps, C1–C4 verify, NLL and a 61K-token bench with zero asserts/Xid (`evidence/e24-nan/t315-d5/`). D=5 is now rejected on **quality**, not stability: ΔNLL +0.00287 (gate 0.002) and greedy bs=1 output diverges run-to-run after 9–39 characters (D=4: 225–365, D=0: 320–390 — the near-tie drift exists at every D; deferral pulls it forward) for +4.7 % C1 wall. Keep `KT_MAX_DEFERRED=4`. If you test D ≥ 5 anyway, judge it with `nll-score.py` and `verify-batch-consistency.py --same-prompt --concurrency 1 --flush-cache` (the `--flush-cache` flag removes the radix-cache hit/miss asymmetry between the reference and the repeat, so a divergence is the model's, not the cache's).
-
-**Multi-sequence D=4 sighting (E22c, 2026-09-22; first read as a streamed-prefill fault):** with `KT_GPU_PREFILL_MIN_TOKENS=1024` resident, the assert fired on the first bs=4 decode after a **4-sequence prefill batch the scheduler logged as `#new-token: 1024`**. E22d showed the batch had 664 real tokens (4 × the 166-token bench fixture; the scheduler pads `#new-token` per sequence to a multiple of 256, and `Prefill batch` lines print *after* the forward), so it ran the **regular kt-kernel D=4 CPU path, not the streamed one**. The streamed kernel is finite offline at T = 1,024 / 1,175 / 4,096 and in-server at 1,978–8,192 tokens, and 20 same-shape 4-sequence batches (14 HTTP C4 runs + 6 forced 4-prompt `/generate` batches) ran clean with the per-layer probe on. Circumstances that did not recur: 0.98 GiB free on TP1 (after 16K + 32K prefill plus NLL logprobs) and three Triton kernels lazily loading in the same second. Log: `evidence/e22-layerwise-prefill/serve-e22c-crash.log`. Streamed prefill is the default since 2026-09-22; this sighting is tracked with the D≥5 case under E24 (NaN as a release defect): no retry/clamp workarounds; run soaks with `PROFILE=developer KT_NAN_PROBE_MIN_TOKENS=1` (diagnostic knob, refused under `qualified`) so the next occurrence names the layer and whether the MoE *input* was already non-finite (attention/dense side) or only its output (CPU path).
-
-## `dsv41-kt` dies at decode graph capture with `operation not permitted when stream is capturing` from `kt_ep_wrapper.py … _nan_probe`
-
-You launched with `KT_NAN_PROBE_MIN_TOKENS` set low enough (e.g. `1`) that the E22d NaN probe runs on decode-sized forwards. The probe does a host sync (`(~torch.isfinite(t)).sum().item()`), which CUDA forbids inside a graph capture; the capture is invalidated, the runner raises `Capture cuda graph failed: … cudaErrorStreamCaptureInvalidated`, and the scheduler exits. Seen 2026-09-23 on the first E27 soak launch (`KT_NAN_PROBE_MIN_TOKENS=1`, capture list `1 2 3 4`). Fixed in overlay `cad73914`: the probe is skipped while `torch.cuda.is_current_stream_capturing()`. Consequence worth knowing: the probe can only see prefill and eager decode steps — a decode step replayed from a captured graph is never probed, whatever the threshold. A graph-compatible probe (device-side flag buffer checked after replay) is a T3.16 item, not yet built. The same rule applies to any new debug hook in the kt path: nothing that syncs the host may run under capture (T3.16a).
-
-## `/start_profile` writes a trace with no GPU events (`step-profile.py`: "no GPU events")
-
-Seen 2026-09-22 on the first `dsv41-kt` launch after a reboot (BIOS Boot 1): `POST /start_profile {"output_dir": …, "num_steps": 8, "activities": ["CPU","GPU"]}` returned 200, the server logged `profiler_start` … `Profiling done`, both TP ranks wrote `*.trace.json.gz` (7–8 MB), but the traces contain only `python_function` / `cpu_op` / `user_annotation` events — no `kernel`, `gpu_memcpy`, `cuda_runtime` or `ac2g` categories, so CUPTI never attached. The same image (torch 2.13.0+cu130, driver 615.71) produced full traces for E20/E21. Passing `["CPU","CUDA"]` behaves the same. No CUPTI/Kineto warning appears in the server log. Not yet root-caused; candidates: Kineto's lazy CUPTI init after CUDA-graph capture in this process, or `/proc/driver/nvidia/params` profiling restrictions after the reboot (the file did not list `RestrictProfilingToAdminUsers`). Workarounds to try next time a trace is needed: launch with `SGLANG_TORCH_PROFILER_DIR` set and take the profile *before* the first `bench-decode.py` request; or set `KINETO_LOG_LEVEL=2` in `EXTRA_DOCKER_ARGS` to see why CUPTI declined. Until then the D=4 per-layer wait has no trace (E20's 470 µs is D=0).
-
-## `/start_profile` trace says the step is 180 ms when the server is doing 30 tok/s
-
-Seen 2026-09-23 (E26 A3). A C1 trace captured with `"activities": ["CPU","GPU"]` showed a 182 ms/step span with five 110–142 ms gaps, and the 48-token reply took 11.1 s instead of ≈ 1.4 s — the profiler's CPU-side tracing instruments the kt host callbacks and the Python launch path inside the breakable graph and slows the very step it measures 6×. Fix: request `"activities": ["GPU"]` only; that trace ran the same reply in 2.5 s (still ≈ 1.8× overhead), span 69 ms/step, `gpu_busy` 15.4 ms/step, and its gap structure is meaningful (the ten largest gaps, 8.9–10.1 ms, all sit between the GPU-expert kernel and the pinned HtoD of the CPU tier's result — `scripts/gap-context.py`). Rule: from a profiler trace take per-category GPU time and gap *pattern*; take the step time from the unprofiled bench (`bench-decode.py` wall) and derive idle as step − gpu_busy. Evidence `evidence/e26-single-user/prof-a1-cpuinfer16-d4{,-gpuonly}/`.
-
-## `/start_profile … "num_steps": 8` produces a step time that is 2× the bench, or `step-profile.py` counts 79 all-reduces where 80 layers were expected
-
-Seen 2026-09-24 (E30). `num_steps` counts scheduler iterations, and the first one after `/start_profile` is usually the prefill of the request you send to trigger the trace, so an 8-step window straddles prefill + 7 decode steps and the per-step average is inflated. Fix: split the trace at the last gap > 3 ms (prefill ends there), then divide the decode region by its all-reduce count / 80 (two `allreduce` kernels per layer at TP2) instead of by `num_steps`. Also: `scripts/step-profile.py` sums kernel durations per category, so work that runs on two streams at once (E30's side-stream B2 GEMM beside kt's HtoD) is double-counted in the total — take the *union* busy time from the timeline when streams overlap (the E30 README shows the arithmetic; folding this into the script is T3.19a).
-
-## `/v1/completions` with a short prompt returns an empty string and `finish_reason: "stop"` instantly
-
-Seen 2026-09-24 while triggering profiler windows. The raw completions endpoint gets no chat template, so a bare 5–10 token prompt often makes the model emit EOS as the first token; the server is healthy and `bench-decode.py` is unaffected (it uses chat completions with the fixture prompts). Use `/v1/chat/completions` for one-off trigger requests, or a completions prompt long enough to be mid-sentence.
-
-## C3 decode is slower than C2 (three concurrent streams get ≈ 38 summed tok/s, two get ≈ 45)
-
-**Cause.** `--cuda-graph-max-bs-decode 4` makes SGLang derive the capture list `[1, 2, 4]`; a 3-row decode batch is padded into the bs=4 graph and the CPU tier streams four rows' worth of expert weights for three tokens (E26 B1: 38.3 vs 49.0 summed tok/s once bs=3 is captured).
-
-**Fix.** Capture every batch size you serve: `serve-hybrid.sh` now passes `--cuda-graph-bs-decode 1 2 3 4` (`CUDA_GRAPH_BS`, default `"1 2 3 4"`; `--cuda-graph-bs` is a deprecated alias in this fork). Confirm in the launch log: `Capture target decode CUDA graph begin. backend=breakable, … bs=[1, 2, 3, 4]` and `KT_BUF promote temp buffer bs=4 into capture_buffers (capture_bs=[1, 2, 3, 4])`. Run `verify-batch-consistency.py --same-prompt` at C2/C3/C4 after any change to the list (bug C lived in exactly this buffer).
-
-## `kt-cpu-per-step.sh` says all 16 kt threads are busy at every concurrency
-
-Not a measurement of work. kt-kernel workers busy-spin for 50 ms before sleeping on their condition variable, and no per-layer CPU wait is that long, so every worker burns CPU for the whole step whether it computes or waits; CPU-seconds per step ≡ 16 × step wall (E26 B4: 15.6–15.8 "busy" at C1 through C4). To see whether the tier is compute- or bandwidth-bound, sample the memory controller instead — `python3 scripts/hsmp-clocks.py --watch 1 --n 45 --json out.json` beside a decode run (unprivileged; socket-wide traffic at 1 s resolution). E26 B4′: ≈ 98 GB/s of the 125 GB/s two-CCD ceiling at bs=1 → bandwidth-bound.
-
-## Decode collapses to ≈ 5 tok/s (or loses 10–15 %) after raising `KT_CPUINFER`
-
-Seen 2026-09-23 (E26 A1) on the 16-core / 32-thread 9955WX: `KT_CPUINFER=24` gave C1 29.9 wall tok/s (−12 % vs 16), `KT_CPUINFER=30` gave **4.9** (−86 %) and 4K prefill fell 862 → 471 tok/s; nothing crashed, `nvidia-smi` showed the GPUs mostly idle. kt-kernel pins one worker per hwloc *core* and each worker busy-spins for 50 ms after every job before sleeping (`cpu_backend/worker_pool.cpp`); workers beyond the core count fail affinity and float on SMT siblings, where they starve the two TP-rank launch threads. Fix: `KT_CPUINFER` ≤ physical cores (16 here; 14 is equal within noise). `serve-hybrid.sh` prints a warning when the value exceeds `lscpu`'s core count. Do not "fix" this by disabling SMT in the BIOS — the recipe's Python, NCCL and Engram threads live on the siblings (BIOS guide §3, SMT row).
-
-## Boot floods the console/journal with `Hardware Error … Global Memory Interconnect PCS Unit … Corrected error` after a BIOS clock change
-
-**Symptom.** POST passes, DRAM trains, then from ≈ 1–3 s into the kernel the console scrolls thousands of `mce: [Hardware Error]: … Bank 16 … Global Memory Interconnect PCS Unit Ext. Error Code: 6 … Corrected error, no action required.` lines (≈ 500/s, `mce_gen_pool_process hogged` warnings). No DRAM EDAC counts. Seen 2026-09-23 after setting Infinity Fabric Frequency and Dividers = 2100 MHz with all voltages Auto (E27 T3-F1).
-
-**Cause.** The GMI (CCD↔IO-die) link is not clean at the requested FCLK. "Corrected" means the link is retrying every transaction, not that it is fine — the machine is not usable and the fabric has no ECC of its own to lean on.
-
-**Fix.** Do not add voltage. Reboot into setup, reload the last known-good profile (slot 2 here: FCLK Auto → 2000 MHz), cold boot, then verify: `python3 scripts/hsmp-clocks.py` reads the expected FCLK/MCLK; `cat /sys/devices/system/edac/mc/mc0/{ce_count,ue_count}` = 0 0; `journalctl -k -b 0 --no-pager | grep -c 'Hardware Error'` = 0. Forensics on the failed boots without needing a shell during them: `journalctl --list-boots`, then `journalctl -k -b -1 --no-pager | grep -c 'Hardware Error'` and `… | grep -E 'Bank|Ext. Error Code|IPID|Syndrome' | sort | uniq -c`. Redact PPIN and hostname before committing. Record the trial as failed in BIOS guide §7 — the protocol stops the tier on any MCE (`evidence/bios-trials/2026-09-23-boot4-t3f1-fclk2100/`).
-
-## `nvidia-smi -pl 325` is gone after a reboot
-
-The power cap is not persistent: both cards come up at the 300 W default (Boot 1, 2026-09-22). Re-run `sudo nvidia-smi -pl 325` before any GPU bench, or install the `systemd/gpu-power-limit.service` unit (HARDWARE.md power table). Every bench row in `evidence/` states the cap it ran at; check it before comparing across reboots.
-
-## `Triton kernel '…' device-loaded after serving started (free device mem: 0.97 GiB). Pre-load it during engine init to avoid CUDA OOM.`
-
-**Seen** on TP1 at `KT_NUM_GPU_EXPERTS=226` during the four-slot worst case (E28); never at 222 or 208. It is a warning, not a failure: SGLang loads a Triton kernel variant for a new shape after the server started and notes that free memory is under ≈ 1 GiB. It is also the earliest sign that the config is at its VRAM ceiling. **If it appears in normal use** at the defaults, the next step is not to ignore it: run `scripts/stress-kv-full.py --concurrency 4 --prompt-tokens 30000` and read `min free`; if it is under ≈ 0.5 GB, drop to `KT_NUM_GPU_EXPERTS=222` (≈ 2.9 GB of worst-case headroom, −1.9 % C1 wall) or lower `CHUNKED_PREFILL_SIZE`. A real OOM here would surface as a `torch.OutOfMemoryError` in `docker logs dsv41-kt` ~~and the request failing~~ **and the server exiting (E29 corrected this: the scheduler's exception handler calls `kill_process_tree`, so an OOM inside a forward takes the server down — see the next entry)**, not as this line.
-
-## `AssertionError: KT_BUF capturing unregistered kt buffer size …` / `KT_BUF temporary allocation during CUDA graph capture` at launch
-
-**Since** image rebuild 2026-09-24 (kt patch `0002-experts-base-capture-assertions.patch`, T3.16a). Not seen on the defaults; this is the fail-fast that replaces bug C's replay-time segfault / Xid 31. The message lists `capture_bs` (registered), `cached` (permanently owned tuples) and `temp_bs`.
-
-- *unregistered size*: a graph runner is capturing a token count kt was never told about. With speculation on, the count is `bs × (K+1)`; check the `KT_BUF capture sizes registered: requested=… now=…` lines — every runner's sizes must appear in `now`. If a runner registers after another has captured, the merge in `set_capture_batch_sizes` keeps the earlier sizes; if it does not register at all, that is an overlay bug in that runner's `__init__`.
-- *temporary allocation during capture*: the size is registered but no eager warmup ran at that size before capture, so the first request under capture would allocate. SGLang warms each size before capturing it; if this fires, the warmup and the capture disagree on the token count (padding / `captured_req_width`), which is the thing to fix — do not bypass the assert.
-- `KT_BUF promote temp buffer bs=N` (a warning, not an assert) means N was requested *before* registration and lived in the temp slot; the patch promotes it. Harmless, but it is the bug-C shape. **Since 2026-09-24 (T3.16c, overlay `8ad514ed`) it should never appear on a healthy launch:** `capture_cuda_graphs` registers the decode/verify token counts before the eager runner's FlashInfer-autotune forward, so the first `KT_BUF capture sizes registered … previously=[]` line precedes `FlashInfer autotune completed`, the decode runner's re-registration shows `cached=[<max_bs>]`, and `KT_BUF post-capture: captured=… registered=… cached=…` on the kt rank lists every captured size under `cached`. A `promote` line after this date means some new forward path (a new runner, a changed `captured_req_width`) requests a kt size before `capture_cuda_graphs` — register it there, do not silence the warning.
-- `KT_BUF captured token counts […] were never registered` / `have no graph-owned kt buffer` (asserts at the end of decode capture, T3.16c): the runner captured a size that `kt_capture_token_sizes()` in `cuda_graph_setup.py` did not predict — the two compute the width differently (speculative `decode_num_tokens_per_req`, adaptive draft counts). Make them agree; the assert is the contract.
-
-## `FAIL config: …` from `scripts/serve-hybrid.sh` before docker starts
-
-**`adaptive DSpark requires ...`** The optional `adaptive` profile moves 15 experts per layer to the CPU to make room for drafts. Its 204-expert map, five drafts, compact cost table and 262K × 4 allocation go together. Check `PROFILE=adaptive bash scripts/serve-hybrid.sh --print`. For a patch mismatch, [upgrade the overlay through 0066](../patches/sglang/README.md#apply). To [return to the default](CONFIG.md#preview-switch-and-verify), clear any draft and placement overrides, unset `PROFILE` and relaunch. Setting `DSPARK=0` inside `adaptive` is refused.
-
-**Since** 2026-09-24 (T3.16b). The launcher refuses configurations the evidence already condemned and names the experiment: `KT_MAX_DEFERRED ≥ 5` (T3.15 NLL gate; override `KT_ALLOW_UNSAFE_DEFERRAL=1`), `KT_NUM_GPU_EXPERTS > 226` at `CHUNKED_PREFILL_SIZE ≥ 4096` (E28/E29), `CHUNKED_PREFILL_SIZE ≥ 8192` above 219 experts (E22/E28; 208 until T3.28 raised it), `DSPARK=1` above 208 experts (E23) — the last three override with `ALLOW_UNTESTED_FIT=1`, after which the fit gate is `stress-kv-full.py` then `nll-score.py`. The `resolved:` line printed just before the docker command is the configuration that actually ran; paste it into the evidence README. **Since 2026-10-08 (T3.19e)** the refusals, the `resolved:` line and the container env come from the typed registry `scripts/serve_config.py` ([docs/CONFIG.md](CONFIG.md)); it also refuses `FAIL config: unknown knob(s) KT_FOO` for any `KT_*` / `DSPARK*` variable it does not declare (a guard probe once launched a real server because the typo was silently ignored), `KT_B2_*` (removed at T3.16j) and unparsable values (`KT_CPUINFER=sixteen`). Declare a new knob in the registry (type, default, sink, evidence) rather than adding a `${VAR:-default}` line; `ALLOW_UNKNOWN_KNOBS=1` is the escape hatch for a one-off. The later refusals (chunk 8192 above 219 experts, more than one slot above 64K except 262K × ≤ 4 with the lever, ladder placements, and since 2026-10-10 `CONTEXT_LENGTH > 262144` at any `MEM_FRACTION_STATIC` other than the qualified 0.962 — at 0.96 the 512K pool silently caps at 505,856 tokens) are listed in the registry's `guards()`.
-
-**`PROFILE=adaptive refuses it` or `PROFILE=qualified refuses it`** means a guard bypass, `EXTRA_*` setting or diagnostic requires `PROFILE=developer` (T3.24a/b). This applies to the environment and the profile file. Developer mode starts from the drafts-off settings. Check the resolved line and manifest for the profile and overrides. Older launches such as `evidence/t329/262k-4slot-682fc6a0/` set `ALLOW_UNTESTED_FIT=1` under `qualified`. That command now needs `PROFILE=developer`. The NaN probe is also developer-only. `KT_REJECT_NAN_ROWS` handles NaNs during normal use.
-
-Knobs that no longer exist, for anyone reading an old evidence README or launch log: `KT_B2_UVA_EXPERTS` / `KT_B2_MAX_TOKENS` (B2 UVA expert path, rejected in E30, removed at T3.16j — the registry refuses them by name with that message), `SGLANG_OPT_USE_MULTI_STREAM_OVERLAP=0` (the Bug A workaround once passed by hand through `EXTRA_DOCKER_ENV` on every DSpark launch; since C4, overlay `5b531732`, the overlay's `arg_groups/dspark_overlap_gate.py` forces the overlap off itself when DSpark runs on SM120 and refuses an explicit `=1`, so no launcher line or registry knob remains — verified at T3.24b; a stock SGLang env, not a recipe knob), and the `${VAR:-default}` launcher lines themselves (T3.19e). A log that carries any of them was produced before the corresponding commit; the `resolved:` line of the time is still the configuration that ran.
-
-## Retired workarounds (what an old evidence README or launch log may still show)
-
-Closed at T3.24e (2026-10-10, ledger G6). Each line names the workaround, when it was needed, and what replaced it; none is a launch option under the `qualified` profile any more.
-
-| Workaround | Needed | Retired by |
-|---|---|---|
-| `KT_B2_UVA_EXPERTS` / `KT_B2_MAX_TOKENS` (GPUs computing a slice of the CPU experts out of host RAM over UVA) | E30 prototype, 2026-09-24 | E30 verdict (rejected) and T3.16j removal (overlay `b6c76738`); the registry refuses both knobs by name |
-| `SGLANG_OPT_USE_MULTI_STREAM_OVERLAP=0` through `EXTRA_DOCKER_ENV` on every DSpark launch (Bug A) | E23 rounds, 2026-09-22/23 | C4 (overlay `5b531732`): `arg_groups/dspark_overlap_gate.py` forces the overlap off itself on SM120 and refuses an explicit `=1`; speculation is off in the qualified profile anyway |
-| `KT_NAN_PROBE_MIN_TOKENS=1` as a container-env knob (per-forward NaN probe) | E24 qualification serves, 2026-10-08/09 | C10 (overlay `682fc6a0`): `KT_REJECT_NAN_ROWS=1` aborts the one request with a non-finite logits row; the probe is a `diagnostic-env` knob, developer-only (T3.24b) |
-| Bind-mounting a kt-kernel patch into the container with `EXTRA_DOCKER_ARGS` before the image was rebuilt | Bug C fix, 2026-09-23 (patch 0001) | `config/Dockerfile.dsv41-kt` applies `config/kt-kernel-patches/0001`–`0003` at build; `EXTRA_DOCKER_ARGS` is developer-only (T3.24b); PROVENANCE lists the three patches and the image id |
-| `ALLOW_UNTESTED_FIT=1` to launch a placement the guards refuse (every ladder rung was first served this way) | E33/E34 ladder, T3.29 re-qualification | the qualified rungs are registry-declared fit rules (`guards()`: 219 / 8192 at 64K × 4, 262K × 4 with the lever, 512K / 1M × 1 at 0.962; 226 / 4096 as the single-slot fallback); the bypass is developer-only |
-| `KT_ALLOW_UNSAFE_DEFERRAL=1` (D ≥ 5) | T3.15 / E21 deferral ladder | D=4 is the qualified value (D ≥ 5 fails the NLL gate); the bypass is developer-only |
-| `CHUNKED_PREFILL_SIZE=4096` with 226 GPU experts as the default | 2026-09-24 → 2026-10-08 | T3.28 / E34d-ii: 219 / 8192 default; 226 / 4096 stays as the measured single-slot fallback the guards accept |
-| `${VAR:-default}` lines in `serve-hybrid.sh` and ad-hoc env vars on the command line | until T3.19e / T3.24a | `scripts/serve_config.py` registry + `config/profiles/qualified.env`; an env override is recorded in the `resolved:` line and the manifest as `overrides=[…]` |
-
-## Server exits with `torch.OutOfMemoryError` inside `input_logprob_processor._forward_by_chunk` on a `return_logprob` request
-
-**Seen** twice in E29 (2026-09-24) at `KT_NUM_GPU_EXPERTS=230` / `CHUNKED_PREFILL_SIZE=2048` / `MEM_FRACTION_STATIC=0.975`, once after the 4 × 30K stress run and once on a fresh server; never at the 226 default. The log shows an allocation of 1,059,061,760 bytes (= 2048 × 129,280 vocab × fp32) plus a 530 MB bf16 copy with 0.3–0.8 GB free, then `Scheduler hit an exception` → `kill_process_tree` — the **server** exits; the client sees a dropped connection, not a 4xx/5xx.
-
-Why: SGLang scores input logprobs (what `scripts/nll-score.py` and any `logprob`-requesting client trigger) by running the LM head over `SGLANG_LOGPROB_CHUNK_SIZE` prompt tokens at a time and keeping the full-vocab fp32 logits for the chunk. At the default 2048 that is the largest single tensor the served hybrid ever allocates — larger than anything the 4 × 30K decode worst case produces — so a config that passes `stress-kv-full.py` can still die here.
-
-Fix: `serve-hybrid.sh` now sets `SGLANG_LOGPROB_CHUNK_SIZE=512` by default (overlay `srt/environ.py`, used by `srt/layers/logprob_processor.py`). E29 G measured it bit-identical to 2048 on all 4,795 NLL tokens (Δ 0.0) with no material end-to-end change (fresh 25.3 s vs 28.9 s; warm 10.6 s vs 7.3 s). If it still fires, the config has no headroom: lower `KT_NUM_GPU_EXPERTS` (226 → 222) rather than the chunk. The fit gate for any placement/chunk change is `stress-kv-full.py` **then** `nll-score.py` on the same server, in that order.
-
-## `KTContractError: layer N: …` at weight load, graph capture, or the first forward
-
-**Since** 2026-09-24 (T3.16d, overlay `b93cb915`). `sglang/srt/layers/moe/kt_contract.py` is the written-down SGLang→kt-kernel contract; it raises instead of letting kt's pinned staging buffers cast silently or letting a mis-sized TP group return zeros for the CPU tier. Two entry points, both metadata-only (no device sync, so they run under CUDA-graph capture):
-
-- `check_moe_topology` — once per MoE layer at the end of `process_weights_after_loading`. Messages and what they mean:
-  - `moe_ep_size=N: the contiguous GPU/CPU expert split …` — expert parallelism was enabled (`--ep-size > 1`). The hybrid assumes every rank sees every expert index; run TP only.
-  - `MoE TP group (rank a/b) differs from the model TP group (rank c/d)` — `--moe-tp-size`/dense-TP overrides split the MoE differently from attention. Ranks ≠ 0 return zeros for the CPU tier and rely on the TP all-reduce to fill them in; that only holds when the two groups coincide.
-  - `kt wrapper present=… on tp_rank=…; exactly rank 0 …` — the CPU tier was built on a rank other than 0, or not built on rank 0. This is the rank-0 ownership invariant (review C9); until T3.22 lands a rank-balanced design, any other topology is unsupported.
-  - `num_gpu_experts=N must be in [0, 384)` — `KT_NUM_GPU_EXPERTS` ≥ the model's expert count (no CPU tier left) or negative. Use `serve-hybrid.sh`, which already caps it at the qualified 226.
-  - `max_deferred_experts_per_token=D must be in [0, top_k=6)` — `KT_MAX_DEFERRED ≥ 6` would defer every routed expert. `serve-hybrid.sh` refuses ≥ 5 first; this is the backstop if it is bypassed.
-  - `KT_B2_UVA_EXPERTS=n must be in (0, num_cpu)` / `… needs the streamed-prefill export path` — B2 (off by default, rejected in E30) was enabled with a subset larger than the CPU tier, or without the streamer it aliases. Set `KT_B2_UVA_EXPERTS=0`.
-- `check_moe_boundary` — at the top of every `apply`, every rank. Messages:
-  - `hidden_states (…) must be [tokens, 5120]` / `empty forward (0 tokens)` — a caller flattened or batched the hidden states differently from the fused-MoE convention, or an empty batch reached the MoE. Neither has happened on the recipe launch; if it does, the traceback names the forward mode (decode graph, verify graph, streamed prefill) that produced it.
-  - `topk_ids (…) must be [tokens, 6]` / `topk_weights (…)` — router output width ≠ `top_k`, usually a speculative-verify batch whose row count was not rescaled (E23 R1 territory).
-  - `topk_ids dtype … must be int32 or int64` / `topk_weights dtype … must be floating point` / `hidden_states dtype … must be bfloat16` — kt-kernel's `input_tensor_cpu` is hardcoded bf16, ids long, weights fp32; anything else would be converted per step by `copy_` with no log line. If you changed `--dtype`, the hybrid does not support it.
-  - `… is not contiguous` — a sliced or transposed view reached the boundary; the non-blocking pinned copy would read the wrong bytes. Call `.contiguous()` at the producer, not here.
-  - `… on cuda:1 but hidden_states on cuda:0` — mixed devices in one rank's forward; a TP-placement bug upstream of the MoE.
-
-Verify the contract itself without a GPU: `bash scripts/tests/run-kt-contract-tests.sh` (14 tests, each flips one value from the qualified config). Served on the recipe defaults the contract has never fired; the T3.16d gate showed C1 39.63 wall vs 39.86 control and a bit-identical NLL, so it costs nothing to leave on.
-
-## GPU0 reads 100 % utilisation, P0, ~94 W with no model loaded (and it keeps coming back)
-
-Seen after every server crash that ends in a device-side assert (the NaN entries above). `journalctl -k | grep Xid` shows one `NVRM: Xid (PCI:0000:01:00): 43` (GPU0) and one for `c1:00` (GPU1) per crash — 43 is "GPU stopped processing, user-level fault". GPU1 recovers to P8; GPU0 is left with a faulted channel the driver still samples as busy: `nvidia-smi` shows 100 % utilisation, 2 MiB used, P0, SM clock 2,325 MHz, ~94 W, and `--query-compute-apps` lists nothing. It is a phantom for throughput — a fresh context on GPU0 measured 305 TFLOP/s bf16 GEMM and 1,365 GiB/s D2D against 308 / 1,367 on GPU1 — but the clocks stay pinned (≈ 68 W wasted at idle) and nvtop/nvidia-smi are useless until it clears. It "happens more often" exactly as often as the server asserts.
-
-Clear it (no model running):
-
-```
-sudo nvidia-smi --gpu-reset -i 0
-nvidia-smi --query-gpu=index,utilization.gpu,power.draw,pstate --format=csv   # expect 0 %, ~25 W, P8
-```
-
-The reset is refused with "GPU is in use" if any process holds `/dev/nvidia0`; today that is only the display kiosk (`cage` opens both `/dev/nvidia0` and `/dev/nvidia1` even though Chrome runs with `--disable-gpu` on `renderD129` = GPU1). Stop the kiosk, reset, restart it; a dedicated small display GPU removes the dependency. Creating a new CUDA context does **not** clear it (tested 2026-09-22). The real fix is upstream of this entry: zero NaN crashes (E24).
-
-## `Using default W8A8 Block FP8 kernel config. Performance might be sub-optimal!` (and the server is slow, not broken)
-
-Not a crash — one WARNING line per dense shape at startup, easy to miss, and worth ~2× of the decode step (E20). SGLang's Triton block-FP8 GEMM looks for `kernels/ops/quantization/configs/N=…,K=…,device_name=NVIDIA_RTX_PRO_6000_Blackwell_Max-Q_Workstation_Edition,dtype=fp8_w8a8,block_shape=[32, 32].json`. Upstream ships those files only for H200 (and for `[128, 128]` on H100/B200). Without one, the default config runs the seven V4.1-Flash dense shapes at 60–80 GB/s on a 1,600 GB/s card: 40 ms of a 70 ms bs=1 step (T3.6d3 profile).
-
-Fix: `kernels/e20/tune_w8a8_block32.py` (run inside the container, see its docstring) writes the seven JSONs; copy them into the overlay's `python/sglang/kernels/ops/quantization/configs/` (bind-mounted, so no image rebuild) and make sure the overlay carries the `is_sm120` gate lift in `fp8_kernel.py::w8a8_block_fp8_matmul_triton` — the tuned configs use `SPLIT_K`/`SWAP_AB`, which stock SGLang only honours on SM90. Check the fix took: the warning disappears and `Using configuration from … for W8A8 Block FP8 kernel.` appears for each shape. If you change `--tp`, the shapes change (N is sharded) and the files must be re-tuned; the warning tells you the exact missing shape.
-
-## The same prompt at temperature 0 gives a different answer on the next run
-
-Check `fused_finalize=0 sort_decode_topk=1` in the resolved line. Run `python3 scripts/greedy-drift.py --output /tmp/drift.json` with the same prompt, cache state and concurrency. If using adaptive DSpark, repeat on `PROFILE=qualified` to isolate the recipe change. That comparison changes both verification and expert placement.
-
-The 2026-10-11 drafts-off tests in `evidence/t315c/default-flip/` reproduced identical greedy answers after fixing two run-dependent GPU reduction orders (T3.15b / E38): FlashInfer fused-MoE finalize and indexer top-k order past 512 tokens. Patches 0053 / 0054 set `SGLANG_FLASHINFER_MOE_FUSED_FINALIZE=0` and `SGLANG_DSV41_SORT_DECODE_TOPK=1`. Those results do not guarantee identical answers across profiles. To reproduce the earlier settings:
-
-```bash
-PROFILE=qualified SGLANG_FLASHINFER_MOE_FUSED_FINALIZE=1 SGLANG_DSV41_SORT_DECODE_TOPK=0 bash scripts/serve-hybrid.sh
-```
-
-Measured cost 0 (C1 61.0 / 58.1 / 57.5, C4 123.5 / 121.9 / 121.1 over three serves, prefill in band); the corpus NLL moves by −0.0003 nats/token vs the pre-flip anchor because the unfused finalize is a different reduction, not a worse one, and it is bit-stable across serves. One residual stays (T3.15e): past roughly 14K prompt tokens `greedy-drift.py` can print `identical=True … bitwise=False` on a minority of repeats — same tokens, logprobs differ from one decode step on. It is not the levers failing, and since 2026-10-11 it is not the DSV4 top-k kernel either: that kernel's tie-break by `atomicAdd` arrival order was real (`evidence/t315c/offline/`, upstream sgl-project/sglang #35257) and is fixed in patch 0055 (`evidence/t315d/`), but the residual survived the fix and the decode indexer logits replay bit-identically. The source is known since T3.15e (E42, `evidence/t315e/`): at that step one indexer layer's row holds an exact fp32 score tie at its #512 / #513 top-k boundary, and in production one TP rank resolves it the other way on a minority of repeats (the same row through the same kernel offline never flips). The bound is one tied KV position in one layer at one step: logprobs move by ≤ 0.05, the argmax never has. Diagnose a new residual with the opt-in recorder: `PROFILE=developer EXTRA_DOCKER_ARGS="-v $PWD/fp:/fp" SGLANG_DSV41_STEP_FINGERPRINT_DIR=/fp bash scripts/serve-hybrid.sh`, repeat the prompt, then `python3 scripts/fingerprint-diff.py fp` names the first differing (step, layer, stage). Host runtime since 2026-10-11: docker 29.9.0 / containerd v2.4.1 (an `apt upgrade` mid-serve restarts the container runtime and kills a running serve — the symptom is a clean `docker kill` in the launch log with no server error).
+Use a key on shared hosts, even on loopback. TP2's `BIND_ADDRESS` controls the published port, not Docker bridge peers reaching `0.0.0.0:30000` inside the container. Release profiles refuse non-loopback publication without a key. TP3 binds only to `127.0.0.1`. Use authenticated HTTPS for remote access.
 
 ## Thinking mode surprises
 
-**Send `reasoning_effort: "none"` to disable thinking on both recipes.** Omitting it turns thinking off on TP2 but selects effort 75 on TP3. Effort changes the prompt, not the output limit. Reasoning and the final answer share `max_tokens`.
+**Send a top-level `reasoning_effort` name.** Use `none` for off on either engine. For effort 50, send `high` to TP2 and `low` to TP3. The [OMP maps below](#using-the-server-from-a-coding-agent-omp-amp-any-openai-compatible-client) make that switch explicit.
 
 | Chat `reasoning_effort` | TP2 · SGLang | TP3 · Hyperflare |
 |---|---:|---:|
@@ -278,17 +39,21 @@ Measured cost 0 (C1 61.0 / 58.1 / 57.5, C4 123.5 / 121.9 / 121.1 over three serv
 | `xhigh` | 75 | 75 |
 | `max` | 100 | 100 |
 
-[E65](../evidence/e65/README.md) checked the chat input tokens against the Flash-1214 encoder. On TP2, `REASONING_EFFORT=high` sets the fallback for an unrecognized tier. It does not turn thinking on.
-
-Use a **top-level tier name**. TP2 accepts `0.75` but rejects `75` at the top level. TP3 does the reverse. On TP2, passing `75` inside `chat_template_kwargs` gave chat the right budget, but `/v1/tokenize` rendered 50 at the same token count. A brief answer can also end thinking before it streams any reasoning text.
+- **TP2 still off after changing `REASONING_EFFORT`:** this sets the fallback (`high` by default), not an on switch. A recognized request tier wins. `chat_template_kwargs.thinking: true` without a tier uses the fallback.
+- **Same token count, different behavior:** compare input IDs. TP2 accepted top-level `0.75` but rejected `75`; TP3 did the reverse. Nested numeric `chat_template_kwargs` values 25, 75 and 100 worked in TP2 chat but `/v1/tokenize` rendered 50 at the same length. See [E65's paired checks](../evidence/e65/checks.jsonl).
+- **No reasoning text:** check usage. A short TP2 reply can emit the closing delimiter (ID 128822) first: one reasoning token, no visible reasoning, correct answer in [two of 32 trials](../evidence/e65/delimiter.jsonl).
+- **Answer cut off:** reasoning and the answer share `max_tokens`. Effort changes the prompt, not that limit. On [four coding tasks](../evidence/e65/README.md), both engines passed 8/8 attempts at 50. Every miss at higher effort exhausted 16,384 tokens. Lower effort or leave more output room; this panel doesn't establish a universal best tier.
 
 ## Using the server from a coding agent (OMP, Amp, any OpenAI-compatible client)
 
-Both recipes use `http://127.0.0.1:8000/v1` and `dsv41-flash-hybrid`. Match the client window to the [running recipe](CONFIG.md#switch-between-two-and-three-gpus). At 262,144 tokens with 32,768 reserved for output, the entire encoded prompt must fit in 229,376 tokens.
+Match the client window to the running recipe. Reserving 32,768 output tokens in a 262,144-token window leaves **229,376** for the entire encoded prompt, including tools and history. TP3's 1,048,576-token single-request ceiling doesn't give four clients that much each: they share 1,114,112 cache tokens.
 
-For OMP (oh-my-pi), add this TP2 entry under `providers:` in `~/.omp/agent/models.yml`. If the server uses `API_KEY_FILE`, replace `auth: none` with `apiKey:` and the key value in your private config. The explicit model entry takes precedence over discovery.
+### OMP turns thinking on for `off` or changes effort after a switch
+
+In `~/.omp/agent/models.yml`, merge this TP2 provider under `providers:`. The explicit model overrides discovery. **`auth: none` is for an unkeyed local server only.** For a keyed server replace it with the provider's private `apiKey` setting (the token, not the path). Don't commit it.
 
 ```yaml
+providers:
   sglang-dsv41:
     baseUrl: http://127.0.0.1:8000/v1
     api: openai-completions
@@ -305,65 +70,215 @@ For OMP (oh-my-pi), add this TP2 entry under `providers:` in `~/.omp/agent/model
           maxTokensField: max_tokens
           supportsUsageInStreaming: true
           reasoningDisableMode: none-effort
-          reasoningEffortMap:
-            minimal: low
-            low: low
-            medium: high
-            high: xhigh
-            xhigh: max
+          reasoningEffortMap: {minimal: low, low: low, medium: high, high: xhigh, xhigh: max}
 ```
 
-For TP3, replace just `reasoningEffortMap` if you want `--thinking medium` to stay at 50. The TP2 map sends `high`, which means 75 on TP3.
+For TP3 replace only the map under `compat`:
 
 ```yaml
-          reasoningEffortMap:
-            minimal: low
-            low: low
-            medium: low
-            high: high
-            xhigh: max
+reasoningEffortMap: {minimal: low, low: low, medium: low, high: high, xhigh: max}
 ```
 
-With the matching map, `off / medium / high / xhigh` select **off / 50 / 75 / 100** on both servers. Keep `reasoningDisableMode: none-effort`: without it OMP 19.8.8 sent `minimal` for `off`, enabling thinking. `persistent` omitted the field, so the server defaults differed.
+With the matching map, `off / medium / high / xhigh` select **off / 50 / 75 / 100**. [OMP 19.8.8 wire captures](../evidence/e65/omp.jsonl) show why `none-effort` matters: otherwise `off` sent `minimal`, enabling thinking. `persistent` omitted the field. The TP2 map left in place on TP3 makes `medium` select 75.
 
-Run `omp --model sglang-dsv41/dsv41-flash-hybrid --thinking medium`. For client timings, use `omp bench sglang-dsv41/dsv41-flash-hybrid --detailed --par 4`. Use the [recipe benchmarks](BENCHMARKS.md) for comparisons tied to a launch manifest.
+Try `omp --model sglang-dsv41/dsv41-flash-hybrid --thinking medium`. For client timing use `omp bench sglang-dsv41/dsv41-flash-hybrid --detailed --par 4`; use [recipe benchmarks](BENCHMARKS.md) for manifest-backed comparisons.
 
-Amp — a Custom URL model-provider connection (`chat-completions` format) gives a thread the served model with per-thread usage (input / output / cached tokens), tool calls and timings visible in the thread, which is why T3.35 runs through Amp. Two things the OMP route does not need: **Amp's servers make the request, so `127.0.0.1:8000` is not reachable** — expose the port over HTTPS first (`tailscale funnel 8000` on this box, or any tunnel) and launch the serve with an API key the tunnel's callers must present; and the mapping names a canonical Amp model that the custom endpoint stands in for, e.g. `openai/gpt-5.6 -> dsv41-flash-hybrid` (the thread selects that canonical model; the connection rewrites the id). The key is the `API_KEY_FILE` knob (T3.35): `API_KEY_FILE=~/.config/dsv41/api-key CONTEXT_LENGTH=262144 bash scripts/serve-hybrid.sh` passes the file's content as `--api-key`; the manifest and the `resolved:` line record the path only, `--print` redacts the flag. Export the same `API_KEY_FILE` in the shell that runs the evidence scripts — every one of them (and `release-smoke.sh`) sends `Authorization: Bearer` through `openai_client.auth_headers()`; SGLang exempts only `/health*` and `/metrics`, so a bare `curl /v1/models` returning 401 on a keyed serve is the expected shape, not a fault.
+### Amp can't reach the model
 
-What the T3.35 run itself taught (2026-10-10, `evidence/t335/`):
+Amp's servers call the Custom URL, even with a local runner. Loopback won't work. Use a trusted HTTPS proxy to the keyed server and expose only the routes needed. Check external DNS and TLS first: in [T3.35](../evidence/t335/README.md), Tailscale Funnel DNS took about 14 minutes and the first HTTPS request triggered certificate issuance. Respect certificate rate limits and remove temporary exposure afterwards.
 
-- **A coding agent's fixed completion ceiling shrinks the usable context.** Amp sends `max_completion_tokens: 128000` on every turn; stock SGLang rejects any request whose prompt + that ceiling exceeds `--context-length`, so a 262,144-token serve returned HTTP 400 (`Requested token count exceeds the model's maximum context length`) for every thread past 134,144 input tokens — one of the four concurrent review threads never produced a turn, another was force-compacted by the harness at 140K. Since overlay patch 0051 the launcher sets `SGLANG_DSV41_CLAMP_MAX_NEW_TOKENS=1`: the tokenizer manager clamps `max_new_tokens` to the remaining room (the same bound the scheduler applies anyway) and logs `max_new_tokens 128000 clamped to …`; prompts at or over the context length are still refused. Set it to `0` for the stock 400. The clamp only moves the wall: on the re-run one thread grew to 262,282 input tokens without the harness compacting and then hit the genuine over-length 400, from which no turn (including compaction) can recover — make sure the provider mapping declares the real window and keep review briefs bounded. Do not reach for `--allow-auto-truncate`, which also silently truncates over-length *prompts*.
-- **Funnel takes minutes to become reachable, not seconds.** After `tailscale funnel --bg 8000` the public `https://<host>.<tailnet>.ts.net` needed ~14 min for its A record to resolve from outside; the Let's Encrypt cert is only requested on first HTTPS hit and can hit the per-domain rate limit (wait, then `tailscale funnel reset` and re-add). `tailscale serve status` shows the mapping; `curl -sS https://<host>.<tailnet>.ts.net/health` from the box proves the whole path. Tear down afterwards: `tailscale funnel --https=443 off`.
-- **Amp's key goes in through the CLI, not the settings tool:** `amp config model-providers edit-router <connection-id> --api-key-file ~/.config/dsv41/api-key`; `amp config model-providers test <id>` must return 200 before any thread is started. A connection's extra headers cannot carry `Authorization`.
-- **Throughput and cost of a review turn.** C1 (one thread, 80 requests, context 66K → 152K with one compaction): prefix-cache hit 92 % (6.06 M cached vs 0.51 M new prompt tokens), decode median 55.8 tok/s (p10 51.4, p90 58.5), ~118K output tokens incl. reasoning, 43 min wall of which ~35 min was decode — the review is decode-bound, so a long turn is ~1,500 tokens of visible + hidden reasoning. C4 (four threads at once, 198 requests, 187 × 200 / 11 × 400): cache hit 89 %, aggregate decode 85 tok/s at 2 running, 107 at 3, 124 at 4 (31 tok/s per thread at 4), TTFB median 9 s / p90 15 s, 70 min wall; GPUs at 193–205 W busy-median, 85 °C max, no thermal throttling. A full-repository review therefore costs about one GPU-hour either way; four at once is ~2.2× the throughput of one.
-- **Cancelling in the client frees the slot only if the client closes the HTTP connection.** Measured 2026-10-11 (T3.44, `evidence/t344/`): four concurrent streaming requests with ~38.7K-token prompts and `max_tokens 2048`; client 0 closed its socket after 40 streamed tokens and the scheduler's `#running-req` went 4 → 3 on the next decode batch (0.2 s), stayed 3 while the other three ran to `finish_reason: length`, with no abort line in the log (stock SGLang: the streaming response's background task calls `abort_request` ~2 s after the connection ends; non-streaming requests are polled for disconnect). So an interrupted agent holds a quarter of the server only when its harness keeps the connection open after "stop" — a client that merely stops reading the stream, or cancels at the next turn boundary, keeps the slot busy until `max_tokens` (32K for OMP, 128K-clamped for Amp). Re-check with `python3 scripts/verify-disconnect-abort.py --output <dir>/disconnect.json` (needs a running 4-slot serve; exit 1 if the slot is not freed within 10 s).
+T3.35 used a `chat-completions` provider mapping `deepseek/deepseek-v4.1-flash` to `dsv41-flash-hybrid`. Set the router credential, not an extra `Authorization` header. The CLI at the time used `amp config model-providers edit-router <id> --api-key-file "$API_KEY_FILE"` and `amp config model-providers test <id>`. Check for HTTP 200, then select the mapped model in the thread.
 
-## Prefill runs at ~200 W per GPU and the 262K×4 stress takes 320 s instead of 260 s (T3.10, `evidence/t310/`)
+### TP2 returns HTTP 400 around 134K input tokens
 
-The weight loader reads all 48 shards (475 GiB) through the page cache. After the load, ~73 GiB of those pages (the dense/attention/MoE tensors that now live in VRAM and are never read again) stay cached and pin the Engram tables to ~10 GiB of page cache, so every first-touched token pays a 4 KiB NVMe read. Check with `fincore` on the shard files (needs `util-linux`): a healthy server shows the Engram-bearing shards cached and the rest at 0. `wait-ready.py` drops the stale shard pages with `posix_fadvise(DONTNEED)` as soon as `/health` answers and prints `dropped … non-Engram shards`; pass `--keep-shard-cache` to opt out. Real text touches about one 264 B row per 4 KiB page (~190 KiB of page cache per first-touched token); the 262K×4 smoke touches 75.6 GiB and gets 38 % LRU hits at 16 GiB of free cache, 55 % at 86 GiB. The drop took prefill 16K from 3,311 to 4,248 tok/s and the stress from 320 to 257 s (`evidence/t310/default-wait-ready/`). Cold vs warm Engram costs a flat +1.7–3.1 s per request regardless of prompt length (`bench-engram-warmth.py`).
+Amp requested `max_completion_tokens: 128000` in T3.35. Stock SGLang subtracted that from 262,144, leaving 134,144 input tokens. Patch 0051 (`SGLANG_DSV41_CLAMP_MAX_NEW_TOKENS=1`) logs `max_new_tokens 128000 clamped to …` and shortens **only the output allowance**. `0` restores the stock refusal.
 
-## The first long request after a serve takes ~20 s longer than the second
+Compact early. A prompt at or above the window still fails; at 262,282 tokens even the compaction call failed. Bound tool output and shorten the history outside the model if already over. Avoid `--allow-auto-truncate`: it can silently cut the prompt.
 
-Not Engram: the overlay logs `Triton kernel '_hc_mix_reduce_sinkhorn_kernel' took 13.8 s to compile` plus a lazy "dedicated runner for 165 experts" and about twelve kernel device-loads during the first prefill, all on the container's ephemeral `/root/.cache/sglang` (Triton, nvrtc, DeepGEMM, FlashInfer autotune, inductor). Two fixes ship by default: `serve-hybrid.sh` mounts `KERNEL_CACHE_DIR` (default `~/.cache/dsv41-recipe/kernel-cache`) on `/root/.cache/sglang`, so the second serve starts warm (`KERNEL_CACHE_DIR=` disables the mount), and `wait-ready.py` sends one synthetic chunk+1,000-token prefill after the shard drop (`primed: 9,192-token prefill … ttft=…`; `--no-prime` to skip). The container writes the cache as root; clear it with `docker run --rm -v ~/.cache/dsv41-recipe/kernel-cache:/c alpine sh -c 'rm -rf /c/*'`. Measured: prime TTFT 22.3 s on an empty cache (the compile lands inside it), 7.3 s on a warm one; the warm-cache serve also reached ready in 3m36 instead of 5m04 (capture/warmup JIT) and its ready probe answered in 0.23 s instead of 13.9 s; the first user request afterwards costs the cold-Engram delta only — 7.8 s for a 16K real-text prompt instead of 23.8–25.1 s (`evidence/t310/prime-serve-{a,b}/`). New prompt lengths can still device-load a `_w8a8_block_fp8_matmul` tile config (sub-second, logged as a warning, no OOM observed at 0.16 GiB free).
+## Launch failures
 
-## Weight load is slow
+For `FAIL config: …`, preview with `scripts/serve-hybrid.sh tp2 --print` or `scripts/serve-hybrid.sh tp3 --print`. Inspect `profile=` and `overrides=[…]` on TP2. The [registry](../scripts/serve_config.py) checks settings before Docker starts; a preview doesn't prove they fit.
 
-475 GiB from NVMe at ~14 GB/s is at least 33 s of pure I/O; the engine's dequant and layout passes dominate, and the Engram host-table copy adds a pass over 189 GiB. Ten to thirty minutes is normal on the 4-GPU profile. `wait-ready.py` defaults to a one-hour timeout.
+| Symptom | Cause and fix |
+|---|---|
+| `unknown knob(s)` or `expected int` | Check spelling, type and exported variables. Environment overrides the TP2 profile. Declare new settings in the registry, not the shell launcher. For obsolete names see [retired workarounds](#retired-workarounds-what-an-old-evidence-readme-or-launch-log-may-still-show). |
+| `PROFILE=qualified refuses it` or `PROFILE=adaptive refuses it` | Remove non-default diagnostics, guard bypasses and `EXTRA_*` from the environment and profile. For isolated tests use `PROFILE=developer`, which starts with drafts off and enables no bypass by itself. |
+| `adaptive DSpark requires …` | Keep the 204 GPU / 180 CPU expert map, five drafts, [compact table](../evidence/e61/compact.json), graph sizes and 262K × 4 allocation together. Patches 0065–0066 fix [cross-request state](../evidence/e61/README.md#e61d-compact-verification-needs-per-request-boundaries). To [roll back](CONFIG.md#adaptive-tp2-and-rollback), clear overrides and `unset PROFILE`. Don't set `DSPARK=0` inside `adaptive`. |
+| `tp3 does not accept …` or wrong export | Use a clean shell. Remove `PROFILE`, `KT_*`, `DSPARK` and TP2 sizing overrides; TP3 needs GPUs `0,1,2`. `TP3_MTP` selects a separately installed build, not a TP2 profile. Never edit a hard-linked export in place. |
+| `adaptive MTP-5 needs 96955 MiB free` | Check **each** GPU with `nvidia-smi`. Free the cards or use the TP3 target-only build. The predictor stays resident even when not drafting. [E64](../evidence/e64/README.md) had only 265 MiB left on the tightest card at four full windows. |
+| `checkpoint does not fit` in `preflight.sh` | This tests the legacy resident layout, short about 112 GiB on two cards even with host Engram. Use [the hybrid](CONFIG.md), not `ALLOW_UNQUALIFIED=1`. E5's predicted ~140 GiB/card weight-load OOM was [a projection](FEASIBILITY.md), not a measured crash. |
+| `download-model.sh` refuses to start | The legacy downloader needs `hf` and about 500 GiB at `MODEL_DIR` including existing data. Vision, drafts and text span all 48 shards. For TP2 use the [Hub repository directory and matching snapshot](CONFIG.md#using-a-cached-checkpoint), not `snapshots/` itself. |
 
-## `download-model.sh` refuses to start
+## TP2 runs out of VRAM
 
-It needs ~500 GiB free at `MODEL_DIR`. On this host nvme0 has 1.7 TB free; make sure `MODEL_DIR` is on it and not on a smaller volume. The checkpoint interleaves vision, DSpark and text tensors across all 48 shards, so a partial download cannot save space.
+**Check the [context settings](CONFIG.md#settings-you-can-change) first.** On `qualified`, 262K × 4 needs 219 GPU experts, chunk 8192 and `SGLANG_DSV41_EXPANDABLE_SEGMENTS_AFTER_CAPTURE=1`. Without it the third chunk failed. Don't enable expandable segments globally before capture: that broke custom all-reduce. For 512K or 1M use one slot and `MEM_FRACTION_STATIC=0.962`; at 0.96 the 512K pool capped at 505,856. Look for `WARNING: KV pool capped`. Above 1,048,576 there is no override.
 
-## `FAIL evidence manifest: …` from a benchmark script, or `ci.sh` says a stamped file does not match its `manifest.json`
+- **`Triton kernel … device-loaded after serving started`** means a new shape loaded below about 1 GiB free, not an OOM. Keep the GPUs exclusive. The [1214 default](../evidence/e72/README.md#tp2-freeze) completed near-full stress with only 78 / 143 MiB left. E28's old 0.5 GB warning threshold and 226 → 222 expert fallback applied to 4 × 30K, not this placement.
+- **Dropped connection plus `torch.OutOfMemoryError` in `input_logprob_processor._forward_by_chunk`:** the scheduler kills the server, not just the request. E29 failed even fresh at 230 experts / chunk 2048 / fraction 0.975. Scoring 2,048 × 129,280 fp32 logits needed 1.06 GB plus a 530 MB bf16 copy. Restore `SGLANG_LOGPROB_CHUNK_SIZE=512` (bit-identical on 4,795 scores). If still short, restore the qualified placement rather than shrinking the scoring chunk again.
 
-Since T3.19f every `bench-decode.py` / `bench-prefill.py` / `nll-score.py` / `verify-batch-consistency.py` / `stress-kv-full.py` run stamps its output with the hash of the manifest the launcher wrote for the running serve (`MANIFEST_DIR/current.json`, default `~/.cache/dsv41-recipe/manifests/`).
+After changing placement or chunk size, test a quiet server with `scripts/stress-kv-full.py` at the intended concurrency and prompt size, **then** `scripts/nll-score.py` on that same server. Read `min free` per GPU. Stress alone misses the logits allocation. The [full smoke](../scripts/release-smoke.sh) targets context minus 2,048 tokens per slot and scores the corpus.
 
-- *no manifest at …*: the server was not started through `scripts/serve-hybrid.sh` (or `MANIFEST_DIR` differs). Serve through the launcher, point `EVIDENCE_MANIFEST=<path>` at the right file, or set `EVIDENCE_MANIFEST=none` to record an unmanifested run on purpose (the JSON then says so).
-- *describes container X but … is now a different container*: `current.json` is from an earlier serve and the container was restarted by hand. Serve through the launcher again, or `EVIDENCE_MANIFEST_ALLOW_STALE=1` if you really mean this manifest (the stamp records `allowed_stale`).
-- *… is a different manifest; one evidence directory holds one serve*: you are writing a second serve's results into a directory that already has a `manifest.json`. Use a new directory per serve.
-- *content hash does not match its body*: the manifest or the sibling copy was edited after writing. The redaction `sed` over an evidence dir is safe only because the manifest never contains what it rewrites (it stores `$HOME` as `~`, no bridge IPs); a mismatch means a real edit — re-run rather than patching the hash.
-- `python3 scripts/evidence_manifest.py show` prints the current manifest; `verify PATH` recomputes the hash; `check-evidence evidence/` is what CI runs.
+## Huge pages and background compaction
 
-## `ci.sh` reports "possible identifier or secret"
+`HugePages_Total: 0` is normal. Qualified TP2 shares about 136 GiB of CPU expert weights and reads Engram from files. The separate four-card host-table experiment requests transparent huge pages. Neither consumes a static HugeTLB pool; reserving 160 GiB would leave only 87 GiB for ordinary allocations here.
 
-The scan catches home paths, LAN addresses, GPU UUIDs, PCI bus IDs and token-shaped strings in tracked files. Scrub the file (replace with placeholders) rather than whitelisting it; evidence JSON is meant to be publishable.
+If updates slow despite free RAM, compare `kcompactd0` CPU time with gaps at the [same reply positions](../evidence/e60/README.md#e60f3-identical-replies-slowed-during-compaction). Flat `compact_stall` rules out new **direct** stalls, not background compaction. Serial loading didn't eliminate the penalty. Keep normal cleanup; avoid global cache drops, restarts to find a quiet run and [unverified memory tuning](../plan/RESEARCH.md#which-memory-controls-reach-tp2).
+
+## Slow loading, prefill or decode
+
+Launch with `scripts/serve-hybrid.sh tp2 --wait` or `scripts/serve-hybrid.sh tp3 --wait`. If you omitted `--wait`, run `python3 scripts/wait-ready.py --strict` in the same environment instead. Add `--recipe tp3` for TP3.
+
+TP2 checks a reply, requests eviction of the 46 ordinary shards without touching Engram and primes a full chunk plus a tail. Only non-strict checks allow `--keep-shard-cache` and `--no-prime`. TP3 checks a short stream without the long prime.
+
+| TP2 symptom | What to check and change |
+|---|---|
+| Weight progress finished but startup hasn't | Copies and conversion can outlast iteration. Keep `SERIAL_SHARD_LOAD=1` (serial opens, parallel copies). [E72a](../evidence/e72/README.md#e72a-time-outstanding-work-not-just-the-progress-bar) saved 59–75 s with packed Engram. The old 10–30 min estimate included a separate four-card 189 GiB host-table copy. Readiness times out after an hour by default. |
+| First long prompt costs ~20 s extra | Look for `_hc_mix_reduce_sinkhorn_kernel` compiling for ~14 s and a lazy expert runner. Check `primed:` and the persistent `KERNEL_CACHE_DIR` mount (`~/.cache/dsv41-recipe/kernel-cache`, root-written; empty disables it). [T3.10](../evidence/t310/README.md) measured 16K first use at 7.8 instead of 24–25 s. Cold Engram alone cost 1.7–3.1 s. |
+| Prefill near 200 W/card, 262K × 4 takes 320 s | Check `fincore` and `dropped … non-Engram shards`. In T3.10, 73 GiB of stale pages limited Engram to ~10 GiB. Real text touched ~190 KiB of pages per fresh token. Targeted `DONTNEED` brought stress down to 257 s and 16K prefill from 3,311 to 4,248 tok/s. |
+| `Using default W8A8 Block FP8 kernel config` | Missing device/shape JSON cost 40 ms of a 70 ms step in E20. Restore overlay 0004's seven `[32,32]` configs and SM120 `SPLIT_K`/`SWAP_AB` support. After changing TP, [retune](../kernels/e20/tune_w8a8_block32.py) in the container for the new sharded shapes. Expect `Using configuration from …` per shape. |
+| C3 slower than C2 | A derived `[1,2,4]` capture list pads three rows to four. Restore `CUDA_GRAPH_BS="1 2 3 4"` (`--cuda-graph-bs-decode`); confirm `bs=[1, 2, 3, 4]` in capture logs. E26 C3 rose from 38.3 to 49.0 summed tok/s. Recheck every width for [row corruption](#check-every-batch-row). |
+| Raising `KT_CPUINFER` leaves GPUs idle | Workers beyond physical cores compete with launch threads on SMT siblings. On the 9955WX, 24 workers lost 12%; 30 fell to 4.9 tok/s. Keep 16, `HOST_THREAD_CPUS=auto` and SMT on. Don't overlap worker CPUs with scheduler, Python, NCCL or Engram threads. |
+| `kt-cpu-per-step.sh` always reports 16 busy threads | Workers spin for 50 ms between jobs. CPU time counts waiting. Sample socket traffic with `python3 scripts/hsmp-clocks.py --watch 1 --n 45 --json out.json` during decode. E26 measured 98 GB/s against the then 125 GB/s two-CCD ceiling; socket totals don't isolate the experts. |
+
+## Wrong answers and failed requests
+
+### Same prompt, different greedy answers on TP2
+
+Check `fused_finalize=0 sort_decode_topk=1` in `resolved:`. FlashInfer fused finalize and indexer order past 512 tokens made GPU reductions vary. Keep `SGLANG_FLASHINFER_MOE_FUSED_FINALIZE=0` and `SGLANG_DSV41_SORT_DECODE_TOPK=1` (0053–0054). [The drafts-off comparison](../evidence/t315c/README.md) found no measurable throughput cost and −0.0003 nats/token.
+
+Repeat `python3 scripts/greedy-drift.py --output drift.json` on an idle server; it flushes the prefix cache. Hold the prompt, concurrency and profile fixed. Switching from `adaptive` to `qualified` changes placement as well as verification, so don't require identical answers across profiles.
+
+`identical=True … bitwise=False` can mean **logprobs only**. [E42](../evidence/t315e/README.md) found an exact fp32 tie at positions 512/513 in layer 36's ranking after a 14,775-token prompt. One rank sometimes chose differently in service despite identical logits, patch 0055 and zero flips in 12,800 offline replays. Logprobs moved by ≤0.051; the argmax never changed. The production trigger remains unknown. For a new case, bind-mount a private dump directory under `PROFILE=developer`, set `SGLANG_DSV41_STEP_FINGERPRINT_DIR` to its container path and run `scripts/fingerprint-diff.py` on the host directory. Don't benchmark with recording on.
+
+### `NGRAM=1` passes NLL but adds a seventh column to a six-column table
+
+**Leave `NGRAM=0`.** [E43](../evidence/t39hb/README.md) found a 20.5-nat gap at token 20 and eight review flips above 0.5 nats versus one with drafts off. A warm corpus hid the rejected-row defect. Teacher forcing never rejects a draft, self-comparison can reproduce the same wrong token, and needles only check for the answer.
+
+Before timing a speculative path, compare all four cold prompts against drafts off with `scripts/spec-consistency.py --flush-cache --output consistency.json`. Eager target reproduced the failure; overlap was off, KT reproducible, the offline C128 ring cleared and online C128 off. Suspects remain rejected c4 indexer writes, paged SWA and accepted `seq_lens`. No fix shipped: even with copy gains, review lost 26% and C4 lost 63%.
+
+### HTTP 500 `NonFiniteLogits` or a sampling assert
+
+On TP2, `KT_REJECT_NAN_ROWS=1` aborts only the NaN/+Inf row (500 or streamed error). Other rows continue. Rewriting bad values protects the sampler; −Inf grammar masks stay intact. **Don't retry, force a token or disable rejection.** Save the request and both ranks' `[non-finite-logits] rid=… row=… mode=…` lines from `docker logs dsv41-kt`. Without that marker, inspect the tokenizer-manager traceback for another 500.
+
+In isolation only, launch with `PROFILE=developer KT_NAN_INJECT=row=1,bs=4,step=3,layer=20` and run `scripts/verify-nan-rejection.py --model dsv41-flash-hybrid`. [E24](../evidence/e24-nan/c10/README.md) expected one abort, three successes, then four clean requests and healthy service. Never inject during measurement.
+
+Older `probability tensor contains either inf, nan or element < 0` crashes often surfaced at the **next** sync in Engram. Save logs before removing the failed container. Check for [Xid 43](#hardware) before relaunching.
+
+| Reproducer | What distinguished it |
+|---|---|
+| E20: intermittent first mixed batch, both ranks | All 70 tuned GEMM checks were finite. Untouched `torch.empty` split pages could contain FP8 NaN bytes `0x7F`/`0xFF`. Zero-fill (0005) passed the reproducer. A Triton prefill comparison can isolate the SM120 kernel if it recurs. |
+| E21: first four-row decode at deferral D ≥ 5 | KT bug C explained the assert. Patched D=5 survived 61K tokens but failed quality: ΔNLL +0.00287 vs 0.002 limit, greedy drift after 9–39 characters in that test. D=6 lost 0.23 nats. Keep `KT_MAX_DEFERRED=4`. |
+| E22c: D=4, `#new-token: 1024` | The scheduler logged padded lengths after the forward. Only 4 × 166 = 664 real tokens ran, below the 1,024 streaming threshold. This was the CPU path. Twenty matching batches stayed clean. E24 attributed it to bug C, **not bisected**; ~3M patched decode tokens showed no recurrence. |
+
+For a soak, `PROFILE=developer KT_NAN_PROBE_MIN_TOKENS=1` distinguishes non-finite MoE inputs (attention/dense side) from bad outputs. It sees prefill and eager decode, **never captured replay**. `operation not permitted when stream is capturing` in `_nan_probe` means a host sync such as `.item()` ran during capture. Patch 0017 skips it; keep new probes capture-safe too.
+
+## TP2 graph and kernel errors
+
+Check the [overlay patch index](../patches/sglang/README.md#index) separately from the [KT image patches](../config/kt-kernel-patches/README.md). The overlay mounts at launch; KT changes require an image rebuild.
+
+| Startup failure | Cause and fix |
+|---|---|
+| `ImportError: libnvrtc.so.12` in `deep_gemm` | Even `--no-deps` let the `kt-kernel==0.7.0.post4` wheel overwrite CUDA 13 DeepGEMM and downgrade `sgl_kernel` to 0.3.21. Rebuild with [the Dockerfile](../config/Dockerfile.dsv41-kt) and `prune_wheel.py`. `kt_smoke.py` checks 0.4.6.post1, `fp8_fp4_paged_mqa_logits` and no cu12 links. Don't downgrade CUDA or install `sgl-deep-gemm==0.2.0`. E17/E18 didn't use the overwritten modules. |
+| `deep_gemm_metadata=None` | The SM120 Torch/TileLang fallbacks skipped metadata needed by the FP4 indexer. Check `--enable-deepseek-v4-fp4-indexer`, `SGLANG_OPT_USE_TILELANG_INDEXER=0` and `SGLANG_FP8_PAGED_MQA_LOGITS_TORCH=0` together. |
+| `Unsupported BCG output type: LogitsProcessorOutput` | File-backed Engram breaks the graph. Overlay 0003 copies dataclass outputs between segments; 0011–0012 preserve per-field rows and verify width. Keep `breakable` on this fork. |
+| `sparse_mla_sm120_prefill.cu dispatch_dsv4_dual` | FlashInfer 0.6.18 compiled extra pages of 64 or 2, not c1/c2's 256/128. Prefill above 64 query rows failed; decode accepts a runtime size. Overlay 0003 re-pages touched blocks to 64 with a separate `extra` buffer, costing ~2–3 GB/card. |
+| `_count_mm_tokens_in_extend`: `NoneType` is not iterable | Eager target verification has no `extend_prefix_lens_cpu`, even when a text request carries multimodal metadata. Patch 0014 skips multimodal embedding for verify and decode/idle. The graph dummy had no multimodal input. |
+
+### `KTContractError: layer N`
+
+Keep overlay 0020's metadata checks. Silent casts or a wrong all-reduce group can corrupt the CPU contribution. Run `bash scripts/tests/run-kt-contract-tests.sh` with the recipe image and overlay, no GPU needed.
+
+- **At load (`check_moe_topology`):** TP only, no expert parallelism. Match MoE and model TP groups; only rank 0 owns the KT wrapper. Other ranks contribute zeros until the reduction. GPU experts must be in `[0,384)` and deferral in `[0,6)`; launch guards are stricter.
+- **At forward (`check_moe_boundary`):** require nonempty bf16 hidden states `[tokens,5120]`, integer IDs (int32/64) and floating weights `[tokens,6]`. Check verify row scaling, contiguity and a single CUDA device per rank. Fix the producing operation, not the contract.
+
+## DSpark on: `illegal memory access` in `dspark_verify.py … breakable_cuda_graph.py replay → seg.replay()` on the first decode after a long prompt
+
+E23 separated two TP2 faults. Prompts ≤512 tokens survived but tool calls broke. At 5,376 or 13,463 tokens the first verify crashed. Eager passed the same prompts; `CUDA_LAUNCH_BLOCKING=1` only identified replay.
+
+**Bug A: garbled tokens and low acceptance.** Captured side-stream work wasn't ordered against the main stream. Acceptance was 0.26–0.57 vs 0.77 eager. Disabling overlap matched 171 tokens exactly. Check for `DSpark on SM120: multi-stream overlap forced off in code` before load. On [OverlapGateError](../evidence/t316-review-intake/c4-overlap-gate/launch-gate-check.txt), remove `SGLANG_OPT_USE_MULTI_STREAM_OVERLAP=1`. Ordinary decode retains overlap.
+
+**Bug B: Xid 31 in layer 0 on a second request or mixed batch.** `_split_kv_pages_to_64` grew the shared mask from 71 to 1,093–1,206 pages after capture. Replays wrote freed device memory. `positions`/`out_cache_loc` contained page marks (`65792` = `00 01 01 00`). `POST_REPLAY` didn't fix it; the index guard found no out-of-range indices despite FlashInfer lacking a positive upper-bound check.
+
+Check for `[sm120-split] sealed page-split buffers` on both ranks before capture. Patches 0015/0022 retain old tensors, size buffers from real pools, guard page marks and forbid growth of sealed keys. On `SM120SplitBufferSealedError`, fix missing or resized pools in `reserve_split_buffers()`. **Never re-enable growth.** See the [crash and fixed excerpts](../evidence/e23-spec-decode/crash/).
+
+For isolated graph diagnosis use `PROFILE=developer` and reproduce the relevant draft and placement settings:
+
+- `SGLANG_BCG_DEBUG_EAGER=target` or `draft` tests one runner; `=1` does nothing. `EXTRA_SERVER_ARGS="--debug-cuda-graph"` keeps segmentation but runs ops eagerly. For full eager use `EXTRA_SERVER_ARGS="--cuda-graph-backend-decode disabled"`; the launcher's explicit backend beats the old disable flags.
+- `SGLANG_BCG_DEBUG_SYNC=1` localizes the first failing segment. E23 used `EXTRA_DOCKER_ENV="SGLANG_BCG_DEBUG_LAYER_BREAKS=all SGLANG_SM120_IDX_GUARD=1"` for layer breaks and bounds checking. Use `SGLANG_BCG_DEBUG_INPUTS=1` to compare input bytes with allocation pointers and growth after capture.
+
+### Bug C: C4 segfault in `cuGraphLaunch` or Xid 31 `ENGINE CE4 … VIRT_WRITE @ 0x0`
+
+If C1–C3 pass but rank 0 dies at C4, check **pinned host buffers**. In E23 the pre-segment sync passed and `KT_MAX_DEFERRED=0` still crashed. FlashInfer autotune requested 4 × (5 + 1) = 24 verify rows before registration. The graph retained KT's temporary copy and callback pointers; capture at 18 replaced the tuple. `[6,12,18]` was cached, 24 missing. Neither deferral nor bug B explained this.
+
+KT patch 0001 promotes registered temporaries to permanent buffers and retires replaced eager buffers behind CUDA events so CPU callbacks finish first. [R3](../evidence/e23-spec-decode/r3/) went from an immediate C4 segfault to 3/3 probes at D=0 and a clean D=4 matrix. Patch 0002 and overlay 0018 now fail fast. **Don't bypass `KT_BUF` assertions.**
+
+| Message | What to correct |
+|---|---|
+| `capturing unregistered kt buffer size` | Register every runner's token counts before FlashInfer autotune. For fixed verification the width is `bs × (K+1)`. Check `KT_BUF capture sizes registered … now=…`. |
+| `temporary allocation during CUDA graph capture` | Warm up the exact capture shape eagerly. Check padding and `captured_req_width`. |
+| `promote temp buffer bs=N` | The patch rescued an early allocation. This warning isn't expected on a healthy launch. Find the forward preceding registration. |
+| `were never registered` or `have no graph-owned kt buffer` | Match `kt_capture_token_sizes()` to actual runner widths. Every captured count must appear in both `registered` and `cached` in `KT_BUF post-capture`. |
+
+## C4 decode drops from ≈ 148 to ≈ 50 tok/s after the bug C patch — and four identical greedy prompts in one batch return four different answers on the old build
+
+**Historical correction, not a 1214 throughput target.** With drafts off, recycled pinned pages stayed mapped. The batch-four graph computed CPU experts for row 0 and returned stale bytes for rows 1–3. C3 padded to four. Restoring pristine `experts_base.py` restored the false speed; a fresh permanent tuple was as slow as promotion. The extra time was inside graph callbacks, not Python.
+
+Discard E19–E23 R0 C3/C4 decode figures, not C1/C2, prefill or single-row NLL. Patched C4 was 50.8 summed / 47.0 wall tok/s. Identical prompts bought only 11% over distinct: the CPU cost followed token–expert evaluations, not unique experts. See the [benchmark erratum](BENCHMARKS.md).
+
+### Check every batch row
+
+Before accepting a speedup, run `scripts/verify-batch-consistency.py --model dsv41-flash-hybrid --same-prompt --flush-cache --concurrency 4` on isolated TP2. Repeat for each captured width. Flushing removes the reference/repeat cache asymmetry. Default minimum shared prefix: 40 characters against the single-row reference and between rows. Staggered admissions can legitimately differ later.
+
+[Unpatched rows](../evidence/e23-spec-decode/r3/batch-consistency/) diverged at character 16 or lost the prompt entirely. Patched C3 matched byte-for-byte; C4 shared at least 225 characters. The original 12-token test only read row 0. Neither `verify.py` nor single-request NLL tests concurrency.
+
+## Misleading TP2 profiles
+
+| `/start_profile` symptom | Check and fix |
+|---|---|
+| HTTP 200, `step-profile.py` says `no GPU events` | CPU events without kernels or GPU copies suggest CUPTI didn't attach. `CPU,CUDA` didn't fix it. Cause unresolved. Check driver profiling permissions; try profiling before the first benchmark and `PROFILE=developer EXTRA_DOCKER_ENV="KINETO_LOG_LEVEL=2"`. E20's 470 µs wait measured D=0, not D=4. |
+| 182 ms steps at 30 tok/s | CPU tracing instruments KT callbacks and Python launches. E26 GPU-only (`"activities": ["GPU"]`) still cost ~1.8×. Use `gap-context.py` for patterns and unprofiled `bench-decode.py` for wall time. Subtract `gpu_busy` (union of intervals); summing overlapping categories double-counts work. |
+| Eight steps include prefill, or 79 all-reduces instead of 80 | `num_steps` counts scheduler iterations. Start after first text or separate prefill before averaging. E30 split at the last gap >3 ms and divided decode reductions by 80. Don't reuse that divisor blindly: [E61](../evidence/e61/README.md#gpu-1-waits-before-the-expert-results-arrive) counted 83 on ordinary steps and seven more with K=5. |
+
+## Hardware
+
+- **GPU0 reads 100%, P0, ~94 W, 2 MiB with no model:** after a device assert check `journalctl -k` for Xid 43 and `nvidia-smi` for clients. A faulted channel can pin clocks despite normal GEMM/copy speed. A new context won't clear it. Only with all workloads and display users stopped, reset the affected card (`sudo nvidia-smi --gpu-reset -i 0` for GPU0) or reboot. A kiosk such as `cage` can hold both devices. Restore any stopped display and verify idle near 0%, P8, ~25 W.
+- **325 W cap disappeared:** reboot restores 300 W here, also the 1214 comparison setting. Check `nvidia-smi --query-gpu=index,power.limit --format=csv` before comparing. For an intentional 325 W trial, check [power and cooling](HARDWARE.md) before applying `sudo nvidia-smi -pl 325` or the optional `gpu-power-limit.service`.
+- **`Global Memory Interconnect PCS Unit … Corrected error` flood:** [E27](../evidence/bios-trials/2026-09-23-boot4-t3f1-fclk2100/mce-summary.txt) saw Bank 16, code 6, ~500/s at FCLK 2100 with Auto voltages despite clean DRAM EDAC. The fabric was retrying. Stop the trial on any MCE. Don't add voltage. Restore the last known-good BIOS profile (then slot 2, FCLK Auto/2000), cold boot and check `scripts/hsmp-clocks.py`, EDAC `ce_count`/`ue_count` and `journalctl -k -b 0` for expected clocks and zero errors. Inspect `-b -1` for the failed boot. Redact PPIN and hostname; record the failure per the [BIOS guide](BIOS-OPTIMIZATION-GUIDE.md).
+
+## Evidence and CI
+
+For `FAIL evidence manifest: …`, run `python3 scripts/evidence_manifest.py show`. Compare the recorded container ID with the running one. `verify PATH` recomputes a manifest hash; `check-evidence evidence/` checks sibling stamps.
+
+| Error | Fix |
+|---|---|
+| `no manifest at …` | Launch through `serve-hybrid.sh`. Check `MANIFEST_DIR/current.json` (default directory `~/.cache/dsv41-recipe/manifests/`) or name the right file with `EVIDENCE_MANIFEST`. `none` explicitly records an unmanifested run. |
+| `different container` or `cannot be inspected` | Restore inspection or relaunch. `EVIDENCE_MANIFEST_ALLOW_STALE=1` records `allowed_stale`, not a match. |
+| `a different manifest` | Keep one launch per output directory. Start a fresh directory, never overwrite its `manifest.json`. |
+| `content hash does not match` | The file changed. Rerun rather than patching the hash. Don't edit signed-off evidence to make a check pass. |
+| `possible identifier or secret` | Scrub home paths, hostnames, LAN addresses, GPU UUIDs, PCI IDs, serials and tokens before publishing. Use placeholders, not scanner exceptions. |
+
+## Retired workarounds (what an old evidence README or launch log may still show)
+
+| Old TP2 setting | Replacement |
+|---|---|
+| `KT_B2_UVA_EXPERTS`, `KT_B2_MAX_TOKENS` | E30 rejected direct UVA experts. Overlay 0029 removed them. Unset both; even zero is refused. |
+| `SGLANG_OPT_USE_MULTI_STREAM_OVERLAP=0` by hand | Patches 0021/0036 enforce this for DSpark/NGRAM on SM120, not plain decode. |
+| `KT_NAN_PROBE_MIN_TOKENS=1` in release runs | Patch 0050 handles per-request rejection. Probing and injection are developer-only. |
+| Bind-mounting `experts_base.py` | The image builds in KT patches 0001–0003. |
+| `ALLOW_UNTESTED_FIT=1` | Use the measured ladder. Ordinary guards reject >226 GPU experts at chunk ≥4096, >219 at ≥8192 and fixed DSpark above 208. The bypass is developer-only. |
+| `KT_ALLOW_UNSAFE_DEFERRAL=1` | Developer-only. Keep D=4 for quality. |
+| 226 GPU experts / chunk 4096 by default | E34 moved to 219 / 8192. The old pairing remains a measured single-slot fallback with matching placement. |
+| Shell `${VAR:-default}` and unchecked overrides | Use [typed settings](CONFIG.md#configuration-rules). `ALLOW_UNKNOWN_KNOBS=1` is developer-only. |
+
+## SM120 reports from other stacks
+
+These are leads from vLLM issues #47266, #56700, #30135 and the 0xSero SGLang recipe, **not** default changes for Flash-1214. Confirm the backend before applying a workaround.
+
+| Symptom | Check and isolate |
+|---|---|
+| Startup hangs without log progress | Test disabling only the affected DeepGEMM or FlashInfer autotune. Otherwise keep backend selection automatic. |
+| Capture crashes | Check memory and graph support. Compare eager mode (`--enforce-eager` in vLLM); expect slower decode. |
+| Wrong answers only beyond 100K | Check FP8 KV scale layout against a fixed build or BF16 where supported. On a 262K TP2 server run `scripts/verify.py --url http://127.0.0.1:8000 --context 262144`. |
+| Slow MXFP4 experts | Check logs for Marlin fallback instead of native grouped FP4. Compare FlashInfer MXFP4. |
+| PCIe NCCL hang or all-reduce error | Check `nvidia-smi topo -p2p r` for `OK`. Test `--disable-custom-all-reduce` in vLLM. |
+| Sparse MLA dispatch failure | Check head configuration and SM120 coverage in the FlashInfer build. The four-card recipe used SGLang's preview image. |

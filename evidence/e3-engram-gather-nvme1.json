@@ -1,0 +1,22 @@
+{
+  "backend": "nvme",
+  "path": "/mnt/data/dsv41-engram-bench.bin",
+  "rows": 20000000,
+  "row_bytes": 264,
+  "table_gib": 4.917,
+  "batch_rows": 48,
+  "batches": 20000,
+  "threads": 16,
+  "build_s": 1.13,
+  "wall_s": 2.766,
+  "rows_per_s": 347070,
+  "tokens_per_s_equiv": 7231,
+  "batch_latency_ms": {
+    "p50": 2.1982,
+    "p99": 2.3844,
+    "max": 3.1083,
+    "mean": 2.2055
+  },
+  "prefill_64k_estimate_s": 8.93,
+  "note": "Python-side gather; lower bound on a native implementation"
+}
