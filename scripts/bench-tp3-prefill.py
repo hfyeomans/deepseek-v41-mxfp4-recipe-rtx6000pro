@@ -4,18 +4,16 @@ import argparse
 import hashlib
 import json
 import random
-import runpy
 import sys
 import threading
 import time
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from statistics import median
 
-SCRIPTS = Path(__file__).resolve().parent
-sys.path.insert(0, str(SCRIPTS))
-from openai_client import auth_headers, chat_stream
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bench_prompts import DISTINCT_FIXTURES, prefill_prompt
+from openai_client import chat_stream, post_json
 
 MODEL = 'dsv41-flash-hybrid'
 TEMPLATE = {'enable_thinking': False}
@@ -26,11 +24,8 @@ def job(text, tokens=1, seed=0, delay=0):
 
 
 def peer_cases():
-    make = runpy.run_path(str(SCRIPTS / 'bench-prefill.py'))['make_prompt']
-    fixtures = runpy.run_path(str(SCRIPTS / 'bench-decode.py'))['DISTINCT_FIXTURES']
-
     def fresh(n, seed):
-        return make(n, random.Random(seed))
+        return prefill_prompt(n, random.Random(seed))
 
     def streamed(n, seed, lane):
         text = fresh(n, seed).split('\n\n')[0]
@@ -47,7 +42,7 @@ def peer_cases():
         yield 'four', 16384, rep, [job(fresh(16384, start+i), 1, 4242+i) for i in range(4)]
         yield 'stream', 16384, rep, [streamed(16384, start+i, i) for i in range(4)]
     for rep in range(3):
-        clients = [job(fixtures[(6+i+rep) % len(fixtures)], 384, 4242+i) for i in range(3)]
+        clients = [job(DISTINCT_FIXTURES[(6+i+rep) % len(DISTINCT_FIXTURES)], 384, 4242+i) for i in range(3)]
         other = streamed(65536, 646410+rep, 3)
         waves = [('absent', 0, rep, clients), ('join', 65536, rep, clients + [other | {'delay': 1}]),
                  ('late', 65536, rep, [r | {'delay': .45} for r in clients] + [other])]
@@ -57,10 +52,7 @@ def peer_cases():
 def packing_cases(url):
     def count(text):
         body = dict(model=MODEL, messages=[dict(role='user', content=text)], max_tokens=96, chat_template_kwargs=TEMPLATE)
-        req = urllib.request.Request(url+'/tokenize', json.dumps(body).encode(),
-                                     {'Content-Type': 'application/json', **auth_headers()})
-        with urllib.request.urlopen(req, timeout=20) as reply:
-            return json.load(reply)['count']
+        return post_json(url+'/tokenize', body, timeout=20)['count']
 
     words = (' blue', ' red', ' stone', ' green', ' tree', ' book')
     sizes = [(0, 128)]

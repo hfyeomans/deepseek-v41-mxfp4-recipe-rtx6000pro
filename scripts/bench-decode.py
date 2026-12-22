@@ -28,72 +28,9 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bench_prompts import COPY_FIXTURES, DISTINCT_FIXTURES, FIXTURE
 from evidence_manifest import stamp_or_exit  # noqa: E402
 from openai_client import chat_stream, get_json  # noqa: E402
-
-FIXTURE = (
-    "You are a senior engineer. Review the following Python module for correctness and performance, then rewrite it "
-    "with type hints, docstrings, and a small pytest suite. Explain each change briefly.\n\n"
-    "```python\nimport os, json\n\ndef load(path):\n    d = {}\n    for f in os.listdir(path):\n        if f.endswith('.json'):\n"
-    "            d[f] = json.load(open(os.path.join(path, f)))\n    return d\n\ndef merge(a, b):\n    for k in b:\n"
-    "        if k in a and isinstance(a[k], dict):\n            merge(a[k], b[k])\n        else:\n            a[k] = b[k]\n"
-    "    return a\n\ndef main():\n    cfg = merge(load('base'), load('override'))\n    print(json.dumps(cfg))\n```\n"
-)
-
-# Domain-diverse prompts for --distinct-prompts. With one shared fixture, every
-# concurrent stream routes to nearly the same experts, so a CPU/DRAM expert tier
-# reads each expert once for all streams and the aggregate rate overstates what
-# mixed traffic gets. Streams cycle through these; stream i also gets its own seed.
-DISTINCT_FIXTURES = [
-    FIXTURE,
-    "Write a 600-word short story set in a lighthouse during a winter storm, told from the keeper's point of view. "
-    "Include dialogue with a stranded sailor and end on an unresolved note.",
-    "Explain, for a strong undergraduate, why the Fourier transform of a Gaussian is a Gaussian. Derive it, then "
-    "discuss what this implies for the uncertainty principle and for the heat equation.",
-    "Draft a detailed itinerary for a 10-day cycling trip through the Pyrenees in September: daily distances, climbs, "
-    "towns to sleep in, food, and how to handle a mechanical failure far from a bike shop.",
-    "Compare the tax treatment of a sole proprietorship, an S corporation, and a C corporation for a US consultant "
-    "earning about $300k a year. Walk through the arithmetic for each and name the assumptions.",
-    "Translate the following into idiomatic Spanish and then critique your own translation line by line: "
-    "'The committee, having reviewed the evidence at length, declined to act, citing procedural concerns it never specified.'",
-    "You are a Kubernetes SRE. A deployment's pods are OOMKilled every 40 minutes although the container's RSS never "
-    "exceeds half its limit. List the hypotheses in order of likelihood and the exact commands to test each.",
-    "Summarize the causes of the 1873 financial panic and compare them with 2008. Where do the analogies break down?",
-]
-
-# Copy-heavy prompts for --fixture-set copy (E23 R6, n-gram speculation): the right answer
-# re-emits long spans of the prompt, which is where a suffix-cache drafter can accept many
-# tokens per verify. Built deterministically so the prompt is the same in every run.
-def _copy_module() -> str:
-    lines = ["import json", "import os", "from dataclasses import dataclass, field", "from pathlib import Path", "",
-             "", "@dataclass", "class Record:", "    key: str", "    value: float", "    tags: list[str] = field(default_factory=list)",
-             "", "    def scaled(self, factor: float) -> 'Record':", "        return Record(self.key, self.value * factor, list(self.tags))", "", ""]
-    for i in range(1, 13):
-        lines += [f"def step_{i:02d}(records: list[Record], threshold: float = {i * 0.25:.2f}) -> list[Record]:",
-                  f"    \"\"\"Keep records whose value exceeds the threshold and tag them with 'step{i:02d}'.\"\"\"",
-                  "    out = []", "    for r in records:", "        if r.value > threshold:",
-                  f"            out.append(Record(r.key, r.value, r.tags + ['step{i:02d}']))", "    return out", "", ""]
-    lines += ["def load(path: Path) -> list[Record]:", "    data = json.loads(path.read_text())",
-              "    return [Record(d['key'], float(d['value']), list(d.get('tags', []))) for d in data]", ""]
-    return "\n".join(lines)
-
-
-def _copy_table() -> str:
-    rows = ["| id | host | region | cpu_pct | mem_gib | status |", "|---|---|---|---|---|---|"]
-    regions = ("us-east-1", "us-west-2", "eu-central-1", "ap-south-1")
-    for i in range(1, 41):
-        rows.append(f"| {i:03d} | node-{(i * 7919) % 1000:03d}.internal | {regions[i % 4]} | {(i * 37) % 100}.{i % 10} | "
-                    f"{(i * 13) % 256} | {'ok' if i % 5 else 'degraded'} |")
-    return "\n".join(rows)
-
-
-COPY_FIXTURES = [
-    "Rename the function `load` to `load_records` and change every `step_NN` function's docstring to say "
-    "'Keep records above the threshold' instead of its current text. Output the complete module with those "
-    "edits and nothing else, in one ```python block.\n\n```python\n" + _copy_module() + "```\n",
-    "Re-emit the following table in full, sorted by `id` descending, keeping every column and value exactly as "
-    "given. Output only the table.\n\n" + _copy_table() + "\n",
-]
 
 FIXTURE_SETS = {"distinct": DISTINCT_FIXTURES, "copy": COPY_FIXTURES}
 

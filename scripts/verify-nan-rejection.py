@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 import time
 import urllib.error
@@ -38,32 +37,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bench_checks import common_prefix_len, gibberish_score
+from bench_prompts import DEFAULT_PROMPTS
 from evidence_manifest import stamp_or_exit  # noqa: E402
-from openai_client import auth_headers  # noqa: E402
+from openai_client import json_request  # noqa: E402
 
-DEFAULT_PROMPTS = [
-    "Explain, in three short paragraphs, why the sky appears blue during the day and red at sunset.",
-    "Write a Python function that returns the n-th Fibonacci number iteratively, then show its output for n=10.",
-    "List the planets of the solar system in order from the Sun, one per line, with one fact about each.",
-    "Summarize the plot of Romeo and Juliet in five sentences without naming any character other than the two leads.",
-]
-WORD_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9'’\-.,:;!?()\[\]{}`\"/+*=<>_#%&$]*$")
 ABORT_MARK = "non-finite logits"
-
-
-def gibberish_score(text: str) -> float:
-    words = text.split()
-    if not words:
-        return 1.0
-    return sum(1 for w in words if not WORD_RE.match(w)) / len(words)
-
-
-def common_prefix_len(a: str, b: str) -> int:
-    n = min(len(a), len(b))
-    i = 0
-    while i < n and a[i] == b[i]:
-        i += 1
-    return i
 
 
 def chat_once(url: str, model: str, prompt: str, max_tokens: int, seed: int, timeout: float = 600.0) -> dict:
@@ -76,8 +55,7 @@ def chat_once(url: str, model: str, prompt: str, max_tokens: int, seed: int, tim
         "seed": seed,
         "chat_template_kwargs": {"thinking": False},
     }
-    req = urllib.request.Request(f"{url.rstrip('/')}/v1/chat/completions", data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json", **auth_headers()}, method="POST")
+    req = json_request(f"{url.rstrip('/')}/v1/chat/completions", body)
     t0 = time.perf_counter()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:

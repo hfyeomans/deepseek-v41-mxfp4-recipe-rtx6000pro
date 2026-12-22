@@ -1,8 +1,4 @@
-"""Minimal OpenAI-compatible chat client on the standard library.
-
-Shared by wait-ready.py, verify.py, bench-decode.py and bench-prefill.py so all
-of them time the same way: request send -> first content token -> last token.
-"""
+"""OpenAI-compatible requests and stream timing for the recipe probes."""
 from __future__ import annotations
 
 import json
@@ -10,15 +6,12 @@ import os
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
 
 def auth_headers() -> dict[str, str]:
-    """Bearer header for a serve launched with API_KEY_FILE (T3.35): the same env the launcher
-    reads, so one `export API_KEY_FILE=...` covers the serve and every evidence script. API_KEY
-    (literal) is accepted for one-off shells. Empty when neither is set; SGLang exempts only
-    /health* and /metrics from the key, so every other request site must send this."""
     key = os.environ.get("API_KEY", "")
     path = os.environ.get("API_KEY_FILE", "")
     if not key and path:
@@ -30,11 +23,6 @@ def auth_headers() -> dict[str, str]:
 
 
 def read_api_key(path: str) -> str:
-    """The one reader of API_KEY_FILE, shared by the launcher (serve_config.guards) and the clients
-    (auth_headers), so both sides agree on what the key is: a regular file holding exactly one
-    non-empty line (surrounding whitespace / trailing newline ignored). Anything else raises -
-    before 2026-10-11 the launcher `tr -d`-joined a multi-line file into a key no client ever sent
-    and the healthy server 401-ed every evidence script (T3.43a / R4)."""
     p = Path(os.path.expanduser(path))
     if not p.is_file():
         raise ValueError("not a regular file")
@@ -64,20 +52,9 @@ class StreamResult:
         return max(self.total_s - self.ttft_s, 1e-9)
 
     def decode_tps(self) -> float | None:
-        """Tokens per second from first to last token, excluding TTFT.
-
-        Uses the server's completion_tokens when reported; otherwise the number
-        of streamed content events, which undercounts when the server batches
-        several tokens per SSE event (DSpark does), so callers should prefer
-        servers that return usage.
-        """
+        """Prefer server usage: DSpark can send several tokens per event."""
         n = self.completion_tokens if self.completion_tokens is not None else self.stream_token_events
-        if n is None or n <= 1:
-            return None
-        if self.stream_token_events == 0:
-            # No token ever arrived on the stream, so ttft_s is the whole call and decode_s is the
-            # 1e-9 floor: usage alone (a keyed 401 body, a server that reports tokens but streams
-            # no deltas) would otherwise read as ~1e10 tok/s (T3.43c / R27).
+        if not self.stream_token_events or n <= 1:
             return None
         return (n - 1) / self.decode_s
 
@@ -85,6 +62,59 @@ class StreamResult:
 def get_json(url: str, timeout: float = 10.0) -> dict:
     with urllib.request.urlopen(urllib.request.Request(url, headers=auth_headers()), timeout=timeout) as r:
         return json.loads(r.read())
+
+
+def json_request(url: str, body: dict) -> urllib.request.Request:
+    return urllib.request.Request(url, data=json.dumps(body).encode(),
+                                  headers={"Content-Type": "application/json", **auth_headers()}, method="POST")
+
+
+def post_json(url: str, body: dict, timeout: float) -> dict:
+    with urllib.request.urlopen(json_request(url, body), timeout=timeout) as response:
+        return json.load(response)
+
+
+def greedy_logprobs(url: str, model: str, prompt: str, n: int, timeout: float, *, logprobs: bool = True):
+    body = {"model": model, "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": n, "temperature": 0, "logprobs": logprobs}
+    if logprobs:
+        body["top_logprobs"] = 1
+    body["chat_template_kwargs"] = {"thinking": False}
+    result = post_json(url + "/v1/chat/completions", body, timeout)
+    choice = result["choices"][0]
+    entries = (choice.get("logprobs") or {}).get("content") if logprobs else []
+    return entries or [], result.get("usage", {}).get("prompt_tokens")
+
+
+def flush_cache(url: str, *, attempts: int = 1, retry_s: float = 1.0) -> None:
+    for attempt in range(attempts):
+        req = urllib.request.Request(f"{url.rstrip('/')}/flush_cache", data=b"", headers=auth_headers())
+        try:
+            with urllib.request.urlopen(req, timeout=60) as response:
+                response.read()
+            return
+        except urllib.error.HTTPError as exc:
+            # SGLang returns 400 while retiring a request.
+            if exc.code != 400 or attempt + 1 == attempts:
+                raise
+            exc.close()
+            time.sleep(retry_s)
+
+
+def flush_between_batches(url: str) -> None:
+    flush_cache(url, attempts=10)
+    time.sleep(0.5)
+
+
+def sse_chunks(response: Iterable[bytes]) -> Iterator[dict]:
+    for raw in response:
+        line = raw.decode("utf-8", "replace").strip()
+        if not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if payload == "[DONE]":
+            return
+        yield json.loads(payload)
 
 
 def chat_stream(base_url: str, model: str, messages: list[dict], *, max_tokens: int, temperature: float = 0.0,
@@ -96,16 +126,13 @@ def chat_stream(base_url: str, model: str, messages: list[dict], *, max_tokens: 
         "temperature": temperature,
         "stream": True,
         "stream_options": {"include_usage": True},
-        # DeepSeek-V4.1 reasoning is on by default at effort 50 in vLLM/SGLang.
-        # Pin it explicitly so every measurement is the same mode.
         "chat_template_kwargs": {"thinking": thinking},
     }
     if seed is not None:
         body["seed"] = seed
     if extra:
         body.update(extra)
-    req = urllib.request.Request(f"{base_url.rstrip('/')}/v1/chat/completions", data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json", **auth_headers()}, method="POST")
+    req = json_request(f"{base_url.rstrip('/')}/v1/chat/completions", body)
     t0 = time.perf_counter()
     ttft = None
     text_parts: list[str] = []
@@ -115,21 +142,11 @@ def chat_stream(base_url: str, model: str, messages: list[dict], *, max_tokens: 
     usage: dict = {}
     finish = None
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        for raw in resp:
-            line = raw.decode("utf-8", "replace").strip()
-            if not line.startswith("data:"):
-                continue
-            payload = line[5:].strip()
-            if payload == "[DONE]":
-                break
-            chunk = json.loads(payload)
+        for chunk in sse_chunks(resp):
             if chunk.get("usage"):
                 usage = chunk["usage"]
             for choice in chunk.get("choices", []):
                 delta = choice.get("delta", {})
-                # The first streamed token of either kind is the TTFT; with thinking on the
-                # reasoning tokens are decode tokens too (usage counts them), so decode_tps
-                # must span them.
                 reasoning = delta.get("reasoning_content")
                 content = delta.get("content")
                 if reasoning or content:

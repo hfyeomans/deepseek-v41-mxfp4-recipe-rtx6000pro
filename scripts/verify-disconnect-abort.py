@@ -14,15 +14,13 @@ import argparse, json, random, subprocess, sys, threading, time, urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bench_prompts import FILLER_WORDS, numbered_words
 from evidence_manifest import stamp_or_exit  # noqa: E402
-from openai_client import auth_headers  # noqa: E402
-
-WORDS = ("ledger", "granite", "harbor", "signal", "meadow", "copper", "lantern", "orbit", "timber", "quartz",
-         "velvet", "canyon", "pixel", "saffron", "anchor", "glacier", "marble", "cobalt", "ember", "willow")
+from openai_client import json_request, sse_chunks  # noqa: E402
 
 
 def make_prompt(tokens: int, rng: random.Random) -> str:
-    body = " ".join(rng.choice(WORDS) + (str(rng.randrange(1000)) if rng.random() < 0.2 else "") for _ in range(int(tokens / 1.1)))
+    body = numbered_words(int(tokens / 1.1), rng, FILLER_WORDS)
     return body + "\n\nWrite a very long, detailed essay about the words above, at least two thousand words."
 
 
@@ -31,19 +29,13 @@ def stream(i: int, url: str, model: str, prompt: str, max_tokens: int, cut_token
     body = {"model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": max_tokens,
             "temperature": 0.0, "seed": i, "stream": True, "stream_options": {"include_usage": True},
             "chat_template_kwargs": {"thinking": False}}
-    req = urllib.request.Request(f"{url}/v1/chat/completions", data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json", **auth_headers()}, method="POST")
-    t0 = time.time(); n = 0; first = None; finish = None; usage = {}
-    resp = urllib.request.urlopen(req, timeout=3600)
-    try:
-        for raw in resp:
-            line = raw.decode("utf-8", "replace").strip()
-            if not line.startswith("data:"):
-                continue
-            payload = line[5:].strip()
-            if payload == "[DONE]":
-                break
-            chunk = json.loads(payload)
+    req = json_request(f"{url}/v1/chat/completions", body)
+    t0 = time.time()
+    n = 0
+    first = finish = None
+    usage = {}
+    with urllib.request.urlopen(req, timeout=3600) as resp:
+        for chunk in sse_chunks(resp):
             if chunk.get("usage"):
                 usage = chunk["usage"]
             for ch in chunk.get("choices", []):
@@ -57,8 +49,6 @@ def stream(i: int, url: str, model: str, prompt: str, max_tokens: int, cut_token
                 resp.close()
                 out[i] = {"cut_at_utc": time.time(), "tokens_before_cut": n, "ttft_s": (first or time.time()) - t0}
                 return
-    finally:
-        resp.close()
     out[i] = {"tokens": n, "finish": finish, "usage": usage, "ttft_s": (first or time.time()) - t0,
               "total_s": time.time() - t0, "ended_utc": time.time()}
 

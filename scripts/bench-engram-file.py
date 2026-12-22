@@ -34,7 +34,6 @@ import json
 import mmap
 import os
 import struct
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path

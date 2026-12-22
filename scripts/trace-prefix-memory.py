@@ -42,7 +42,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from evidence_manifest import stamp_or_exit  # noqa: E402
-from openai_client import auth_headers, chat_stream, get_json  # noqa: E402
+from openai_client import chat_stream, get_json, json_request  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("stress_kv_full", HERE / "stress-kv-full.py")
 _skf = importlib.util.module_from_spec(_spec)
@@ -165,9 +165,7 @@ def load_snapshots(local_dir: Path) -> dict[str, dict]:
 # ---- driver ------------------------------------------------------------------------------------
 
 def post(url: str, body: dict | None = None, timeout: float = 600) -> dict:
-    data = json.dumps(body or {}).encode()
-    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", **auth_headers()}, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with urllib.request.urlopen(json_request(url, body or {}), timeout=timeout) as r:
         txt = r.read()
     try:
         return json.loads(txt)
@@ -221,7 +219,7 @@ def main() -> int:
     _, idle = snapshot(args.url, args.container, "00-idle", args.snapshot_dir, lambda: None)
     t_idle = time.time()
     steps.append({"label": "00-idle", "prompt_tokens_target": 0, "snapshot": idle, "nvidia_smi": nearest_sample(samples, t_idle)})
-    print(f"idle: " + "; ".join(f"rank {r}: reserved {s[next(iter(s))]['reserved_bytes'] / 2**30:.2f} GiB, "
+    print("idle: " + "; ".join(f"rank {r}: reserved {s[next(iter(s))]['reserved_bytes'] / 2**30:.2f} GiB, "
                                 f"allocated {s[next(iter(s))]['allocated_bytes'] / 2**30:.2f} GiB" for r, s in idle.items()))
     prev = idle
     for i, n in enumerate(prefixes):

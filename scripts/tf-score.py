@@ -118,8 +118,8 @@ def run(args):
 def compare(cand_path, base_path):
     cand = json.loads(pathlib.Path(cand_path).read_text())
     base = json.loads(pathlib.Path(base_path).read_text())
-    print(f"\n== paired delta logp (candidate - baseline), nats/token; + = worse for the candidate's NLL? no: "
-          f"delta logp < 0 means the candidate assigns LOWER probability (worse)")
+    print("\n== paired delta logp (candidate - baseline), nats/token; + = worse for the candidate's NLL? no: "
+          "delta logp < 0 means the candidate assigns LOWER probability (worse)")
     summary = {}
     for shape in cand["shapes"]:
         if shape not in base["shapes"]:

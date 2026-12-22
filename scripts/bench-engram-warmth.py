@@ -19,26 +19,16 @@ n-grams repeat so most of its rows are resident after any earlier smoke traffic.
 from __future__ import annotations
 
 import argparse
-import importlib.util
-import json
 import random
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bench_prompts import prefill_prompt
 from evidence_manifest import engram_residency, load, locate, stamp_or_exit  # noqa: E402
-from openai_client import chat_stream, get_json  # noqa: E402
+from openai_client import chat_stream, flush_between_batches, get_json
 
 CHARS_PER_TOKEN = 3.2  # markdown / code at this tokenizer (nll-corpus README: 3.1-3.4)
-
-
-def _load_script(name: str):
-    path = Path(__file__).resolve().parent / f"{name}.py"
-    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 class RealText:
@@ -64,8 +54,8 @@ def residency() -> dict[str, int]:
     return {r["shard"]: r["resident_bytes"] for r in engram_residency(cfg)}
 
 
-def one(url: str, model: str, prompt: str, flush) -> dict:
-    flush(url)
+def one(url: str, model: str, prompt: str) -> dict:
+    flush_between_batches(url)
     before = residency()
     r = chat_stream(url, model, [{"role": "user", "content": prompt}], max_tokens=8, temperature=0.0, seed=0)
     after = residency()
@@ -88,19 +78,17 @@ def main() -> int:
     ap.add_argument("--output", type=Path)
     args = ap.parse_args()
 
-    flush = _load_script("verify-batch-consistency").flush_cache
-    prefill = _load_script("bench-prefill")
     model = args.model or get_json(args.url + "/v1/models")["data"][0]["id"]
     files = [f for f in args.texts if f.is_file()]
     text = RealText(files)
     rows = []
     for tokens in args.tokens:
         prompts = [(f"real-{tokens}-{i}", text.take(tokens)) for i in range(args.prompts)]
-        prompts.append((f"synthetic-{tokens}", prefill.make_prompt(tokens, random.Random(args.seed + tokens))))
+        prompts.append((f"synthetic-{tokens}", prefill_prompt(tokens, random.Random(args.seed + tokens))))
         for label, prompt in prompts:
             passes = []
             for p in range(args.passes):
-                res = one(args.url, model, prompt, flush)
+                res = one(args.url, model, prompt)
                 res["pass"] = "cold" if p == 0 else f"warm{p}"
                 passes.append(res)
                 print(f"{label:>16} {res['pass']:>5}: {res['prompt_tokens']:>6} tok, TTFT {res['ttft_s']:7.3f} s, "

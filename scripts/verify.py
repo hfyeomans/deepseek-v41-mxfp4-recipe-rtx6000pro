@@ -29,35 +29,11 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bench_prompts import NEEDLE_DEPTHS, build_needle_prompt
 from evidence_manifest import stamp_or_exit  # noqa: E402
-from openai_client import auth_headers, chat_stream, get_json  # noqa: E402
+from openai_client import chat_stream, get_json, post_json  # noqa: E402
 
-FILLER_WORDS = ("ledger", "granite", "harbor", "signal", "meadow", "copper", "lantern", "orbit", "timber", "quartz",
-                "velvet", "canyon", "pixel", "saffron", "anchor", "glacier", "marble", "cobalt", "ember", "willow")
-TOKENS_PER_WORD = 1.10     # server prompt_tokens / prompt words = 1.100-1.105 on every committed needle run (64K, 262K, 1M)
-NEEDLE_DEPTHS = (0.05, 0.25, 0.50, 0.75, 0.95, 0.99)
-PROMPT_TARGET_FRACTION = 0.975   # of --context; the answer (64 tokens per needle) must fit under the ceiling
-PROMPT_MIN_FRACTION = 0.95       # gate: server prompt_tokens must reach this
-
-
-def filler(n_tokens: int, rng: random.Random) -> str:
-    words = [rng.choice(FILLER_WORDS) for _ in range(int(n_tokens / TOKENS_PER_WORD))]
-    return " ".join(words)
-
-
-def build_needle_prompt(context_tokens: int, needles: int, rng: random.Random) -> tuple[str, dict[str, str]]:
-    keys = {f"record-{rng.randrange(10**6):06d}": f"{rng.randrange(10**8):08d}" for _ in range(needles)}
-    depths = NEEDLE_DEPTHS[:needles]
-    body_tokens = int(context_tokens * PROMPT_TARGET_FRACTION) - 600
-    segments = []
-    prev = 0.0
-    for (k, v), d in zip(keys.items(), depths):
-        segments.append(filler(int(body_tokens * (d - prev)), rng))
-        segments.append(f"\nThe access code for {k} is {v}.\n")
-        prev = d
-    segments.append(filler(int(body_tokens * (1.0 - prev)), rng))
-    question = "\n\nList the access code for each of these records, one per line as 'record: code', and nothing else: " + ", ".join(keys)
-    return "".join(segments) + question, keys
+PROMPT_MIN_FRACTION = 0.95
 
 
 def main() -> int:
@@ -105,10 +81,7 @@ def main() -> int:
         body = {"model": model, "messages": [{"role": "user", "content": "Use the tool to get the weather in Lisbon."}],
                 "tools": tools, "tool_choice": "auto", "max_tokens": 128, "temperature": 0,
                 "chat_template_kwargs": {"thinking": False}}
-        import urllib.request
-        req = urllib.request.Request(f"{args.url}/v1/chat/completions", data=json.dumps(body).encode(),
-                                     headers={"Content-Type": "application/json", **auth_headers()})
-        resp = json.loads(urllib.request.urlopen(req, timeout=300).read())
+        resp = post_json(f"{args.url}/v1/chat/completions", body, timeout=300)
         calls = resp["choices"][0]["message"].get("tool_calls") or []
         arg_ok = any(c["function"]["name"] == "get_weather" and "lisbon" in c["function"]["arguments"].lower() for c in calls)
         record("tool_call", arg_ok, tool_calls=calls[:1])

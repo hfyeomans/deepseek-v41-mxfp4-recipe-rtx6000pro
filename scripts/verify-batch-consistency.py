@@ -41,60 +41,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bench_checks import common_prefix_len, gibberish_score
+from bench_prompts import DEFAULT_PROMPTS
 from evidence_manifest import stamp_or_exit  # noqa: E402
-from openai_client import auth_headers, chat_stream  # noqa: E402
-
-DEFAULT_PROMPTS = [
-    "Explain, in three short paragraphs, why the sky appears blue during the day and red at sunset.",
-    "Write a Python function that returns the n-th Fibonacci number iteratively, then show its output for n=10.",
-    "List the planets of the solar system in order from the Sun, one per line, with one fact about each.",
-    "Summarize the plot of Romeo and Juliet in five sentences without naming any character other than the two leads.",
-]
-
-WORD_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9'’\-.,:;!?()\[\]{}`\"/+*=<>_#%&$]*$")
-
-
-def gibberish_score(text: str) -> float:
-    words = text.split()
-    if not words:
-        return 1.0
-    bad = sum(1 for w in words if not WORD_RE.match(w))
-    return bad / len(words)
-
-
-def common_prefix_len(a: str, b: str) -> int:
-    n = min(len(a), len(b))
-    i = 0
-    while i < n and a[i] == b[i]:
-        i += 1
-    return i
-
-
-def flush_cache(url: str) -> None:
-    """Drop the server's radix (prefix) cache so the next request prefills from scratch."""
-    import urllib.error
-    import urllib.request
-
-    req = urllib.request.Request(f"{url.rstrip('/')}/flush_cache", data=b"", headers=auth_headers(), method="POST")
-    # SGLang answers 400 ("not flushed, requests pending") while the scheduler
-    # still holds a request, e.g. the previous stream's final bookkeeping.
-    for attempt in range(10):
-        try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                resp.read()
-            break
-        except urllib.error.HTTPError as e:
-            if e.code != 400 or attempt == 9:
-                raise
-            time.sleep(1.0)
-    time.sleep(0.5)
+from openai_client import chat_stream, flush_between_batches as flush_cache
 
 
 def run_one(url: str, model: str, prompt: str, max_tokens: int, seed: int) -> dict:

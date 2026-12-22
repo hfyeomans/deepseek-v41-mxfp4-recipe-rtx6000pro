@@ -56,11 +56,11 @@ import json
 import math
 import pathlib
 import sys
-import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from bench_checks import common_prefix_len
 from evidence_manifest import stamp_or_exit  # noqa: E402
-from openai_client import auth_headers  # noqa: E402
+from openai_client import post_json  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve().parent
 DEFAULT_TEXT = HERE / "fixtures" / "nll-corpus.txt"
@@ -84,11 +84,7 @@ def score(url: str, text: str, timeout: float) -> dict:
         "logprob_start_len": 0,
         "top_logprobs_num": 0,
     }
-    req = urllib.request.Request(f"{url.rstrip('/')}/generate", data=json.dumps(body).encode(),
-                                 headers={"content-type": "application/json", **auth_headers()})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        r = json.load(resp)
-    meta = r["meta_info"]
+    meta = post_json(f"{url.rstrip('/')}/generate", body, timeout)["meta_info"]
     entries = meta["input_token_logprobs"]
     lps = [e[0] for e in entries[1:]]  # position 0 has no prediction
     ids = [e[1] for e in entries]
@@ -96,14 +92,6 @@ def score(url: str, text: str, timeout: float) -> dict:
         raise SystemExit("server returned None logprobs after position 0; is return_logprob supported?")
     return {"token_ids": ids, "logprobs": lps, "prompt_tokens": meta.get("prompt_tokens"),
             "cached_tokens": meta.get("cached_tokens"), "e2e_latency_s": meta.get("e2e_latency")}
-
-
-def common_prefix_len(a: list, b: list) -> int:
-    n = min(len(a), len(b))
-    for i in range(n):
-        if a[i] != b[i]:
-            return i
-    return n
 
 
 def z_score(mean_d: float, se: float) -> float:

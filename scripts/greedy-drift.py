@@ -30,15 +30,14 @@ from __future__ import annotations
 import argparse
 import json
 import pathlib
-import statistics
 import sys
-import time
-import urllib.error
-import urllib.request
+from functools import partial
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from bench_checks import compare_logprobs
+from bench_prompts import corpus_document
 from evidence_manifest import stamp_or_exit  # noqa: E402
-from openai_client import auth_headers  # noqa: E402
+from openai_client import flush_cache as flush, greedy_logprobs
 
 SHORT_PROMPTS = [
     "Why is the sky blue during the day and red at sunset? Explain the physics in detail.",
@@ -46,70 +45,24 @@ SHORT_PROMPTS = [
     "What were the main causes of the fall of the Western Roman Empire? Answer in three short paragraphs.",
     "Write a Python function that returns the n-th Fibonacci number iteratively, then explain its complexity.",
 ]
-CORPUS = pathlib.Path(__file__).resolve().parent / "fixtures" / "nll-corpus"
-
-
-def flush_cache(url: str) -> None:
-    # The server answers 400 while the previous request is still being retired
-    # ("Cache not flushed because there are pending requests"); wait it out.
-    for attempt in range(20):
-        req = urllib.request.Request(f"{url.rstrip('/')}/flush_cache", data=b"", headers=auth_headers(), method="POST")
-        try:
-            urllib.request.urlopen(req, timeout=60).read()
-            return
-        except urllib.error.HTTPError as e:
-            if e.code != 400 or attempt == 19:
-                raise
-            time.sleep(0.5)
+flush_cache = partial(flush, attempts=20, retry_s=0.5)
 
 
 def ask(url: str, model: str, prompt: str, n: int, timeout: int):
-    body = {
-        "model": model,
-        "messages": [{"role": "user", "content": prompt}],
-        "max_tokens": n,
-        "temperature": 0,
-        "logprobs": True,
-        "top_logprobs": 1,
-        "chat_template_kwargs": {"thinking": False},
-    }
-    req = urllib.request.Request(url + "/v1/chat/completions", data=json.dumps(body).encode(),
-                                 headers={"content-type": "application/json", **auth_headers()})
-    r = json.load(urllib.request.urlopen(req, timeout=timeout))
-    ch = r["choices"][0]
-    content = (ch.get("logprobs") or {}).get("content") or []
-    toks = [(c["token"], float(c["logprob"])) for c in content]
-    return toks, r.get("usage", {}).get("prompt_tokens")
+    entries, count = greedy_logprobs(url, model, prompt, n, timeout)
+    return [(c["token"], float(c["logprob"])) for c in entries], count
 
 
 def long_prompt(target_tokens: int) -> str:
-    """About target_tokens of real prose from the NLL corpus (~4 chars per token), then a question."""
-    text = ""
-    for f in sorted(CORPUS.glob("*.txt")):
-        text += f.read_text(errors="replace") + "\n\n"
-        if len(text) >= target_tokens * 4:
-            break
-    text = text[: target_tokens * 4]
-    return "Here is a document:\n\n" + text + "\n\nSummarize the document above in detail, section by section."
+    return corpus_document(target_tokens) + "Summarize the document above in detail, section by section."
 
 
 def analyse(runs: list[list[tuple[str, float]]]) -> dict:
     first = runs[0]
-    identical = all(len(r) == len(first) and all(a[0] == b[0] for a, b in zip(r, first)) for r in runs[1:])
-    first_div = None
-    max_dlp = 0.0
-    for r in runs[1:]:
-        n = min(len(r), len(first))
-        for i in range(n):
-            if r[i][0] != first[i][0]:
-                first_div = i if first_div is None else min(first_div, i)
-                break
-            max_dlp = max(max_dlp, abs(r[i][1] - first[i][1]))
-        else:
-            if len(r) != len(first):
-                first_div = n if first_div is None else min(first_div, n)
-    # Drift before the first token flip: logprob deltas on the shared prefix
-    # tell "bit-identical" (0.0) apart from "numerically different, same argmax".
+    comparisons = [compare_logprobs(first, run) for run in runs[1:]]
+    first_div = min((i for i, _, _ in comparisons if i is not None), default=None)
+    max_dlp = max((delta for _, delta, _ in comparisons), default=0.0)
+    identical = first_div is None
     return {
         "repeats": len(runs),
         "tokens": len(first),

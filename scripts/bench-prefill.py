@@ -26,18 +26,9 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bench_prompts import prefill_prompt as make_prompt
 from evidence_manifest import engram_residency, locate, load, stamp_or_exit  # noqa: E402
 from openai_client import chat_stream, get_json  # noqa: E402
-
-WORDS = ("ledger", "granite", "harbor", "signal", "meadow", "copper", "lantern", "orbit", "timber", "quartz",
-         "velvet", "canyon", "pixel", "saffron", "anchor", "glacier", "marble", "cobalt", "ember", "willow",
-         "compile", "buffer", "kernel", "socket", "thread", "cache", "vector", "schema", "token", "stride")
-
-
-def make_prompt(tokens: int, rng: random.Random) -> str:
-    body = " ".join(rng.choice(WORDS) + (str(rng.randrange(1000)) if rng.random() < 0.2 else "") for _ in range(int(tokens / 1.3)))
-    return body + "\n\nReply with the single word DONE."
-
 
 WARM_SEED_OFFSET = 500  # fresh prompts for the warm pass; same seeds would hit the radix cache
 

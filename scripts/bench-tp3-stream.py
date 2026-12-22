@@ -8,7 +8,6 @@ import argparse
 import hashlib
 import json
 import random
-import runpy
 import socket
 import struct
 import threading
@@ -18,6 +17,7 @@ from pathlib import Path
 from statistics import median
 from time import perf_counter_ns, time_ns
 
+from bench_prompts import DISTINCT_FIXTURES, prefill_prompt, stress_prompt
 from openai_client import auth_headers
 
 PORT = 18690
@@ -96,8 +96,7 @@ def wave(prompts, limit, seed, label, repeat):
 
 
 def boundary(i):
-    make = runpy.run_path(str(SCRIPTS / 'stress-kv-full.py'))['make_prompt']
-    text = make(266000, random.Random(6910+i))
+    text = stress_prompt(266000, random.Random(6910+i))
     body = dict(model=MODEL, messages=[dict(role='user', content=text)],
                 chat_template_kwargs=dict(enable_thinking=False), max_tokens=1024)
     conn = HTTPConnection('127.0.0.1', PORT, timeout=60)
@@ -116,8 +115,6 @@ def boundary(i):
 
 
 def benchmark():
-    fixtures = runpy.run_path(str(SCRIPTS / 'bench-decode.py'))['DISTINCT_FIXTURES']
-    make = runpy.run_path(str(SCRIPTS / 'bench-prefill.py'))['make_prompt']
     ref = list(map(json.loads, (SCRIPTS.parent / 'evidence/e71/first.jsonl').read_text().splitlines()))
 
     def measure(label, rep, prompts, limit, expected=None):
@@ -130,14 +127,14 @@ def benchmark():
     measure('warmup', 0, ['What is 17 times 19?'], 8)
     for c in [1, 2, 4]:
         for rep in range(3):
-            measure(f'short{c}', rep, [fixtures[(6+i) % len(fixtures)] for i in range(c)], 128)
+            measure(f'short{c}', rep, [DISTINCT_FIXTURES[(6+i) % len(DISTINCT_FIXTURES)] for i in range(c)], 128)
     for item in ref:
         if item['test'] == 'prefill':
             n = item['target']
             for rep, source in enumerate(item['rows']):
-                measure(str(n), rep, [make(n, random.Random(1000*n+777+rep))], 1, [source])
+                measure(str(n), rep, [prefill_prompt(n, random.Random(1000*n+777+rep))], 1, [source])
     for rep in range(3):
-        measure('16k-wave', rep, [make(16384, random.Random(6940+10*rep+i)) for i in range(4)], 1)
+        measure('16k-wave', rep, [prefill_prompt(16384, random.Random(6940+10*rep+i)) for i in range(4)], 1)
     prompts = [boundary(i) for i in range(4)]
     sources, = [item['rows'] for item in ref if item['test'] == 'boundary']
     for rep in range(3):

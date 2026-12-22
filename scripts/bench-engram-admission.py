@@ -17,8 +17,6 @@ prefill runs on the main thread so its timing is uncontended by the client.
 from __future__ import annotations
 
 import argparse
-import importlib.util
-import json
 import random
 import sys
 import threading
@@ -26,13 +24,9 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bench_prompts import prefill_prompt as make_prompt
 from evidence_manifest import stamp_or_exit  # noqa: E402
 from openai_client import StreamResult, chat_stream  # noqa: E402
-
-_spec = importlib.util.spec_from_file_location("bench_prefill", Path(__file__).resolve().parent / "bench-prefill.py")
-_bench_prefill = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_bench_prefill)
-make_prompt = _bench_prefill.make_prompt
 
 FIXTURE = (
     "You are a senior engineer. Review the following Python module for correctness and performance, then rewrite it "

@@ -33,7 +33,6 @@ Runs inside the recipe image (needs sglang, tokenizers, sympy; CPU only):
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import random
 import struct
@@ -44,43 +43,31 @@ from pathlib import Path
 import numpy as np
 import torch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bench_prompts import DISTINCT_FIXTURES, FIXTURE, build_needle_prompt, prefill_prompt, stress_prompt
+
 PAGE = 4096
 GIB = 1 << 30
 TEXT_SUFFIXES = {".md", ".py", ".sh", ".txt", ".json", ".yaml", ".yml", ".toml", ".cu", ".h", ".c", ".cpp"}
 
 
-def _load_script(name: str):
-    """Import a sibling script with a dash in its name (its argparse main is not run)."""
-    path = Path(__file__).resolve().parent / f"{name}.py"
-    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.path.insert(0, str(path.parent))
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def smoke_requests(context: int, slots: int, corpus_dir: Path) -> list[tuple[str, str]]:
     """(label, prompt) in the order release-smoke.sh --full sends them."""
-    prefill = _load_script("bench-prefill")
-    stress = _load_script("stress-kv-full")
-    verify = _load_script("verify")
-    decode = _load_script("bench-decode")
     reqs: list[tuple[str, str]] = []
     n = context - 2048
     for i in range(slots):
-        reqs.append((f"stress-{i}", stress.make_prompt(n, random.Random(31 + i))))
-    reqs.append(("same-prompt", decode.FIXTURE))
+        reqs.append((f"stress-{i}", stress_prompt(n, random.Random(31 + i))))
+    reqs.append(("same-prompt", FIXTURE))
     for f in sorted(corpus_dir.glob("*.txt")):
         reqs.append((f"corpus-{f.stem}", f.read_text()))
-    prompt, _ = verify.build_needle_prompt(context, 6, random.Random(20260920))
+    prompt, _ = build_needle_prompt(context, 6, random.Random(20260920))
     reqs.append((f"needles-{context}", prompt))
-    fixtures = decode.DISTINCT_FIXTURES
     for c in (1, slots):
         for i in range(c):
-            reqs.append((f"decode-c{c}-{i}", fixtures[(6 + i) % len(fixtures)]))
+            reqs.append((f"decode-c{c}-{i}", DISTINCT_FIXTURES[(6 + i) % len(DISTINCT_FIXTURES)]))
     for size in (16384, 32768):
         for i in range(3):
-            reqs.append((f"prefill-{size}-{i}", prefill.make_prompt(size, random.Random(777 + 1000 * size + i))))
+            reqs.append((f"prefill-{size}-{i}", prefill_prompt(size, random.Random(777 + 1000 * size + i))))
     return reqs
 
 

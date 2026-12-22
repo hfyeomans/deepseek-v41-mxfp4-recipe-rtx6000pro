@@ -23,19 +23,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bench_prompts import stress_prompt as make_prompt
 from evidence_manifest import stamp_or_exit  # noqa: E402
 from openai_client import chat_stream, get_json  # noqa: E402
 
 PROMPT_MIN_FRACTION = 0.95  # of --prompt-tokens, by the server's prompt_tokens (R14); the recipe lands at ~97.3 %
-WORDS = ("ledger", "granite", "harbor", "signal", "meadow", "copper", "lantern", "orbit", "timber", "quartz",
-         "velvet", "canyon", "pixel", "saffron", "anchor", "glacier", "marble", "cobalt", "ember", "willow",
-         "compile", "buffer", "kernel", "socket", "thread", "cache", "vector", "schema", "token", "stride")
-
-
-def make_prompt(tokens: int, rng: random.Random) -> str:
-    # Same recipe as bench-prefill.py: unique per seed so prefix caching cannot help.
-    body = " ".join(rng.choice(WORDS) + (str(rng.randrange(1000)) if rng.random() < 0.2 else "") for _ in range(int(tokens / 1.3)))
-    return body + "\n\nWrite a long, detailed essay about the words above."
 
 
 def sample_vram(stop: threading.Event, out: list[dict]) -> None:

@@ -35,22 +35,9 @@ import time
 import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from bench_prompts import COPY_FIXTURES, FIXTURE, corpus_document
 from evidence_manifest import stamp_or_exit  # noqa: E402
-from openai_client import auth_headers  # noqa: E402
-
-import importlib.util  # noqa: E402
-
-_bd = importlib.util.spec_from_file_location("bench_decode", pathlib.Path(__file__).resolve().parent / "bench-decode.py")
-bench_decode = importlib.util.module_from_spec(_bd)
-_bd.loader.exec_module(bench_decode)
-CORPUS = pathlib.Path(__file__).resolve().parent / "fixtures" / "nll-corpus"
-
-
-def generate(url: str, body: dict, timeout: float) -> dict:
-    req = urllib.request.Request(f"{url.rstrip('/')}/generate", data=json.dumps(body).encode(),
-                                 headers={"content-type": "application/json", **auth_headers()})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.load(resp)
+from openai_client import post_json  # noqa: E402
 
 
 def chat_prompt(user: str) -> str:
@@ -60,9 +47,9 @@ def chat_prompt(user: str) -> str:
 
 
 def greedy(url: str, prompt: str, n: int, timeout: float) -> dict:
-    r = generate(url, {"text": chat_prompt(prompt),
-                       "sampling_params": {"max_new_tokens": n, "temperature": 0},
-                       "return_logprob": True, "logprob_start_len": 0, "top_logprobs_num": 1}, timeout)
+    body = {"text": chat_prompt(prompt), "sampling_params": {"max_new_tokens": n, "temperature": 0},
+            "return_logprob": True, "logprob_start_len": 0, "top_logprobs_num": 1}
+    r = post_json(f"{url.rstrip('/')}/generate", body, timeout)
     meta = r["meta_info"]
     prompt_ids = [e[1] for e in meta["input_token_logprobs"]]
     out = meta["output_token_logprobs"]
@@ -73,10 +60,9 @@ def greedy(url: str, prompt: str, n: int, timeout: float) -> dict:
 
 def teacher_force(url: str, prompt_ids: list[int], output_ids: list[int], timeout: float) -> dict:
     start = len(prompt_ids)
-    r = generate(url, {"input_ids": prompt_ids + output_ids,
-                       "sampling_params": {"max_new_tokens": 1, "temperature": 0},
-                       "return_logprob": True, "logprob_start_len": start - 1, "top_logprobs_num": 1}, timeout)
-    meta = r["meta_info"]
+    body = {"input_ids": prompt_ids + output_ids, "sampling_params": {"max_new_tokens": 1, "temperature": 0},
+            "return_logprob": True, "logprob_start_len": start - 1, "top_logprobs_num": 1}
+    meta = post_json(f"{url.rstrip('/')}/generate", body, timeout)["meta_info"]
     lps = meta["input_token_logprobs"]
     tops = meta["input_top_logprobs"]
     # Entries cover positions start-1 .. end; the prediction for the token at
@@ -113,12 +99,7 @@ def analyse(g: dict, tf: dict, margin: float) -> dict:
 
 
 def long_prompt(target_tokens: int) -> str:
-    text = ""
-    for f in sorted(CORPUS.glob("*.txt")):
-        text += f.read_text(errors="replace") + "\n\n"
-        if len(text) >= target_tokens * 4:
-            break
-    return "Here is a document:\n\n" + text[: target_tokens * 4] + "\n\nSummary of the document above, section by section:\n\n"
+    return corpus_document(target_tokens) + "Summary of the document above, section by section:\n\n"
 
 
 def main() -> int:
@@ -136,8 +117,7 @@ def main() -> int:
                          "(the server resets it on flush), so every verify step carries rejected rows")
     args = ap.parse_args()
 
-    prompts = {"copy-code": bench_decode.COPY_FIXTURES[0], "copy-table": bench_decode.COPY_FIXTURES[1],
-               "review": bench_decode.DISTINCT_FIXTURES[0]}
+    prompts = {"copy-code": COPY_FIXTURES[0], "copy-table": COPY_FIXTURES[1], "review": FIXTURE}
     if args.long_tokens:
         prompts[f"long{args.long_tokens}"] = long_prompt(args.long_tokens)
 

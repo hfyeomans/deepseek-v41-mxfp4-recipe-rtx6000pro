@@ -25,11 +25,11 @@ import concurrent.futures as cf
 import json
 import pathlib
 import sys
-import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from bench_checks import compare_logprobs as compare
 from evidence_manifest import stamp_or_exit  # noqa: E402
-from openai_client import auth_headers  # noqa: E402
+from openai_client import greedy_logprobs
 
 PROMPTS = [
     "Explain how a CPU cache hierarchy (L1, L2, L3) works and why it matters for performance.",
@@ -49,41 +49,8 @@ FILLERS = [
 
 
 def ask(url: str, model: str, prompt: str, n: int, logprobs: bool, timeout: int):
-    body = {
-        "model": model,
-        "messages": [{"role": "user", "content": prompt}],
-        "max_tokens": n,
-        "temperature": 0,
-        "logprobs": logprobs,
-        "top_logprobs": 1 if logprobs else None,
-        "chat_template_kwargs": {"thinking": False},
-    }
-    body = {k: v for k, v in body.items() if v is not None}
-    req = urllib.request.Request(url + "/v1/chat/completions", data=json.dumps(body).encode(),
-                                 headers={"content-type": "application/json", **auth_headers()})
-    r = json.load(urllib.request.urlopen(req, timeout=timeout))
-    ch = r["choices"][0]
-    if not logprobs:
-        return []
-    content = (ch.get("logprobs") or {}).get("content") or []  # `logprobs: {"content": null}` is an empty completion
-    return [(c["token"], round(c["logprob"], 4)) for c in content]
-
-
-def compare(a, b):
-    """a, b: list of (token, logprob). Returns (first divergent index or None, max|Δ| on common prefix, mean|Δ|).
-    A length mismatch is a divergence at the shorter length (R16: an empty or truncated completion used
-    to compare equal to anything, so a broken run printed "same tokens" and exited 0)."""
-    n = min(len(a), len(b))
-    first = None
-    diffs = []
-    for i in range(n):
-        if a[i][0] != b[i][0]:
-            first = i
-            break
-        diffs.append(abs(a[i][1] - b[i][1]))
-    if first is None and len(a) != len(b):
-        first = n
-    return first, (max(diffs) if diffs else 0.0), (sum(diffs) / len(diffs) if diffs else 0.0)
+    entries, _ = greedy_logprobs(url, model, prompt, n, timeout, logprobs=logprobs)
+    return [(c["token"], round(c["logprob"], 4)) for c in entries]
 
 
 def main() -> int:
@@ -122,8 +89,9 @@ def main() -> int:
             print(f"  INCOMPLETE: no tokens with logprobs for [{p[:50]}...]")
             rc = 1
     if a.compare:
-        base = json.loads(pathlib.Path(a.compare).read_text())["results"]
-        print(f"\ncompare vs {a.compare} ({a.batch=} vs baseline batch {json.loads(pathlib.Path(a.compare).read_text()).get('batch')}):")
+        baseline = json.loads(pathlib.Path(a.compare).read_text())
+        base = baseline["results"]
+        print(f"\ncompare vs {a.compare} ({a.batch=} vs baseline batch {baseline.get('batch')}):")
         worst = 0.0
         for p, toks in results.items():
             if p not in base:
