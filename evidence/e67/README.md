@@ -1,15 +1,18 @@
 # E67: release parity on Flash-1214
 
-Both installed recipes returned the same six programs before and after the cleanup. The [TP2](../e72/README.md#tp2-freeze) and [TP3](../e71/README.md) inference defaults stayed fixed. The [release checks](../../plan/EXPERIMENTS.md#release-parity) distinguish replay on existing installations from reproducing the setup on this [workstation](hardware.json).
+**TP2 → TP3 → TP2 reproduced the same six programs on a clean checkout.** The [TP2](../e72/README.md#tp2-freeze) and [TP3](../e71/README.md) inference defaults stayed fixed. The [release checks](../../plan/EXPERIMENTS.md#release-parity) cover both existing installations and a clean setup on this [workstation](hardware.json).
 
 ## Switching preserved both recipes
 
-| [Installed builds](installed.jsonl) | TP2 ready | TP3 ready | TP2 ready again | Coding | Tool calls |
+| Checkout | TP2 ready | TP3 ready | TP2 ready again | Coding | Tool calls |
 |---|---:|---:|---:|---:|---:|
-| Reference `abd2938` | 174.7 s | 95.7 s | 151.3 s | 6/6 | 6/6 |
-| Reviewed launcher `5c050fe` | 127.6 s | 93.7 s | 127.1 s | 6/6 | 6/6 |
+| [Installed, `abd2938`](installed.jsonl) | 174.7 s | 95.7 s | 151.3 s | 6/6 | 6/6 |
+| [Hardened, `5c050fe`](installed.jsonl) | 127.6 s | 93.7 s | 127.1 s | 6/6 | 6/6 |
+| [Clean, `1ba3220`](clean.jsonl) | 308.9 s | 95.6 s | 143.3 s | 6/6 | 6/6 |
 
-Each start used the same private endpoint and model name. The client streamed `323`, called two tools in parallel and generated two HumanEval programs. Each program matched its counterpart byte for byte. Requests without credentials returned HTTP 401. Five invalid launches per start left the running container healthy. The return to TP2 restored its settings, image and overlay. One round trip per revision with different cache histories cannot establish a startup speedup.
+Each round trip kept one private endpoint, key and model name. At each start the client streamed `323`, called two tools in parallel and generated two HumanEval programs. Each program matched its counterpart byte for byte. Requests without credentials returned HTTP 401. Five invalid launches per start left the running container healthy. The return to TP2 restored its settings, image and overlay and freed the third GPU.
+
+The clean install used a fresh KT image and overlay, the cached Flash-1214 checkpoint and an empty TP2 kernel cache. The first start included compilation. TP3 linked 148 files from the existing signed export into a separate install. We did not rebuild the export. The [README request](../../examples/openai-request.json) also returned `323` on all three starts. Different cache histories rule out a startup speed comparison.
 
 ## The grader no longer mounts host files
 
@@ -34,5 +37,6 @@ All 79 settings retained their defaults and destinations. The registry matched 2
 | Standalone comments | 698 | 181 |
 | Nonblank docstring lines | 1,169 | 679 |
 | README words | 4,231 | 782 |
+| Other guide words, 15 files | 125,311 | 53,438 |
 
-Code counts exclude blank lines, standalone comments, Python docstrings, tests, vendored sources, patches, generated output, evidence and sibling projects. The README count includes commands and tables. Historical results remain under their original checkpoint and driver.
+Code counts exclude blank lines, standalone comments, Python docstrings, tests, vendored sources, patches, generated output, evidence and sibling projects. Guide counts include commands and tables but exclude generated sections, plans, research, evidence and sibling projects. Historical results remain under their original checkpoint and driver. The [adaptive guide](../../docs/ADAPTIVE.md) separates both selectable modes from experimental placement. Score replays use the [frozen text at `f9b5a57`](../e69/README.md#fixed-input-scores-still-vary).

@@ -24,7 +24,7 @@ Status vocabulary (same as TASKS.md): `done`, `ready`, `quiet-host`, `gpu-window
 
 **Phase 9: [adaptive TP3](../docs/CONFIG.md#choose-a-tp3-build) is optional.** With the same predictor loaded, drafting raised correct programs/hour 34–42% but added 93–204 ms to median first text. The standard TP3 build retains true greedy decoding. Keep [prompt packing](../evidence/e64/packed.md) off and [3,840 tokens per step](../evidence/e64/prefill.md) for shared service. Larger chunks sped up solo prompts but delayed every active client when a long prompt joined.
 
-**Phase 10: [verify clean installs](../evidence/e67/README.md).** Both installed recipes passed TP2 → TP3 → TP2 before and after the security fixes. Keep the [tested effort mappings](../evidence/e65/README.md). [Alternative engines and rotated attention](../evidence/e66/README.md) still need compatible builds or disk space. Neither blocks release testing.
+**Phase 10: [clean switching passed](../evidence/e67/README.md).** A fresh TP2 build and separate install of the signed TP3 export reproduced the same six programs through TP2 → TP3 → TP2. Both recipes use the [tested effort mappings](../evidence/e65/README.md). [Alternative engines and rotated attention](../evidence/e66/README.md) still need compatible builds or disk space. Neither blocks release testing.
 
 | Phase | Deliverable and exit decision |
 |---|---|

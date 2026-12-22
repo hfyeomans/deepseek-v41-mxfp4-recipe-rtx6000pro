@@ -273,8 +273,8 @@ Work top to bottom. [Protocols](EXPERIMENTS.md#dual-profile-experiments) define 
 | T9.3 TP3 | E66: [compare #511 rotating attention groups against padding](EXPERIMENTS.md#hyperflare-upgrades). | [301/301 tensor checks passed on one GPU](../evidence/e66/README.md#tp3-rotation-preserved-the-checkpoint-slices). Three-card timing blocked on patch compatibility, true greedy and separate export space. |
 | T10.0a | E67: [simplify both recipes](EXPERIMENTS.md#release-parity) against frozen references. | [Complete](../evidence/e67/README.md). Shared launcher and benchmark logic. Tested 2,430 configurations and 71 offline contracts. |
 | T10.0b | E67: independent security review of both recipes, including the installer, runtime and graders. | [Complete](../evidence/e67/README.md#the-grader-no-longer-mounts-host-files). Fixed the findings. Both installed builds passed the authenticated round trip. |
-| T10.0c | E67: shorten operator docs, starting with the [README](../README.md). | Check instructions against clean installs. Keep historical measurements, pins and T3.45 separate. |
-| T10.1 | E67: reproduce the reviewed revision from clean installs, [switch](EXPERIMENTS.md#switching-recipes), test in OMP with the owner and rehearse rollback. | Test both profiles for interactive coding, first useful tool call, interruptions and long sessions before release. No history rewrite or artifact deletion without separate approval. |
+| T10.0c | E67: shorten operator docs, starting with the [README](../README.md). | [Complete](../evidence/e67/README.md#the-launcher-kept-its-settings). The example returned `323` on both clean installs. The README shrank 82% and the other guides 57%. |
+| T10.1 | E67: reproduce the reviewed revision from clean installs, [switch](EXPERIMENTS.md#switching-recipes), test in OMP with the owner and rehearse rollback. | [Clean switch passed](../evidence/e67/README.md#switching-preserved-both-recipes). Finish both ladders and recovery. Then test coding, first useful tool call, interrupts and long sessions in OMP. T3.45 history edits and artifact deletion require separate approval. |
 
 ## Standing rules
 
