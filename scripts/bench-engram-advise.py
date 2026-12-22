@@ -1,32 +1,5 @@
 #!/usr/bin/env python3
-"""E36 step 1/2 (T3.20 part b): what an Engram row lookup costs on the `file`
-layout, split into the *issue* phase (telling the kernel which pages to read)
-and the *gather* phase (index_select from the mapping), per issue mechanism.
-
-The served path (`_FileTable.gather`, overlay engram.py) advises every row's
-page with mmap.madvise(MADV_WILLNEED) from a 16-thread pool, then
-index_selects. E18 measured that pool at 0.7 ms for 48 rows *warm* (vs 3 us
-for a bare index_select): CPython's mmap.madvise holds the GIL, so the pool
-serialises 96 syscalls through 16 thread hand-offs. This script times, on
-the real shard and fresh random rows (mostly cold: the page cache holds a
-fraction of the 94 GiB table), the mechanisms a step-start prefetch could use:
-
-  pool-16   the served path (ThreadPoolExecutor(16), mmap.madvise per page)
-  one-thread  one thread, mmap.madvise per page (no hand-offs)
-  ctypes    one thread, libc madvise(2) via ctypes (releases the GIL per call)
-  bg        ctypes madvise on a helper thread while the caller gathers at once
-  pmadv     process_madvise(2) on the calling process: one syscall per 1024
-            page ranges (iovec batch), GIL released by ctypes
-  none      no advice: index_select faults the pages in, serialised
-
-Residency is measured with mincore(2) on every row's weight page *before*
-the lookup, so each sample reports how cold it really was; a second pass on
-the same ids gives the warm cost. Nothing here needs a GPU; run in the image:
-
-  docker run --rm --ipc=host -v ~/.cache/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash:/hfm:ro \
-    -v $PWD/scripts:/recipe:ro -v $PWD/evidence/t320-engram-prefetch/io:/out --entrypoint python dsv41-kt:recipe \
-    /recipe/bench-engram-advise.py --snapshot /hfm/snapshots/<hash> --json /out/advise.json
-"""
+"""E36: measure Engram page residency, prefetch cost and gather time on two passes over the same rows."""
 
 from __future__ import annotations
 
@@ -67,13 +40,9 @@ class FileTable(MappedTable):
         if self.pidfd < 0:
             raise OSError(ctypes.get_errno(), "pidfd_open")
 
-    # -- page sets ---------------------------------------------------------------
     def pages(self, ids: np.ndarray) -> np.ndarray:
-        """Sorted unique page offsets (into the mapping) the rows' weight and scale bytes touch."""
         w0 = self.loc["w_off"] + ids * DIM
         s0 = self.loc["s_off"] + ids * SCALE_COLS
-        # First and last page of each row's bytes (a 256 B row straddles a page boundary ~6 % of
-        # the time; the scale row is 8 B and straddles ~0.2 %); np.unique dedupes the overlap.
         w = np.concatenate([w0 // PAGE * PAGE, (w0 + DIM - 1) // PAGE * PAGE])
         s = np.concatenate([s0 // PAGE * PAGE, (s0 + SCALE_COLS - 1) // PAGE * PAGE])
         return np.unique(np.concatenate([w, s]))
@@ -87,7 +56,6 @@ class FileTable(MappedTable):
                 hit += 1
         return hit / max(1, len(pages))
 
-    # -- issue mechanisms ----------------------------------------------------------
     def issue_pool(self, pages: np.ndarray, threads: int) -> None:
         mm, pl = self.mm, pages.tolist()
         n = len(pl)
@@ -130,7 +98,6 @@ class FileTable(MappedTable):
             if r < 0:
                 raise OSError(ctypes.get_errno(), "process_madvise(MADV_WILLNEED)")
 
-    # -- gather ------------------------------------------------------------------
     def gather(self, ids: torch.Tensor, pin: bool) -> tuple[torch.Tensor, torch.Tensor]:
         n = ids.numel()
         if pin:

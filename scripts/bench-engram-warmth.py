@@ -28,7 +28,7 @@ from bench_prompts import prefill_prompt
 from evidence_manifest import engram_residency, load, locate, stamp_or_exit  # noqa: E402
 from openai_client import chat_stream, flush_between_batches, get_json
 
-CHARS_PER_TOKEN = 3.2  # markdown / code at this tokenizer (nll-corpus README: 3.1-3.4)
+CHARS_PER_TOKEN = 3.2
 
 
 class RealText:

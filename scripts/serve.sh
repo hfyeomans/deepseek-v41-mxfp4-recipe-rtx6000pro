@@ -1,18 +1,5 @@
 #!/usr/bin/env bash
-# Launch SGLang (dev-dsv41 preview) for DeepSeek-V4.1-Flash in Docker.
-#
-# PROFILE=4gpu-sglang  Option A from docs/FEASIBILITY.md. UNQUALIFIED until
-#                      experiment E9 runs on four RTX PRO 6000. Flags follow
-#                      the SGLang DeepSeek-V4.1 cookbook and 0xSero's 4-GPU
-#                      recipe; backends are left to auto-select as the cookbook
-#                      instructs.
-# PROFILE=2gpu-attempt Experiment E5 only. Requires ALLOW_UNQUALIFIED=1 and is
-#                      expected to fail during weight load.
-#
-# Engram placement (ENGRAM_PLACEMENT):
-#   dram  SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE=1 with the full FP8 table in
-#         host RAM. SGLang requests transparent huge pages where available.
-#   gpu   tables resident in VRAM (needs headroom this host lacks on 4 GPUs).
+# Experimental profiles only. Use scripts/serve-hybrid.sh for the qualified recipes.
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=scripts/load-env.sh

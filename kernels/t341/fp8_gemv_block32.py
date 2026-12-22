@@ -1,38 +1,5 @@
 #!/usr/bin/env python3
-"""T3.41 — decode-shape (M <= 4) block-[32, 32] FP8 GEMV for SM120, benched L2-cold against E20.
-
-The seven dense W8A8 projections of the TP2 rank run at decode M = 1-4 through SGLang's Triton
-`w8a8_block_fp8_matmul_triton` with the E20-tuned configs.  Those configs are tensor-core GEMM
-tiles (BLOCK_M = 16 padded rows, BLOCK_K = 32, SPLIT_K up to 16 plus a reduce launch) and move the
-weights at 428-748 GB/s against a 1,470 GB/s measured GDDR7 roof — the small shapes sit on a
-~12 us floor regardless of bytes (`evidence/e20-dense-fp8-gemm/merged/results.json`).
-
-This file holds a `tl.dot`-free GEMV: one CTA per BLOCK_N <= 32 output columns (so the CTA's
-weight rows share one block-scale column), streaming K in BLOCK_K-wide contiguous slices.  Both
-scales are folded into the activation slice once per k-slice
-(`a_eff[m, k] = a[m, k] * As[m, k // 32] * Bs[n // 32, k // 32]`), so the inner loop is a plain
-FP32 FMA row-dot per (m, n); M is a constexpr loop, the weight slice is loaded once per k-slice and
-reused for all M rows.  Optional SPLIT_K writes FP32 partials and reuses SGLang's
-`_reduce_block_fp8_split_k` (deterministic, no atomics).
-
-Numerics: FP32 FMA accumulation in a fixed order.  It is NOT bit-identical to the tensor-core
-kernel (an MMA accumulates in a different order with different intermediate rounding), and E20's
-own SPLIT_K configs are already not bit-identical to the serial kernel; the end-to-end gate is the
-serve-level NLL / tokens-moved check, exactly as E20 was gated.  Here every candidate is checked
-against the FP32 dequantised reference (E20 tolerance, rtol = atol = 1e-2) on `--seeds` seeds, and
-the max |diff| against the Triton winner is reported.
-
-Run inside the recipe container with the overlay mounted and GPU 1 free (same pattern as T3.21):
-
-  docker run --rm --gpus '"device=1"' --entrypoint python3 \\
-    -v ~/dev/src/sglang-dsv41-overlay/python/sglang:/sgl-workspace/sglang/python/sglang:ro \\
-    -v $PWD/kernels/t341:/tmp/t341:ro -v /tmp/t341-out:/out dsv41-kt:recipe \\
-    /tmp/t341/fp8_gemv_block32.py --out /out/results.json --configs-out /out/gemv_configs.json
-
-`--configs-out` writes the per-(N, K, M) winner table the overlay dispatch reads
-(`SGLANG_DSV41_FP8_GEMV_CONFIGS`); a winner is written only if it beats the Triton winner by more
-than 2 % and by more than the p10-p90 spread of either (T3.27 acceptance rule).
-"""
+"""T3.41 — decode-shape (M <= 4) block-[32, 32] FP8 GEMV for SM120, benched L2-cold against E20."""
 
 from __future__ import annotations
 
@@ -49,7 +16,6 @@ import triton.language as tl
 
 FP8 = torch.float8_e4m3fn
 BLOCK = 32
-# The seven dense (N, K) shapes of the TP2 rank (E20 / T3.21).
 SHAPES: List[Tuple[int, int]] = [
     (16384, 1280),
     (1792, 5120),
@@ -87,7 +53,7 @@ def _fp8_gemv_block32(
     n0 = pid_n * BLOCK_N
     offs_n = n0 + tl.arange(0, BLOCK_N)
     mask_n = offs_n < N
-    nb = n0 // 32  # one block-scale row for the whole tile (BLOCK_N | 32)
+    nb = n0 // 32
 
     k_per_split = tl.cdiv(tl.cdiv(K, BLOCK_K), SPLIT_K) * BLOCK_K
     k_begin = pid_k * k_per_split
@@ -102,14 +68,11 @@ def _fp8_gemv_block32(
         offs_k = k0 + tl.arange(0, BLOCK_K)
         mask_k = offs_k < k_end
         kb = offs_k // 32
-        # weight tile [BLOCK_N, BLOCK_K], fp8 -> fp32, streamed once
         w = tl.load(
             b_ptr + offs_n[:, None] * stride_bn + offs_k[None, :] * stride_bk,
             mask=mask_n[:, None] & mask_k[None, :], other=0.0,
         ).to(tl.float32)
-        # block scale of this tile's row-block along k: [BLOCK_K]
         bs = tl.load(bs_ptr + nb * stride_bsn + kb * stride_bsk, mask=mask_k, other=0.0)
-        # row 0
         a = tl.load(a_ptr + 0 * stride_am + offs_k * stride_ak, mask=mask_k, other=0.0).to(tl.float32)
         s = tl.load(as_ptr + 0 * stride_asm + kb * stride_ask, mask=mask_k, other=0.0)
         acc0 += tl.sum(w * (a * s * bs)[None, :], axis=1)
@@ -161,7 +124,6 @@ def fp8_gemv_block32(
     A: torch.Tensor, B: torch.Tensor, As: torch.Tensor, Bs: torch.Tensor, C: torch.Tensor,
     config: Dict[str, Any], partials: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
-    """Launch the GEMV for A [M<=4, K] fp8, B [N, K] fp8, As [M, K/32], Bs [N/32, K/32] into C [M, N]."""
     M, K = A.shape
     N = B.shape[0]
     assert 1 <= M <= GEMV_MAX_M
@@ -193,14 +155,10 @@ def gemv_space() -> List[Dict[str, Any]]:
     for bn, bk, split_k, warps, stages in itertools.product(
         [8, 16, 32], [128, 256, 512, 1024], [1, 2, 4], [1, 2, 4, 8], [1, 2, 3]
     ):
-        if bn * bk // 32 < warps * 32 // 4:  # fewer than 8 elements per thread: skip
+        if bn * bk // 32 < warps * 32 // 4:
             continue
         space.append({"BLOCK_N": bn, "BLOCK_K": bk, "SPLIT_K": split_k, "num_warps": warps, "num_stages": stages})
     return space
-
-
-# ---------------------------------------------------------------------------------------------
-# bench harness: rotated L2-cold weights captured in one CUDA graph, CUDA events around the replay
 
 
 def make(m: int, n: int, k: int, gen: torch.Generator):
@@ -244,7 +202,7 @@ class Timer:
 
     def run(self, fn: Callable[[int], torch.Tensor], iters: int) -> List[float]:
         for i in range(self.rotations):
-            fn(i)  # warm: JIT / config lookup outside the capture
+            fn(i)
         torch.cuda.synchronize()
         g = torch.cuda.CUDAGraph()
         with torch.cuda.graph(g):
@@ -313,12 +271,10 @@ def main() -> int:
             inputs = [make(m, n, k, g) for g in gens]
             refs = [reference(*inp) for inp in inputs]
             a, b, a_s, b_s = inputs[0]
-            # rotation set: distinct weight copies so every launch is L2-cold
             b_rot = [b] + [b.clone() for _ in range(rot - 1)]
             bs_rot = [b_s] + [b_s.clone() for _ in range(rot - 1)]
             c = torch.empty(m, n, device="cuda", dtype=torch.bfloat16)
 
-            # baseline: the overlay's E20-tuned Triton path (allocates its output, as in serving)
             def base_fn(i):
                 return w8a8_block_fp8_matmul_triton(a, b_rot[i], a_s, bs_rot[i], [BLOCK, BLOCK], output_dtype=torch.bfloat16)
 
@@ -330,7 +286,6 @@ def main() -> int:
             print(f"{n:>6} {k:>5} {m:>2} {'triton':<9} {bmed:>8.2f} {bp10:>6.2f}-{bp90:<8.2f} {weight_bytes/bmed/1e3:>7.0f} {'-':>9} {'y' if base_ok else 'N':>3} e20 rot={rot}")
             results["rows"].append({"N": n, "K": k, "M": m, "candidate": "triton_e20", "median_us": bmed, "p10_us": bp10, "p90_us": bp90, "within_tol": base_ok, "rotations": rot})
 
-            # screening pass over the space
             screened: List[Tuple[float, Dict[str, Any]]] = []
             for cfg in space:
                 split_k = cfg["SPLIT_K"]
@@ -348,7 +303,6 @@ def main() -> int:
                 t = statistics.median(timer.run(fn, args.screen_iters))
                 screened.append((t, cfg))
             screened.sort(key=lambda x: x[0])
-            # final pass: top 5, full iters, all seeds
             best: Optional[Dict[str, Any]] = None
             for _, cfg in screened[:5]:
                 split_k = cfg["SPLIT_K"]

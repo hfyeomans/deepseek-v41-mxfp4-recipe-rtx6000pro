@@ -34,7 +34,7 @@ spec = importlib.util.spec_from_file_location("evidence_manifest", HERE.parent /
 em = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(em)
 
-FIXED_NOW = 1_790_000_000.0  # 2026-09-21T...Z, any fixed instant
+FIXED_NOW = 1_790_000_000.0
 
 
 def fake_collectors(**overrides):
@@ -107,20 +107,17 @@ def test_hash_round_trip_and_tamper():
         assert em.verify(m)
         assert m.get('boot_id') == 'test-boot'
         assert not em.verify({**m, 'boot_id': 'another-boot'})
-        # key order and whitespace must not matter: a re-serialised manifest still verifies
         reordered = json.loads(json.dumps(dict(sorted(m.items(), reverse=True)), separators=(",", ":")))
         assert em.verify(reordered)
-        # every other field is covered by the hash
         for key in ("config", "box", "bios", "written_utc", "errors"):
             t = json.loads(json.dumps(m))
             t[key] = {"edited": True} if key != "written_utc" else "1999-01-01T00:00:00Z"
             assert not em.verify(t), key
-        # write/load: load refuses a tampered file
         d = pathlib.Path(home) / "mf"
         p = em.write(em.collect(base_env(home), container="dsv41-kt", collectors=fake_collectors(), now=lambda: FIXED_NOW,
                                 recipe_dir=pathlib.Path(home)), d, "dsv41-kt")
         assert p.name.endswith("-dsv41-kt.json") and (d / "current.json").read_text() == p.read_text()
-        assert em.load(p)["content_hash"] == m["content_hash"] or True  # dirs differ; just must load
+        assert em.load(p)["content_hash"] == m["content_hash"] or True
         body = json.loads(p.read_text())
         body["config"]["EXPERTS_GPU"] = "999"
         p.write_text(json.dumps(body))
@@ -142,7 +139,6 @@ def test_collect_records_failures_as_null():
         assert sorted(e.split(":")[0] for e in m["errors"]) == ["engram", "gpus", "hsmp", "image"]
         assert all("no docker here" in e for e in m["errors"])
         assert em.verify(m)
-        # a run without a container records that, not an error
         assert make_manifest(home, container=None)["container"] is None
         assert make_manifest(home, container=None)["errors"] == []
 
@@ -156,8 +152,6 @@ def test_collect_tildes_paths():
         assert m["recipe"]["dir"] == "~/recipe" and m["overlay"]["dir"] == "~/overlay"
         assert m["config"]["BIOS_SLOT"] == "3" and m["bios"]["slot_declared"] == "3"
         assert "MANIFEST_DIR" in m["config"] and "experts gpu=" in m["resolved_line"]
-        # $HOME embedded in a knob value (E35 EXTRA_DOCKER_ARGS), not only as a string prefix.
-        # EXTRA_DOCKER_ARGS is an escape hatch, so since T3.24b such a serve runs as PROFILE=developer.
         env = {**base_env(home), "PROFILE": "developer",
                "EXTRA_DOCKER_ARGS": f"-v {home}/overlay/x.py:/sgl/x.py:ro -v {home}/y:/y:ro"}
         m = em.collect(env, container=None, collectors=fake_collectors(), now=lambda: FIXED_NOW,
@@ -175,14 +169,14 @@ def test_rescrub_leaked_manifest():
         d.mkdir()
         m = make_manifest(home)
         m["config"]["EXTRA_DOCKER_ARGS"] = f"-v {home}/overlay/x.py:/sgl/x.py:ro"
-        m = em.finalize(m)  # a leaked but validly hashed manifest, as the old writer produced
+        m = em.finalize(m)
         old = m["content_hash"]
         (d / "manifest.json").write_text(json.dumps(m, indent=1) + "\n")
         a = d / "a.json"
         a.write_text(json.dumps({"tps": 1, "evidence": {"tool": "t", "recorded_utc": "x", "manifest_hash": old}}, indent=2) + "\n")
-        b = d / "b.json"  # stamped with another hash: left alone
+        b = d / "b.json"
         b.write_text(json.dumps({"evidence": {"tool": "t", "recorded_utc": "x", "manifest_hash": "f" * 64}}))
-        (d / "corpus").mkdir()  # R35: a nested run with its own (equally leaked) manifest copy
+        (d / "corpus").mkdir()
         (d / "corpus" / "manifest.json").write_text(json.dumps(m, indent=1) + "\n")
         c = d / "corpus" / "pooled.json"
         c.write_text(json.dumps({"evidence": {"tool": "t", "recorded_utc": "x", "manifest_hash": old}}))
@@ -194,11 +188,10 @@ def test_rescrub_leaked_manifest():
         assert nm["rescrubbed_from"] == old and home not in json.dumps(nm)
         assert nm["config"]["EXTRA_DOCKER_ARGS"] == "-v ~/overlay/x.py:/sgl/x.py:ro"
         assert json.loads(a.read_text())["evidence"]["manifest_hash"] == new and a.read_text().endswith("}\n")
-        assert "  \"tps\": 1" in a.read_text()  # indent=2 preserved
+        assert "  \"tps\": 1" in a.read_text()
         assert json.loads(b.read_text())["evidence"]["manifest_hash"] == "f" * 64
         problems = em.check_evidence(d.parent)
-        assert [p for p in problems if "b.json" not in p] == [], problems  # only the deliberately foreign b.json
-        # idempotent
+        assert [p for p in problems if "b.json" not in p] == [], problems
         assert em.rescrub(d, home)[:2] == (new, new)
 
 
@@ -223,9 +216,7 @@ def test_stamp_sibling_rules():
         assert ev["tool"] == "t.py" and ev["manifest_file"] == "manifest.json" and "allowed_stale" not in ev
         sibling = out.parent / "manifest.json"
         assert em.load(sibling)["content_hash"] == m["content_hash"]
-        # same manifest again in the same dir: fine (second tool of the same serve)
         em.stamp({}, out.parent / "b.json", "u.py", env=env, container_id=live, now=lambda: FIXED_NOW)
-        # a different serve's manifest into the same dir: refused, sibling untouched
         p2, m2 = _write_manifest(home, hsmp_sample=lambda: {"fclk_mhz": 2000})
         assert m2["content_hash"] != m["content_hash"]
         try:
@@ -235,7 +226,6 @@ def test_stamp_sibling_rules():
         except em.ManifestError:
             pass
         assert em.load(sibling)["content_hash"] == m["content_hash"]
-        # default lookup goes through MANIFEST_DIR; a missing file is an error with guidance, not a silent null stamp
         try:
             em.stamp({}, out, "t.py", env={**base_env(home), "MANIFEST_DIR": f"{home}/nowhere"}, container_id=live)
             raise AssertionError("missing manifest stamped")
@@ -261,7 +251,6 @@ def test_stamp_container_check():
         def gone(name):
             raise RuntimeError("docker: no such container")
 
-        # R15: an uninspectable container is refused like a stale one, and opting in records it
         try:
             em.stamp({}, out, "t.py", env=env, container_id=gone)
             raise AssertionError("uninspectable container stamped without ALLOW_STALE")
@@ -269,7 +258,6 @@ def test_stamp_container_check():
             assert "cannot be inspected" in str(e) and "ALLOW_STALE" in str(e)
         r = em.stamp({}, out, "t.py", env={**env, "EVIDENCE_MANIFEST_ALLOW_STALE": "1"}, container_id=gone)
         assert r["evidence"]["container_check"].startswith("unavailable") and r["evidence"]["allowed_stale"] is True
-        # a manifest written without a container (bench against a hand-run server) skips the check
         p0, _ = _write_manifest(home, container=None)
         r = em.stamp({}, pathlib.Path(home) / "ev0/a.json", "t.py", env={**env, "EVIDENCE_MANIFEST": str(p0)},
                      container_id=stale)
@@ -290,40 +278,30 @@ def test_check_evidence():
         p, m = _write_manifest(home)
         env = {**base_env(home), "EVIDENCE_MANIFEST": str(p)}
         live = lambda name: "c" * 64  # noqa: E731
-        # legacy file (no `evidence` key) and a non-dict JSON: exempt
         (root / "old").mkdir(parents=True)
         (root / "old/run.json").write_text(json.dumps({"tps": 40.3}))
         (root / "old/list.json").write_text("[1, 2]")
-        # stamped + sibling
         good = root / "good/a.json"
         r = em.stamp({"tps": 1}, good, "t.py", env=env, container_id=live)
         good.write_text(json.dumps(r))
-        # explicitly unmanifested
         (root / "none").mkdir()
         rn = em.stamp({}, root / "none/a.json", "t.py", env={**env, "EVIDENCE_MANIFEST": "none"})
         (root / "none/a.json").write_text(json.dumps(rn))
         assert em.check_evidence(root) == []
 
-        # null hash with no reason
         bad = json.loads(json.dumps(rn))
         del bad["evidence"]["unmanifested"]
         (root / "none/b.json").write_text(json.dumps(bad))
-        # stamped but sibling missing
         (root / "orphan").mkdir()
         (root / "orphan/a.json").write_text(json.dumps(r))
-        # sibling tampered after the fact
         (root / "tamper").mkdir()
         (root / "tamper/a.json").write_text(json.dumps(r))
         t = json.loads((good.parent / "manifest.json").read_text())
         t["config"]["EXPERTS_GPU"] = "1"
         (root / "tamper/manifest.json").write_text(json.dumps(t))
-        # stamped with a hash that is not the (valid) sibling's
         (root / "mismatch").mkdir()
         (root / "mismatch/manifest.json").write_text(json.dumps(make_manifest(home, hsmp_sample=lambda: None)))
         (root / "mismatch/a.json").write_text(json.dumps(r))
-        # R15: a post-cut-over stamp whose container check was "unavailable" without allowed_stale
-        # (hand-edited, or written by the pre-T3.43b stamp); the same before the cut-over is exempt,
-        # as is one that opted in
         (root / "unverified").mkdir()
         u = json.loads(json.dumps(r)); u["evidence"]["container_check"] = "unavailable: RuntimeError"
         u["evidence"]["recorded_utc"] = "2026-10-12T00:00:00Z"

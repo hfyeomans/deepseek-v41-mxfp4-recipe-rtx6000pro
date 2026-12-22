@@ -1,13 +1,4 @@
-"""Does a client that closes its HTTP connection mid-decode free its slot? (T3.44)
-
-Four concurrent streaming chat requests with ~32K-token prompts and max_tokens 2048 (long decode).
-Client 0 closes its socket after --cut-tokens streamed tokens; the other three run to completion.
-In parallel the scheduler log is tailed for `#running-req` and abort lines, so the result records
-when (and whether) the server's running count dropped from 4 to 3 relative to the cut.
-Require an observed 4 to 3 transition before any surviving peer finishes, within --abort-within seconds.
-
-    python3 scripts/verify-disconnect-abort.py --output evidence/t344/disconnect-c4-32k.json
-"""
+"""Does a client that closes its HTTP connection mid-decode free its slot? (T3.44)"""
 from __future__ import annotations
 
 import argparse, json, random, subprocess, sys, threading, time, urllib.request

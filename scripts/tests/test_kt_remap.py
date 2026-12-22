@@ -1,21 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the per-layer expert remap (overlay kt_remap.py, recipe T3.8b).
-
-Runs INSIDE the recipe image via scripts/tests/run-kt-remap-tests.sh against a stub
-sglang package holding only kt_contract.py and kt_remap.py (torch, CPU only).
-
-What a wrong implementation would get wrong, and which test catches it:
-  - perm and its inverse swapped (expert tensors renamed by perm instead of
-    inv, or the gate rows gathered by inv instead of perm): the GPU slots would
-    hold experts the gate does not score there        -> test_routing_is_invariant
-  - the hot set not landing in slots 0..G-1, or the cold slots not in
-    ascending checkpoint order                        -> test_slots
-  - the fused shared expert (renamed to experts.<n> later) or a layer the map
-    does not cover being permuted                     -> test_untouched
-  - a hash-routed layer (tid2eid) silently remapped   -> test_untouched
-  - a map for another placement (num_gpu_experts) or
-    with duplicate / out-of-range ids accepted        -> test_file_validation
-"""
+"""Tests for the per-layer expert remap (overlay kt_remap.py, recipe T3.8b)."""
 from __future__ import annotations
 
 import json
@@ -28,7 +12,7 @@ import torch
 from sglang.srt.layers.moe.kt_contract import KTContractError  # noqa: E402
 from sglang.srt.layers.moe.kt_remap import ExpertRemap, load_cached  # noqa: E402
 
-N, G = 12, 5  # experts per layer, GPU slots
+N, G = 12, 5
 
 
 def make() -> ExpertRemap:
@@ -48,23 +32,19 @@ def test_slots() -> None:
 def test_untouched() -> None:
     r = make()
     w = torch.arange(N * 4, dtype=torch.float32).reshape(N, 4)
-    # layer not in the map: identity, same object
     name, out = r.remap_weight("model.layers.1.mlp.experts.7.gate_proj.weight", w)
     assert name == "model.layers.1.mlp.experts.7.gate_proj.weight" and out is w
     name, out = r.remap_weight("model.layers.1.mlp.gate.weight", w)
     assert name == "model.layers.1.mlp.gate.weight" and out is w
-    # shared experts and non-MoE tensors are not expert tensors
     for n in ("model.layers.0.mlp.shared_experts.gate_proj.weight",
               "model.layers.0.self_attn.wq_a.weight", "model.layers.0.mlp.gate.weight_scale_inv"):
         assert r.remap_weight(n, w) == (n, w)
-    # the fused shared expert must not reach the remap once renamed to experts.<N>
     try:
         r.remap_weight(f"model.layers.0.mlp.experts.{N}.gate_proj.weight", w)
     except KTContractError as e:
         assert "outside" in str(e), e
     else:
         raise AssertionError("expert id N accepted")
-    # hash-routed layers cannot be remapped
     try:
         r.remap_weight("model.layers.0.mlp.topk.tid2eid", w)
     except KTContractError as e:
@@ -72,7 +52,6 @@ def test_untouched() -> None:
     else:
         raise AssertionError("tid2eid of a remapped layer accepted")
     assert r.remap_weight("model.layers.1.mlp.topk.tid2eid", w) == ("model.layers.1.mlp.topk.tid2eid", w)
-    # a gate of the wrong width is refused, not silently gathered
     try:
         r.remap_weight("model.layers.0.mlp.gate.weight", w[:3])
     except KTContractError:
@@ -112,15 +91,13 @@ def test_routing_is_invariant() -> None:
 
     x = torch.randn(tokens, hidden)
     for b, bp in ((bias, bias_p), (bias_vl, bias_vl_p)):
-        want = (x @ gate_w.T + b).topk(k, dim=-1).indices  # checkpoint ids
-        got_slots = (x @ gate_p.T + bp).topk(k, dim=-1).indices  # physical slots
+        want = (x @ gate_w.T + b).topk(k, dim=-1).indices
+        got_slots = (x @ gate_p.T + bp).topk(k, dim=-1).indices
         perm = torch.tensor(r.perm(0))
         assert torch.equal(perm[got_slots], want), "permuted gate routes to different experts"
-        # and every chosen slot holds the tensor of the expert the original gate chose
         for tok in range(tokens):
             for j in range(k):
                 assert float(slots[int(got_slots[tok, j])][0, 0]) == float(want[tok, j])
-    # hot set on GPU: every id the map lists is in a slot < G
     assert {int(perm[s]) for s in range(G)} == {11, 3, 7, 0, 9}
 
 
@@ -134,7 +111,6 @@ def test_file_validation() -> None:
         r = ExpertRemap.from_file(p, N, G)
         assert r.source == "unit" and sorted(r.layers) == [0, 1]
         assert load_cached(p, N, G) is load_cached(p, N, G) and load_cached(None, N, G) is None
-        # a map for another placement
         try:
             ExpertRemap.from_file(p, N, G + 1)
         except KTContractError as e:

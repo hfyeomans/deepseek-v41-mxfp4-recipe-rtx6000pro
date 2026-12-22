@@ -1,19 +1,5 @@
 #!/usr/bin/env python3
-"""E4b: do CPU reads and GPU DMA reads of host DRAM contend, or add up?
-
-Runs inside a torch container with --gpus all. Measures, each for --seconds:
-  1. CPU read-only bandwidth alone (torch f32 sum over an 8 GiB tensor, --cpu-threads intra-op threads)
-  2. Pinned host-to-device copy alone on every GPU concurrently (one stream per GPU, 4 GiB buffers)
-  3. Both at once
-and reports GB/s for each side and the combined total. If the CPU-side ceiling (~125 GB/s read on the
-16-core 9955WX, E1b) is a core-complex-to-IO-die fabric limit rather than a DIMM limit, DMA traffic that
-enters at the IO die should add on top of it; if it is a DIMM/controller limit, the two sides will share.
-
-Feeds: FEASIBILITY.md Option B ("split DRAM-resident experts between CPU compute and PCIe streaming").
-
-  docker run --rm --gpus all -v "$PWD/scripts:/s:ro" -v "$PWD/results:/r" --entrypoint python3 \
-      dsv4-nvfp4:recipe /s/bench-dram-contention.py --output /r/e4b.json
-"""
+"""E4b: do CPU reads and GPU DMA reads of host DRAM contend, or add up?"""
 import argparse
 import json
 import threading
@@ -99,7 +85,6 @@ def main():
     res["phases"]["cpu_only"] = run_phase("CPU read only", args.seconds, cpu_x, gpu_bufs, True, False)
     res["phases"]["h2d_only"] = run_phase("H2D all GPUs only", args.seconds, cpu_x, gpu_bufs, False, True)
     res["phases"]["both"] = run_phase("CPU read + H2D all GPUs", args.seconds, cpu_x, gpu_bufs, True, True)
-    # repeat the solo CPU phase so thermal/clock drift is visible
     res["phases"]["cpu_only_repeat"] = run_phase("CPU read only (repeat)", args.seconds, cpu_x, gpu_bufs, True, False)
 
     solo = res["phases"]["cpu_only"]["cpu_read_gbps"] + res["phases"]["h2d_only"]["h2d_total_gbps"]

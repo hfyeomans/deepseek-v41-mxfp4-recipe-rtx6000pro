@@ -1,31 +1,5 @@
 #!/usr/bin/env python3
-"""T3.6c / E18: Engram lookups straight from the checkpoint shard on NVMe.
-
-V4.1-Flash stores each Engram table as one contiguous fp8 tensor plus an e8m0
-scale tensor inside a single safetensors shard (layer 1 -> model-00047,
-layer 14 -> model-00048; 384,006,168 rows x 256 B + 8 B = 94.4 GiB each).
-A file-backed layout is therefore an mmap of the shard and two views -- the
-page cache is the row cache. This script answers, on the real file:
-
-  1. bit-exactness: rows read through the mmap == rows read via safetensors;
-  2. miss latency: random rows on a cold cache, T=1 (48 rows) and a 4,096-token
-     prefill chunk (196,608 rows), for three gather strategies:
-       torch   torch.index_select on the mmap'd tensor (faults serialised per
-               torch thread);
-       preadv  N Python threads doing os.preadv of 264 B rows (kernel readahead
-               off, queue depth = threads);
-       willneed madvise(MADV_WILLNEED) on every row's page, then index_select;
-  3. hit latency: the same ids again (page-cache warm).
-
-Run inside dsv41-kt:recipe (needs torch) with the HF dir mounted at /hfm:
-
-  docker run --rm --ipc=host -v ~/.cache/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash:/hfm:ro \
-    -v $PWD/scripts:/recipe:ro -v $PWD/evidence/e18-engram-file:/out --entrypoint python dsv41-kt:recipe \
-    /recipe/bench-engram-file.py --snapshot /hfm/snapshots/<hash> --json /out/cold.json
-
-Drop the page cache (owner: `sudo sh -c 'echo 1 > /proc/sys/vm/drop_caches'`)
-before a cold run, or run right after a reboot. Nothing here needs a GPU.
-"""
+"""T3.6c / E18: Engram lookups straight from the checkpoint shard on NVMe."""
 
 from __future__ import annotations
 
@@ -77,8 +51,6 @@ class FileTable(MappedTable):
         def advise(lo: int, hi: int) -> None:
             for j in range(lo, hi):
                 r = idl[j]
-                # Advise the whole byte range of each row, not just its first page: a 256 B
-                # weight row starts in one page and ends in the next ~6 % of the time.
                 a0 = w_off + r * DIM
                 a = a0 // page * page
                 self.mm.madvise(mmap.MADV_WILLNEED, a, (a0 + DIM - 1) // page * page - a + page)
@@ -130,7 +102,6 @@ def main() -> int:
     def fresh_ids(n: int) -> torch.Tensor:
         return torch.randint(0, loc["rows"], (n,), dtype=torch.int64)
 
-    # ---- 1. bit-exactness against safetensors' own reader ------------------
     if not args.skip_exact:
         from safetensors import safe_open
 
@@ -148,7 +119,6 @@ def main() -> int:
         report["bit_exact_64_rows"] = ok
         if not ok:
             return 1
-        # and the dequant path works on the mapped dtypes
         y = dequant(w, s)
         print(f"dequant ok: {tuple(y.shape)} bf16, mean|y| {y.float().abs().mean():.4f}")
 

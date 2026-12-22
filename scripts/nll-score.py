@@ -68,7 +68,6 @@ REPO = HERE.parent
 
 
 def portable(path) -> str:
-    """Record paths relative to the repo root so evidence JSON carries no home directory."""
     p = pathlib.Path(path).resolve()
     try:
         return str(p.relative_to(REPO))
@@ -135,7 +134,6 @@ def pooled_stats(pairs: list[tuple[list[float], list[float], int]]) -> dict:
         base_all.extend(base_lps[:n])
     st = paired_stats(new_all, base_all)
     # Cluster-robust se with one cluster per text: per-token deltas are not iid across a text
-    # (one prefill batch shape per chunk), so the iid se understates the uncertainty of the mean.
     n_tot = st["n"]
     st["texts"] = len(pairs)
     if n_tot:
@@ -145,7 +143,7 @@ def pooled_stats(pairs: list[tuple[list[float], list[float], int]]) -> dict:
             acc += (sum(new_lps[i] - base_lps[i] for i in range(n)) - n * mean_d) ** 2
         st["se_cluster"] = math.sqrt(acc) / n_tot
         st["z_cluster"] = z_score(mean_d, st["se_cluster"])
-    else:  # nothing paired: keep the keys so a reader fails on `n == 0`, not on a KeyError
+    else:
         st["se_cluster"] = 0.0
         st["z_cluster"] = 0.0
     return st

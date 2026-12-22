@@ -59,7 +59,7 @@ def split_requests(buf: torch.Tensor, cols: list[str], layer: int) -> list[tuple
     ranges: list[tuple[int, int]] = []
     start = None
     for i, s in enumerate(seq):
-        if s == 0:  # step 0 or an unrecorded row
+        if s == 0:
             if start is not None:
                 ranges.append((start, i))
                 start = None
@@ -74,7 +74,6 @@ def split_requests(buf: torch.Tensor, cols: list[str], layer: int) -> list[tuple
 
 
 def first_diff(a: torch.Tensor, b: torch.Tensor, cols: list[str], layers: int, marker: int) -> dict | None:
-    """a, b: [steps, layers, columns] for two repeats (truncated to the shorter)."""
     n = min(a.shape[0], b.shape[0])
     a, b = a[:n], b[:n]
     for step in range(n):

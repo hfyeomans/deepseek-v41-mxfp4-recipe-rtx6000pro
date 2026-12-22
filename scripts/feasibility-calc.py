@@ -32,46 +32,17 @@ from pathlib import Path
 
 GIB = 2**30
 
-# Default per-GPU reserve for CUDA context, NCCL buffers, cuBLAS/FlashInfer
-# workspaces, CUDA-graph pools and activations. 0xSero's 4x RTX PRO 6000
-# recipe and vLLM issue #56700 both land near 0.85-0.95 utilisation with 4-6
-# GiB of non-weight, non-KV residency per GPU. 4 GiB is the optimistic end.
 DEFAULT_GPU_RESERVE_GIB = 4.0
-# KV cache: 890 bytes/token/sequence (vLLM recipe & LibertAI card; CSA2).
 KV_BYTES_PER_TOKEN = 890
-# Host reserve for OS, page cache, serving process, tokenizer, pinned staging.
 DEFAULT_HOST_RESERVE_GIB = 24.0
-# Architecture constants from deepseek-ai/DeepSeek-V4.1-Flash config.json
-# (text_config): 40 MoE layers x 384 routed experts, 6 routed per token.
 MOE_LAYERS = 40
 ROUTED_EXPERTS = 384
 EXPERTS_PER_TOKEN = 6
 ATTENTION_HEADS = 64  # TP degree must divide this for plain tensor parallelism
-# Engram host footprint per mode. "dram" is the checkpoint's own tables (read from the
-# budget JSON, 188.83 GiB for the FP8 shards); the others are absolute sizes of re-quantised
-# tables measured elsewhere, so they do not scale with the budget (R25: before 2026-10-11
-# they were fractions of a hard-coded 188.83 and would have silently drifted on another budget).
-# fp4: LibertAI's NVFP4 tables total 97.28 GiB.
-# q3k: vcruz305's GGUF ladder quotes ~40,284 MiB per table at q3_K (2 tables).
 ENGRAM_HOST_GIB = {"dram": None, "dram-fp4": 97.28, "dram-q3k": 2 * 40284 / 1024}
-# Measured on this host: E1b read-only DRAM bandwidth from the CPU cores is
-# ~125 GB/s at 16 threads (evidence/e1b-dram-read-bandwidth.json); E1's 146 GB/s
-# counted read+write of a copy. Theoretical 8ch DDR5-6400 is 409.6; the gap is a
-# CPU-side (core-complex to IO-die) limit, not the DIMMs: E4b shows GPU DMA reads
-# of the same DRAM add on top (evidence/e4b-dram-contention-cpu-vs-dma.json).
-# E25 (C/OpenMP, pinned) confirmed it directly: 62-63 GB/s per CCD, 125 with both,
-# 235 socket total with both GPUs' DMA (evidence/e25-dram-revalidation/).
-# E27 (2026-09-23, BIOS slot 3: FCLK 2000 -> 2100 MHz with VSOC 1.05 V / VDDG
-# 950 mV) lifted the per-CCD link to 66 GB/s and the socket read to 131-132
-# (evidence/bios-trials/2026-09-23-boot{7,8,9,12}-*). Default moved 125 -> 131;
-# pass --dram-gbps 125 to reproduce the FCLK-2000 figures quoted in older docs.
+# Measured read bandwidth: evidence/bios-trials/ (E27) and evidence/e4b-dram-contention-cpu-vs-dma.json.
 DEFAULT_DRAM_GBPS = 131.0
-# PCIe 5.0 x16 pinned H2D per card, measured in E4/E4b: 53 GiB/s = 57 GB/s per
-# card, both cards concurrently 114 GB/s aggregate (independent links).
 DEFAULT_PCIE_GBPS_PER_GPU = 57.0
-# GPU-side time per decoded token for the resident part of the model. The
-# sibling V4-Flash NVFP4 TP2 deployment decodes at ~200 tok/s = 5 ms/token on
-# these cards; V4.1 activates fewer parameters, so this is conservative.
 DEFAULT_GPU_MS_PER_TOKEN = 5.0
 
 
@@ -172,19 +143,12 @@ def evaluate_hybrid(budget: dict, *, gpus: int, gpu_gib: float, host_gib: float,
     host_need = cpu_bytes + engram_host + host_reserve_gib * GIB
     host_margin = host_gib * GIB - host_need
 
-    # Uniform routing: each of the 240 expert activations per token hits a
-    # CPU expert with probability (1 - gpu_fraction), minus the placement skew.
     cpu_activation_share = max(0.0, (1 - gpu_fraction) * (1 - activation_skew))
     bytes_per_token = MOE_LAYERS * EXPERTS_PER_TOKEN * cpu_activation_share * per_expert
     dram_ms = bytes_per_token / (dram_gbps * 1e9) * 1e3
     pcie_ms = bytes_per_token / (pcie_gbps_per_gpu * gpus * 1e9) * 1e3
     decode_cpu = 1e3 / (gpu_ms_per_token + dram_ms) if bytes_per_token else 1e3 / gpu_ms_per_token
     decode_pcie = 1e3 / (gpu_ms_per_token + pcie_ms) if bytes_per_token else 1e3 / gpu_ms_per_token
-    # Split: CPU cores compute some DRAM experts while the GPUs stream the rest
-    # over PCIe. E4b measured the two DRAM read paths as additive (98 %), so the
-    # DRAM side runs at the sum of both bandwidths. Upper bound: assumes CPU
-    # compute keeps up with its share of the bytes (E6 stage 0 reached 94 of
-    # 125 GB/s while computing) and perfect overlap with the GPU part.
     split_gbps = dram_gbps + pcie_gbps_per_gpu * gpus
     split_ms = bytes_per_token / (split_gbps * 1e9) * 1e3
     decode_split = 1e3 / (gpu_ms_per_token + split_ms) if bytes_per_token else 1e3 / gpu_ms_per_token

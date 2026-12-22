@@ -1,43 +1,5 @@
 #!/usr/bin/env python3
-"""GPU test for the persistent FlashInfer CUTLASS MXFP4 MoE workspace (recipe E34d-v (i)).
-
-Runs INSIDE the recipe image with the overlay's python/sglang mounted over the installed
-package (scripts/tests/run-moe-workspace-tests.sh); needs one GPU for a few seconds (the
-SM120 `cutlass_fused_moe` MXFP4 x MXFP8 kernel). Safe while a server is not using GPU 0.
-
-Background: without `workspace_buffer=` FlashInfer allocates and frees a ~1 GiB scratch
-tensor on every `cutlass_fused_moe` call. Over a long prefill that churn fragments the
-caching allocator until no contiguous block of that size is left (1M x 1 died at a ~306K
-prefix, 262K x 4 at ~190K, both with >1.8 GiB reserved-but-free). The overlay's
-`fused_experts_none_to_flashinfer_mxfp4` now hands FlashInfer one persistent per-device
-buffer sized by `cutlass_fused_moe_workspace_size` for the prefill-chunk ceiling.
-
-What a wrong implementation would get wrong, and which assertion catches it:
-  - a buffer that changes the kernel's result (the kernel reading stale scratch it does
-    not initialise, or a mis-sized buffer the binding does not reject) -> bit-equality of
-    the with-buffer and per-call outputs at every row count, including the ceiling row
-    count itself and a 1-row call.
-  - a size estimate that does not match what the binding will demand (wrong hidden dim,
-    top-k, expert count, dtype or flag) -> `size matches the binding`: a buffer of
-    exactly `size_for(rows)` must be accepted for `rows` and a buffer 128 bytes short of
-    it must be rejected by the binding; an undersized estimate would already fail the
-    equality runs with the binding's "workspace_buffer too small". (The size is measured
-    to be independent of the intermediate dim, so a wrong FP4 packing multiplier is
-    harmless and not detectable here.)
-  - a non-monotonic size (so a ceiling-sized buffer could be too small for fewer rows)
-    -> `size is monotonic` over a ladder of row counts.
-  - reallocating the buffer (a graph that captured its address would replay into freed
-    memory) -> the data_ptr is the same after every call, including the one above the
-    ceiling, which must fall back to per-call allocation and warn once.
-  - allocating inside CUDA graph capture (the buffer would live in the graph pool) ->
-    the capture guard raises when `is_current_stream_capturing` reports capture.
-  - a kill switch that does not actually bypass the buffer -> with
-    SGLANG_FLASHINFER_MOE_PERSISTENT_WORKSPACE=0 no buffer may exist after a call.
-
-The model shape is DSv4.1-Flash's MoE slice per TP=2 rank (hidden 5120, intermediate
-1152 per partition, top-k 6, SwigluStep with clamp 10) over 8 experts so the weights stay
-small; the exact DSv4 workspace size (219 GPU experts, 8192-row chunk) is only reported.
-"""
+"""GPU test for the persistent FlashInfer CUTLASS MXFP4 MoE workspace (recipe E34d-v (i))."""
 from __future__ import annotations
 
 import contextlib
@@ -52,12 +14,12 @@ from sglang.srt.layers.moe.moe_runner.base import MoeRunnerConfig
 from sglang.srt.layers.moe.token_dispatcher.standard import StandardDispatchOutput
 from sglang.srt.layers.moe.topk import StandardTopKOutput
 
-DEV = torch.device("cuda", 0)  # the workspace store is keyed by the indexed device
+DEV = torch.device("cuda", 0)
 HIDDEN = 5120
-INTER = 1152  # moe_intermediate_size 2304 / TP 2
+INTER = 1152
 TOP_K = 6
 EXPERTS = 8
-CEILING = 2048  # stands in for the 8192-row prefill chunk
+CEILING = 2048
 
 
 def make_quant_info():
@@ -66,7 +28,6 @@ def make_quant_info():
     g = torch.Generator(device=DEV).manual_seed(1234)
     w13 = torch.randint(0, 256, (EXPERTS, 2 * INTER, HIDDEN // 2), dtype=torch.uint8, device=DEV, generator=g)
     w2 = torch.randint(0, 256, (EXPERTS, HIDDEN, INTER // 2), dtype=torch.uint8, device=DEV, generator=g)
-    # E8M0 scales near 2^-3 so random FP4 words do not overflow bf16 through the clamp.
     w13_s = torch.randint(122, 126, (EXPERTS, 2 * INTER, HIDDEN // 32), dtype=torch.uint8, device=DEV, generator=g)
     w2_s = torch.randint(122, 126, (EXPERTS, HIDDEN, INTER // 32), dtype=torch.uint8, device=DEV, generator=g)
     w13_s = block_scale_interleave(w13_s).reshape_as(w13_s).view(torch.float8_e8m0fnu)
@@ -97,7 +58,6 @@ def make_dispatch(rows: int, seed: int) -> StandardDispatchOutput:
     logits = torch.randn(rows, EXPERTS, dtype=torch.float32, device=DEV, generator=g)
     w, ids = torch.topk(logits, TOP_K, dim=-1)
     w = torch.softmax(w, dim=-1)
-    # some rows route only to a subset (masked experts, as the kt wrapper does)
     ids[::7, 0] = -1
     return StandardDispatchOutput(
         hidden_states=x,
@@ -161,8 +121,6 @@ def test_size_matches_the_binding(quant_info):
     ws = workspace()
     assert ws is not None and ws.max_rows == rows and ws.buffer.numel() == exact, (ws and ws.buffer.numel(), exact)
     assert torch.equal(ref, got)
-    # an undersized buffer must be refused by the binding, not silently used
-    # (the config is pre-marked as fitting so the overlay's own check is bypassed)
     fc._MOE_WORKSPACES.clear()
     fc._MOE_WORKSPACES[DEV] = fc._MoeWorkspace(
         buffer=torch.empty(exact - 128, dtype=torch.uint8, device=DEV),
@@ -201,7 +159,6 @@ def test_outputs_match_per_call(quant_info):
             if rows in refs:
                 assert torch.equal(got, refs[rows]), f"output differs at {rows} rows"
             assert not got.isnan().any() and not got.isinf().any(), rows
-        # above the ceiling: still correct, per-call allocation, one warning, no realloc
         rows = CEILING + 1
         d = make_dispatch(rows, seed=rows)
         with envs.SGLANG_FLASHINFER_MOE_PERSISTENT_WORKSPACE.override(0):
@@ -242,7 +199,6 @@ def main() -> int:
     if not torch.cuda.is_available():
         print("moe workspace tests: no GPU; skipped")
         return 3
-    # the fused func reaches for the TP group only to pick an allocator for `out`
     fc.get_tp_group = lambda: None
     fc.use_symmetric_memory = lambda *a, **k: contextlib.nullcontext()
     fc.is_allocation_symmetric = lambda: False

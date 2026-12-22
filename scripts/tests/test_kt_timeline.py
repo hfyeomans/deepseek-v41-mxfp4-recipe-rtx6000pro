@@ -45,7 +45,7 @@ os.environ["KT_TIMELINE_DUMP_MAX_TOKENS"] = "4"
 
 import torch  # noqa: E402
 
-torch.cuda.is_current_stream_capturing = lambda: False  # no CUDA context in the test image
+torch.cuda.is_current_stream_capturing = lambda: False
 
 
 class _FakeStream:
@@ -114,7 +114,7 @@ def replay(tl, key, sampled_expected):
     rec = tl.begin_step(key, n_segments=2, n_breaks=1)
     check(rec.sampled == sampled_expected, f"replay n={rec.n} sampled={rec.sampled} expected {sampled_expected}")
     if rec.sampled:
-        CLOCK.push(10.0, 12.0, 15.0, 18.0)  # seg0 start/end, seg1 start/end
+        CLOCK.push(10.0, 12.0, 15.0, 18.0)
     rec.seg_start(0)
     rec.seg_end(0)
     rec.break_start(0, "engram")
@@ -170,14 +170,12 @@ def test_bucket_math_matches_scripted_clock():
 
 
 def test_sampling_schedule(tl):
-    # already did n=0 (sampled). SAMPLE=2, MAX_RECORDS=2 -> n=1 no, n=2 yes, n=3 no, n=4 no (cap), n=5 no
     for n, exp in ((1, False), (2, True), (3, False), (4, False), (5, False)):
         replay(tl, "decode:1", sampled_expected=exp)
     tl._flush_ticks()
     steps, ticks = read_records()
     check(len(steps) == 2, f"2 sampled steps after 6 replays with SAMPLE=2, MAX_RECORDS=2 (got {len(steps)})")
     check([t["n"] for t in ticks] == list(range(6)), "a tick for every replay, in order")
-    # a second key has its own counter
     tl.begin_capture("decode:4")
     tl.end_capture()
     r = tl.begin_step("decode:4", 2, 1)
@@ -196,7 +194,7 @@ def test_dump_gating(tl):
     tl.end_capture()
     x = torch.arange(8, dtype=torch.float32).view(2, 4)
     h = tl.dump_begin(3, {"hidden_states": x, "topk_ids": None})
-    x.mul_(0)  # the in-place mask that follows in apply()
+    x.mul_(0)
     check(torch.equal(h["tensors"]["hidden_states"], torch.arange(8, dtype=torch.float32).view(2, 4)), "dump_begin snapshots before the in-place mask")
     check("topk_ids" not in h["tensors"], "None tensors are skipped")
     tl.dump_end(h, {"kt_output": torch.ones(2, 4)})
@@ -248,13 +246,10 @@ def test_report_script_reproduces_buckets():
     exp = {"export": 0.7, "gpu_experts": 1.3, "cpu_wait": 1.6, "h2d": 0.3, "combine": 0.5, "engram_break": 3.0}
     for k, v in exp.items():
         check(approx(b[k], v, 1e-4), f"report {k} = {v} (got {b[k]:.4f})")
-    # other_gpu = segments (5.0) - layer spans (1.9 + 2.5)
     check(approx(b["other_gpu"], 0.6, 1e-4), f"report other_gpu = 0.6 (got {b['other_gpu']:.4f})")
     check(approx(e["gpu_bucket_sum_ms"], 8.0, 1e-4), "report GPU bucket sum = 8.0 = gpu span")
     check(approx(e["median_gpu_span_ms"], 8.0, 1e-6), "report gpu span 8.0")
     check(e["median_event_consistency_err"] < 1e-6, "event consistency exact on scripted clock")
-    # the scripted replays have no GPU work, so the host period is tiny and the GPU sum (8 ms) cannot
-    # match it: the identity check must FAIL here (exit 2), proving it is not tautological.
     check(r.returncode == 2 and e["identity_err"] > 0.05, f"identity check fails on scripted data (rc={r.returncode}, err={e['identity_err']:.2f})")
     check(e["step_source"] == "unsampled tick period", "step time comes from unsampled ticks when present")
     check(e["ladder_ms"]["bench_ms_per_token"] == 20.0 and "outside_replay_ms" in e["ladder_ms"], "ladder filled from --bench-ms-per-token")
@@ -269,7 +264,6 @@ def test_report_keeps_rank_clocks_separate():
         paths.append(path)
         with open(path, "w") as f:
             for tick in ticks[:4]:
-                # Recording steps 0 and 2 adds a sync to the following interval.
                 n = tick["n"]
                 ms = rank * 100 + n * period + 30 * ((n > 0) + (n > 2))
                 print(json.dumps(dict(tick, t0_ns=ms * 1_000_000)), file=f)

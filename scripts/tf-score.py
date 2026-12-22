@@ -1,20 +1,5 @@
 #!/usr/bin/env python3
-"""E35 substitute quality gate: paired teacher-forced next-token logprob.
-
-Decoder SWA bounded replay refuses prompt logprobs (only the last 128 rows of an
-extend are computed past layer 20), so the T3.28 corpus NLL cannot run on it.
-This scores p(x_k | x_<k) for sampled k via /generate with input_ids=x_<k,
-max_new_tokens=1 and token_ids_logprob=[x_k] (reads output_token_ids_logprobs).
-Three request shapes, matching the two production shapes plus the worst case:
-
-  fresh   /flush_cache before each request -> full prefill of k tokens
-  ext     positions k0+1..k0+N in order; the radix hit is page-aligned (256), so
-          the extend length cycles 1..256 (chat-turn shape; 1 is the worst case)
-
-Token ids come from a corpus JSON dir written by scripts/nll-score.py --corpus
-(per-text token_ids). Output: one JSON with per-shape per-position logprobs.
---compare pools (B - A) per shape over common positions and prints mean / se.
-"""
+"""E35 substitute quality gate: paired teacher-forced next-token logprob."""
 import argparse
 import json
 import math
@@ -69,7 +54,6 @@ def run(args):
     rng = random.Random(args.seed)
     out = {"shapes": {}, "corpus_json_dir": args.corpus_json_dir, "seed": args.seed}
     t0 = time.time()
-    # fresh: fixed positions + random ones, each after /flush_cache
     fresh = {}
     for name, ids in texts.items():
         n = len(ids)
@@ -83,7 +67,6 @@ def run(args):
         print(f"fresh {name}: {len(rows)} positions, mean lp {sum(r['logprob'] for r in rows)/len(rows):.4f} "
               f"({time.time()-t0:.0f}s)", flush=True)
     out["shapes"]["fresh"] = fresh
-    # ext1 / ext32: prefill k0 once, then cache-hit extends of 1 / 32 tokens
     for shape, step, count in (("ext", 1, args.ext_count),):
         res = {}
         for name, ids in texts.items():
@@ -94,7 +77,7 @@ def run(args):
             else:
                 count_t = count
             flush(url)
-            tf_logprob(url, ids, k0)  # warm the radix cache to k0
+            tf_logprob(url, ids, k0)
             rows = []
             for j in range(1, count_t + 1):
                 rows.append(tf_logprob(url, ids, k0 + step * j))

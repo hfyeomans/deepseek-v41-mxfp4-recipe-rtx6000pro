@@ -115,7 +115,6 @@ def developer_only(knob: Knob) -> str:
 
 
 REGISTRY: tuple[Knob, ...] = (
-    # ---- profile (T3.24a) ---------------------------------------------------------------
     Knob("PROFILE", "str", "qualified",
          "Profile file to load under the environment: a name -> config/profiles/<name>.env, or a path. "
          "`qualified` = drafts off and context ladder. `adaptive` = Flash-1214 TP2 compact DSpark at 262K x 4. "
@@ -124,7 +123,6 @@ REGISTRY: tuple[Knob, ...] = (
     Knob("PROFILE_OVERRIDES", "str", "",
          "Derived, not settable: the knobs the environment set on top of the profile, in registry order "
          "(what the `resolved:` line prints as overrides=[...] and the launch manifest records)."),
-    # ---- image / paths / network --------------------------------------------------------
     Knob("IMAGE", "str", "dsv41-kt:recipe", "Image built by config/Dockerfile.dsv41-kt (dev-dsv41 + pruned kt-kernel)."),
     Knob("TP_GPU_IDS", "str", "0,1",
          "Two ascending host nvidia-smi indices (e.g. 0,2). Docker exposes only this pair to TP2. "
@@ -162,7 +160,6 @@ REGISTRY: tuple[Knob, ...] = (
          "re-compiled the first prefill's Triton kernels on the first user request (+14 s on a 16K prompt, T3.47 / "
          "E40). Keyed by kernel source hash, so an overlay or image change is a miss, not a stale hit. "
          "Empty = ephemeral, as before.", empty_disables=True, evidence="evidence/t310/"),
-    # ---- evidence manifest (T3.19f) ----------------------------------------------------
     Knob("MANIFEST_DIR", "str", lambda r: _home(".cache/dsv41-recipe/manifests"),
          "Where each launch writes its evidence manifest (scripts/evidence_manifest.py); current.json is the "
          "one the evidence scripts stamp with."),
@@ -170,7 +167,6 @@ REGISTRY: tuple[Knob, ...] = (
          "BIOS profile the operator booted, as declared (not read from firmware): 3 = FCLK 2100 / VSOC 1.05 V / "
          "VDDG 950 mV / EXPO 6400 (BIOS guide T3-F1v, Boot 12). The manifest records it beside the HSMP-measured "
          "FCLK/MCLK so a mismatch is visible.", evidence="docs/BIOS-OPTIMIZATION-GUIDE.md"),
-    # ---- expert placement and CPU tier --------------------------------------------------
     Knob("KT_NUM_GPU_EXPERTS", "int", "219",
          "Adaptive K=5 uses 204 GPU / 180 CPU to fit the draft stages. Qualified uses 219 / 165. "
          "Routed experts per layer resident on the GPUs (contiguous IDs 0..N-1 of 384; the rest run on the "
@@ -214,7 +210,6 @@ REGISTRY: tuple[Knob, ...] = (
          "Per-layer non-finite check on forwards of >= N MoE tokens (E22d/E24 diagnosis; 0 = off). Was 1 in the "
          "E24 qualification serves; a diagnostic since T3.24b now that KT_REJECT_NAN_ROWS (C10) owns rejection.",
          sink=DIAGNOSTIC_ENV, evidence="evidence/e24-nan/"),
-    # ---- speculative decoding -----------------------------------------------------------
     Knob("DSPARK", "flag", "0",
          "Enable the model's MTP draft stages (3.85 GiB per rank). Use PROFILE=adaptive for compact "
          "verification. DSPARK=1 alone selects fixed verification and does not make room for the drafts.",
@@ -240,7 +235,6 @@ REGISTRY: tuple[Knob, ...] = (
     Knob("NGRAM_BREADTH", "int", "1",
          "--speculative-ngram-max-bfs-breadth for NGRAM (1 = one chain per step; SGLang's default 10 builds a "
          "tree, more verify rows).", sink=SERVER_ARG, evidence="evidence/e23-spec-decode/r6-ngram/"),
-    # ---- memory, context, prefill -------------------------------------------------------
     Knob("MEM_FRACTION_STATIC", "float", "0.96",
          "SGLang static fraction. 0.92 -> 0.96 at T3.6g (the pool is capped by MAX_TOTAL_TOKENS, so the fraction "
          "only has to leave room for prefill transients and capture). 0.962 is the qualified value for the 512K x 1 "
@@ -315,17 +309,14 @@ REGISTRY: tuple[Knob, ...] = (
     Knob("RUNTIME_EXPERT_MASK_DIR", "str", "",
          "Container path the live mask is appended to as JSONL per dump (T3.8d stage 2; empty = log only).",
          sink=CONTAINER_ENV, container_name="SGLANG_DSV41_RUNTIME_EXPERT_MASK_DIR", evidence="evidence/t38d/"),
-    # ---- escape hatches -----------------------------------------------------------------
     Knob("EXTRA_SERVER_ARGS", "str", "", "Appended verbatim (word-split) to the sglang.launch_server command."),
     Knob("EXTRA_DOCKER_ENV", "str", "", "Space-separated KEY=VALUE pairs passed as -e (e.g. CUDA_LAUNCH_BLOCKING=1)."),
     Knob("EXTRA_DOCKER_ARGS", "str", "", "Extra `docker run` flags, word-split (diagnosis: bind-mount an instrumented module)."),
     Knob("DRY_RUN", "flag", "0", "Stop after the resolved line, before any docker call (guard probes, config tests).", sink=GUARD),
-    # ---- guard bypasses (never deployment values) ---------------------------------------
     Knob("ALLOW_UNTESTED_FIT", "flag", "0", "Bypass the VRAM-fit refusals below to run an experiment on purpose.",
          sink=GUARD, unsafe=True),
     Knob("KT_ALLOW_UNSAFE_DEFERRAL", "flag", "0", "Bypass the D>=5 refusal (fails the NLL gate, T3.15).", sink=GUARD, unsafe=True),
     Knob("ALLOW_UNKNOWN_KNOBS", "flag", "0", "Accept variables in an owned name family (OWNED_PREFIXES) this registry does not declare.", sink=GUARD, unsafe=True),
-    # ---- overlay allocator lever (always forwarded; default-on since 2026-10-09) ---------
     Knob("SGLANG_DSV41_EXPANDABLE_SEGMENTS_AFTER_CAPTURE", "flag", "1",
          "T3.31 idea 8: after CUDA-graph capture, empty the cache and switch the allocator to expandable segments "
          "so chunk-sized prefill temporaries stop fragmenting (262K x 4 at chunk 8192 OOMed on a 320 MiB request "
@@ -346,7 +337,6 @@ REGISTRY: tuple[Knob, ...] = (
          "The scheduler already clamps the same way, so accepted requests are unchanged; over-length prompts are "
          "still rejected. 0 = stock 400.",
          sink=CONTAINER_ENV, evidence="evidence/t335/"),
-    # ---- bit-reproducible greedy decode (T3.15b / T3.15c; default-on since 2026-10-11) ----
     Knob("SGLANG_FLASHINFER_MOE_FUSED_FINALIZE", "flag", "0",
          "T3.15b / E38: the FlashInfer cutlass MXFP4 fused-MoE *fused finalize* sums the top-k expert outputs "
          "in a run-dependent order on every decode step, one of the two sources of the bs=1 greedy drift. 0 "
@@ -361,7 +351,6 @@ REGISTRY: tuple[Knob, ...] = (
          "bit-reproducible greedy decode. 0 = the unsorted stock order. Residual past ~14K tokens: the top-k "
          "kernel's own tie-break (T3.15d), logprobs only.",
          sink=CONTAINER_ENV, evidence="evidence/t315b/, evidence/t315c/"),
-    # ---- decode-shape FP8 GEMV (T3.41 / E44; opt-in, serve-level gain is inside the noise) ----
     Knob("SGLANG_DSV41_FP8_GEMV", "flag", "0",
          "T3.41, overlay patch 0060: at decode M <= 4 the seven dense W8A8 [32, 32] block-scaled projections "
          "take an FMA row-dot GEMV (kernels/t341/) instead of the E20 tensor-core tiles; the per-(N, K, M) table "
@@ -370,7 +359,6 @@ REGISTRY: tuple[Knob, ...] = (
          "spec-off baseline, NLL cannot see it (prefill-only). Stays 0 until a pinned paired A/B shows >= +2 % C1. "
          "Prefill and M > 4 are untouched. 0 = E20 Triton path.",
          sink=CONTAINER_ENV, evidence="evidence/t341/"),
-    # ---- reasoning effort default (T3.53) ----------------------------------------------
     Knob("REASONING_EFFORT", "str", "high",
          "The V4.1 reasoning budget the server renders when a thinking-mode request names no tier it knows: "
          "SGLang's tiers are low=25, high=50, xhigh=75, max=100 (a lower scale than DeepSeek's reference "
@@ -380,7 +368,6 @@ REGISTRY: tuple[Knob, ...] = (
          "(OpenAI's minimal / medium) logs one warning and takes it. Only the prompt prefix changes; no kernel "
          "or memory effect.",
          sink=CONTAINER_ENV, container_name="SGLANG_DSV41_REASONING_EFFORT"),
-    # ---- overlay diagnostics (forwarded into the container only when set) ---------------
     Knob("KT_NAN_INJECT", "str", "",
          "T3.13 / C10 test hook: row=<r>,bs=<b>,step=<n>,layer=<l> adds NaN to row r's hidden state after MoE "
          "layer l on rank 0's n-th bs=b decode replay (kt_nan_inject.py). Never set in a serve that is measured.",
@@ -411,7 +398,6 @@ REGISTRY: tuple[Knob, ...] = (
          "With the recorder on: when row 0's compressed indexer sequence length equals this value, also dump "
          "that step's full top-k input row and selected set for every indexer source layer (ring of 128).",
          sink=DIAGNOSTIC_ENV, evidence="evidence/t315e/"),
-    # ---- removed ------------------------------------------------------------------------
     Knob("KT_B2_UVA_EXPERTS", "str", "", "", sink=GUARD,
          removed="KT_B2_UVA_EXPERTS / KT_B2_MAX_TOKENS were removed at T3.16j (B2 rejected, E30); unset them."),
     Knob("KT_B2_MAX_TOKENS", "str", "", "", sink=GUARD,
@@ -457,7 +443,6 @@ class ConfigError(Exception):
 
 
 def _parse(knob: Knob, raw: str) -> str:
-    """Validate `raw` as knob.kind; return it unchanged (the shell consumes strings)."""
     if raw == "" and knob.empty_disables:
         return ""
     try:
@@ -482,7 +467,6 @@ _PROFILE_LINE = re.compile(r"^([A-Z][A-Z0-9_]*)=(.*)$")
 
 
 def profile_path(name: str) -> str:
-    """`PROFILE` value -> file: a bare name maps into config/profiles/, anything with a separator is a path."""
     return name if os.sep in name else os.path.join(PROFILE_DIR, f"{name}.env")
 
 
@@ -525,7 +509,6 @@ def load_profile(name: str) -> dict[str, str]:
 
 
 def _cpulist(spec: str) -> set[int]:
-    """Expand a taskset cpulist ("0-3,16") into a set; ConfigError on anything else."""
     if not CPULIST_RE.match(spec):
         raise ConfigError(f"HOST_THREAD_CPUS={spec}: not a cpulist (taskset syntax: `16-31` or `16,17,20-23`), `auto` or empty")
     cpus: set[int] = set()
@@ -539,7 +522,6 @@ def _cpulist(spec: str) -> set[int]:
 
 
 def _cores() -> list[set[int]]:
-    """Physical cores of the host as sets of logical CPU ids, ordered by their lowest id; [] when sysfs is absent."""
     cores: dict[int, set[int]] = {}
     for d in sorted(glob.glob(os.path.join(SYSFS_CPU, "cpu[0-9]*"))):
         try:
@@ -553,7 +535,6 @@ def _cores() -> list[set[int]]:
 
 
 def kt_worker_cpus(n_workers: int) -> set[int]:
-    """KT binds each worker to its core's first logical CPU."""
     return {min(c) for c in _cores()[:n_workers]}
 
 
@@ -571,7 +552,6 @@ def smt_siblings(n_workers: int) -> str:
 
 
 def resolve_tp3(env: dict[str, str]) -> dict[str, str]:
-    """The signed graph fixes the fit. Share the endpoint knobs, not SGLang's profile."""
     shared = ("CONTAINER_NAME", "SERVED_MODEL_NAME", "BIND_ADDRESS", "API_KEY_FILE", "PORT",
               "BIOS_SLOT", "MANIFEST_DIR", "DRY_RUN")
     allowed = (*shared, "TP_GPU_IDS", "TP3_DIR", "TP3_MTP")
@@ -676,8 +656,6 @@ def warnings(r: dict[str, str]) -> list[str]:
 
 
 def check_experiments(r: dict[str, str]) -> None:
-    # The experiment branches are independent. An env declaration alone does not
-    # mean the mounted worker or scheduler ever reads the value.
     readers = {
         'ENGRAM_PACKED_DIR': 'layers/engram.py',
         'ENGRAM_ROW_CACHE_MB': 'layers/engram.py',
@@ -825,7 +803,6 @@ def guards(r: dict[str, str]) -> None:
 
 
 def resolved_line(r: dict[str, str]) -> str:
-    """The one line a launch log carries so every knob that decides the result is named."""
     if "TP3_DIR" in r:
         drafts = "adaptive-5 temperature=0.2..1" if r["TP3_MTP"] == "adaptive" else "off"
         return (f"resolved: engine=hyperflare snapshot={r['SNAPSHOT']} tp_gpu_ids={r['TP_GPU_IDS']} "
@@ -856,7 +833,6 @@ def diagnostic_env(r: dict[str, str], env: dict[str, str]) -> list[str]:
 
 
 def shared_blob_mounts(repo: Path, snapshot: str) -> list[str]:
-    """Hub v2 links repo/blobs/<sha> to ../../blobs/xx/<hash>, outside /hfm."""
     repo = repo.resolve()
     mounts = set()
     for entry in (repo / "snapshots" / snapshot).rglob("*"):

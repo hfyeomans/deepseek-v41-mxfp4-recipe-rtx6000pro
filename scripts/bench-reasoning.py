@@ -25,7 +25,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from evidence_manifest import stamp_or_exit  # noqa: E402
 from openai_client import chat_stream, get_json  # noqa: E402
 
-# (prompt, answer substring or None). Answers verified with a script where numeric.
 PROMPTS: list[tuple[str, str | None]] = [
     ("Find the remainder when 2^2024 is divided by 1000. Show the full derivation, then give the final "
      "answer as a single integer on the last line.", "216"),

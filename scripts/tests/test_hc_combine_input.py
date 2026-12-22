@@ -25,7 +25,7 @@ import torch
 from sglang.kernels.ops.layernorm.mhc import hc_combine
 
 DEV = torch.device("cuda")
-HC, HIDDEN = 4, 5120  # DeepSeek-V4.1-Flash: hc_mult 4, hidden 5120 (x_flat width 20480)
+HC, HIDDEN = 4, 5120
 
 
 def test_bf16_input_equals_fp32_input() -> None:

@@ -50,7 +50,7 @@ from typing import Callable, Dict, List
 import torch
 
 HIDDEN = 5120
-INTER = 2304  # moe_intermediate_size; per TP rank INTER // tp_size
+INTER = 2304
 
 
 def uva_view(pinned: torch.Tensor, device: torch.device) -> torch.Tensor:
@@ -71,7 +71,7 @@ def uva_view(pinned: torch.Tensor, device: torch.device) -> torch.Tensor:
             raise RuntimeError(f"cudaHostGetDevicePointer: {err}")
         dptr = int(dptr)
     except ImportError:
-        dptr = pinned.data_ptr()  # UVA: identical mapping
+        dptr = pinned.data_ptr()
 
     class _CAI:
         __cuda_array_interface__ = {
@@ -126,11 +126,10 @@ class Experts:
         self.uva: Dict[str, torch.Tensor] = {}
         for name, (shape, dtype) in shapes.items():
             if dtype is torch.int8:
-                # random FP4 nibbles; mask magnitude bits so activations stay finite
                 h = torch.randint(0, 256, shape, generator=g, dtype=torch.int32)
-                h = (h & 0x33).to(torch.uint8).view(torch.int8)  # |x| <= 1.5 per nibble
+                h = (h & 0x33).to(torch.uint8).view(torch.int8)
             else:
-                h = torch.full(shape, 127, dtype=torch.uint8)  # E8M0 exponent 0 -> 1.0
+                h = torch.full(shape, 127, dtype=torch.uint8)
             self.host[name] = h.pin_memory()
             self.dev[name] = self.host[name].to(device, non_blocking=True)
             self.uva[name] = uva_view(self.host[name], device)
@@ -150,7 +149,6 @@ def fused_moe(
     swiglu_step: bool,
     out: torch.Tensor,
 ) -> torch.Tensor:
-    """Same call the recipe's SM120 MXFP4 path makes (moe_runner/flashinfer_cutlass.py)."""
     from flashinfer import mxfp8_quantize
     from flashinfer.fused_moe import ActivationType, cutlass_fused_moe
 
@@ -219,26 +217,25 @@ def main() -> None:
     }
     print(f"[b2] {report['gpu']} S={args.experts} slice={eb/2**20:.2f} MiB/expert (per TP rank)")
 
-    # ---- 1. raw PCIe read paths --------------------------------------------
     raw: Dict[str, object] = {}
     for k in (1, args.topk):
         stage = {n: torch.empty((k,) + tuple(t.shape[1:]), dtype=t.dtype, device=device) for n, t in ex.dev.items()}
         idx = torch.randperm(args.experts, device=device)[:k]
         nbytes = k * eb
 
-        def memcpy() -> None:  # copy engine, host-known addresses (not data-dependent)
+        def memcpy() -> None:
             for n in stage:
                 stage[n].copy_(ex.host[n][:k], non_blocking=True)
 
-        def copy_kernel() -> None:  # SM copy kernel reading UVA, contiguous
+        def copy_kernel() -> None:
             for n in stage:
                 stage[n].copy_(ex.uva[n][:k])
 
-        def gather() -> None:  # data-dependent: device-side indices
+        def gather() -> None:
             for n in stage:
                 torch.index_select(ex.uva[n], 0, idx, out=stage[n])
 
-        def gather_dev() -> None:  # reference: same gather from device memory
+        def gather_dev() -> None:
             for n in stage:
                 torch.index_select(ex.dev[n], 0, idx, out=stage[n])
 
@@ -250,12 +247,10 @@ def main() -> None:
             print(f"[b2] raw {name:20s} k={k}: {t['median_ms']:.3f} ms median -> {t['gib_s']:.1f} GiB/s")
     report["raw_pcie"] = raw
 
-    # ---- 2./3./4. fused MoE variants ---------------------------------------
     moe: Dict[str, object] = {}
     g = torch.Generator(device="cpu").manual_seed(args.seed + 1)
     for m in [int(s) for s in args.tokens.split(",")]:
         x = (torch.randn((m, HIDDEN), generator=g) * 0.5).to(torch.bfloat16).to(device)
-        # distinct experts per token; across tokens may repeat (as real routing does)
         ids = torch.stack([torch.randperm(args.experts, generator=g)[: args.topk] for _ in range(m)]).to(device)
         w = torch.softmax(torch.randn((m, args.topk), generator=g), dim=-1).to(device)
         n_hits = int(torch.unique(ids).numel())
@@ -270,8 +265,6 @@ def main() -> None:
         def v0() -> None:
             fused_moe(x, ids, w, ex.uva, args.experts, args.tp_size, step, out_v0)
 
-        # V1: gather hit experts into staging slots; slot ids are fixed per (token, k)
-        # (duplicates gathered twice -- what a first prototype without dedupe does).
         slots = m * args.topk
         stage = {n: torch.empty((slots,) + tuple(t.shape[1:]), dtype=t.dtype, device=device) for n, t in ex.dev.items()}
         flat_ids = ids.reshape(-1)
@@ -295,12 +288,11 @@ def main() -> None:
         r["v0_effective_gib_s"] = hit_bytes / 2**30 / (r["v0_direct_uva"]["median_ms"] / 1e3)
         r["v1_effective_gib_s"] = slots * eb / 2**30 / (r["v1_gather_uva"]["median_ms"] / 1e3)
 
-        # CUDA graph capture + replay of V0 and V1
         for name, fn, out_t in (("v0", v0, out_v0), ("v1", v1, out_v1)):
             try:
                 s = torch.cuda.Stream()
                 with torch.cuda.stream(s):
-                    fn()  # warm the kernels / autotuner outside capture
+                    fn()
                 torch.cuda.synchronize()
                 graph = torch.cuda.CUDAGraph()
                 with torch.cuda.graph(graph, stream=s):
@@ -322,11 +314,6 @@ def main() -> None:
         )
     report["moe"] = moe
 
-    # ---- 5. sparse hits: what the model's B2 path actually sends ------------
-    # In the model, non-B2 slots carry -1 (as the retired overlay path remap_topk_ids_for_b2 did; removed at T3.16j, this script is the E30 record), so at
-    # bs=1 a layer typically has 0-2 of its 6 slots inside S. Time V0 (direct UVA) and the
-    # device reference for h valid slots out of top-k, rest -1, M in --tokens. The fixed cost
-    # at h=0 is the kernel's floor for |S| problems with no tiles.
     sparse: Dict[str, object] = {}
     step = not args.no_swiglu_step
     hits_list = [h for h in (0, 1, 2, args.topk) if h <= args.topk]
@@ -362,11 +349,6 @@ def main() -> None:
             )
     report["sparse_hits"] = sparse
 
-    # ---- 6. overlap: B2 on a side stream beside the GPU tier's own MoE -------
-    # The server's per-layer stream order is GPU-tier MoE -> B2 -> wait for kt. If B2 sits on
-    # the main stream its PCIe-bound time adds to the critical path; on a forked stream it can
-    # overlap the GPU tier (and the kt wait). Measure serial vs two-stream, eager and graphed,
-    # with a device-resident --gpu-experts tier at the same M and h B2 hits per token.
     overlap: Dict[str, object] = {}
     gpu_tier = Experts(args.gpu_experts, HIDDEN, inter_tp, device, args.seed + 7)
     side = torch.cuda.Stream()

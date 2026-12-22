@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""E51: compare the mounted SGLang request path to the 1214 tokenizer. See evidence/e51.
-
-Run inside the recipe image with the pinned tokenizer and encoding files at /ref.
-No network, weights or GPU are needed. Compare IDs, not rendered strings: identical
-text can turn a literal <think> in a user message into a control token.
-"""
+"""E51: compare the mounted SGLang request path to the 1214 tokenizer. See evidence/e51."""
 import copy
 import json
 from types import SimpleNamespace

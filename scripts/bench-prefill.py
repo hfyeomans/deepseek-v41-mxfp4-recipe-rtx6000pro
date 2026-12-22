@@ -1,20 +1,5 @@
 #!/usr/bin/env python3
-"""Prefill throughput versus prompt length.
-
-For each size, builds a unique prompt of roughly that many tokens (seeded, so
-prefix caching cannot help across runs), requests a single output token, and
-records TTFT. Effective prefill = server-reported prompt_tokens / TTFT. TTFT
-includes server tokenization and the one-token handoff; that is stated in
-docs/BENCHMARKS.md rather than subtracted.
-
-Cold / warm (T3.19f): the first pass after a serve runs against whatever page-cache
-state the box is in (the Engram tables are file-backed on NVMe, so a cold cache
-costs prefill; T3.19d saw 1,471-1,504 vs 1,820 tok/s at 16K on unrecorded cache
-state). `--warm-pass` repeats every size with fresh seeds (a repeat of the same
-prompts would hit SGLang's radix cache, not the page cache) and reports both
-passes with the Engram shards' resident fraction sampled before each. The
-top-level `sizes` stay the cold pass so older readers keep working.
-"""
+"""Prefill throughput versus prompt length."""
 from __future__ import annotations
 
 import argparse
@@ -34,7 +19,6 @@ WARM_SEED_OFFSET = 500  # fresh prompts for the warm pass; same seeds would hit 
 
 
 def engram_state() -> list[dict] | None:
-    """Resident fraction of the Engram shards, from the manifest's model location (None without one)."""
     try:
         path = locate()
         if path is None or not path.exists():

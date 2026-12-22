@@ -53,7 +53,6 @@ def layout(snapshot, layer, name):
 
 def pack(src, dst, rows, weight, scale):
     sha = hashlib.sha256()
-    # 64 MiB output blocks. Pad only the last page; never spill a row across pages.
     for start in range(0, rows, 16384 * 15):
         n = min(rows - start, 16384 * 15)
         count = (n + 14) // 15

@@ -49,7 +49,6 @@ from sglang.kernels.ops.quantization.fp8_kernel import (  # noqa: E402
 )
 from sglang.srt.utils import get_device_name  # noqa: E402
 
-# The seven dense (N, K) shapes the E19 server log reported as "Config file not found", all [32, 32].
 DSV41_TP2_SHAPES: List[Tuple[int, int]] = [
     (16384, 1280),
     (1792, 5120),
@@ -60,9 +59,9 @@ DSV41_TP2_SHAPES: List[Tuple[int, int]] = [
     (5120, 4096),
 ]
 
-BLOCK_N, BLOCK_K = 32, 32  # V4.1-Flash dense weight block-scale shape
+BLOCK_N, BLOCK_K = 32, 32
 
-DEFAULT_CONFIG = {  # what w8a8_block_fp8_matmul_triton uses when no JSON exists
+DEFAULT_CONFIG = {
     "BLOCK_SIZE_M": 64,
     "BLOCK_SIZE_N": BLOCK_N,
     "BLOCK_SIZE_K": BLOCK_K,
@@ -71,11 +70,10 @@ DEFAULT_CONFIG = {  # what w8a8_block_fp8_matmul_triton uses when no JSON exists
     "num_stages": 3,
 }
 
-SMALL_M_MAX = 16  # overridable with --small-m-max; pass 1 shows a cliff at M=32 without split-K
+SMALL_M_MAX = 16
 
 
 def small_m_space() -> List[Dict[str, Any]]:
-    """Decode-shaped configs: one M tile, spread the weight stream over many CTAs."""
     space = []
     for bn, split_k, swap_ab, warps, stages in itertools.product(
         [16, 32, 64, 128], [1, 2, 4, 8, 16], [False, True], [2, 4, 8], [2, 3, 4, 5]
@@ -97,7 +95,6 @@ def small_m_space() -> List[Dict[str, Any]]:
 
 
 def large_m_space() -> List[Dict[str, Any]]:
-    """Prefill-shaped configs: conventional tiles, no split-K."""
     space = []
     for bm, bn, warps, stages, group in itertools.product(
         [32, 64, 128], [32, 64, 128, 256], [4, 8], [2, 3, 4], [1, 32]
@@ -140,10 +137,6 @@ def matches_reference(out: torch.Tensor, A, B, As, Bs, n_chunk: int = 2048) -> b
             BLOCK_K, dim=1
         )[:, :K]
         ref = a @ b.t()
-        # bf16 output carries ~3 significant digits (2^-8 relative); 1e-2 leaves room for fp32
-        # accumulation-order differences between split-K and serial-K but rejects real tile bugs.
-        # (The E20 configs shipped in the overlay were selected under the earlier 2e-2 tolerance;
-        # they are not re-tuned here.)
         if not torch.allclose(out[:, n0:n1].float(), ref, rtol=1e-2, atol=1e-2):
             return False
     return True
@@ -204,7 +197,7 @@ def tune_shape(
             space = space[:: max(1, len(space) // 40)]
         timings: List[Tuple[float, Dict[str, Any]]] = []
         failed = 0
-        scratch: Dict[int, torch.Tensor] = {}  # split_k -> preallocated fp32 partials
+        scratch: Dict[int, torch.Tensor] = {}
         for cfg in space:
             split_k = cfg.get("SPLIT_K", 1)
             partials = None
@@ -217,14 +210,13 @@ def tune_shape(
                 run_config(A, B, As, Bs, C, cfg, partials)
                 torch.cuda.synchronize()
                 us = bench(lambda: run_config(A, B, As, Bs, C, cfg, partials), warmup, rep)
-            except Exception:  # out of shared memory / bad tile combo: skip
+            except Exception:
                 failed += 1
                 continue
             timings.append((us, cfg))
         timings.sort(key=lambda t: t[0])
         base_us = bench(lambda: run_config(A, B, As, Bs, C, DEFAULT_CONFIG), warmup, rep)
 
-        # Pick the fastest config that also matches the FP32 reference.
         chosen: Optional[Tuple[float, Dict[str, Any]]] = None
         rejected = 0
         for us, cfg in timings:

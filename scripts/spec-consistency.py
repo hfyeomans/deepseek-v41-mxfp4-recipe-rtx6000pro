@@ -65,9 +65,6 @@ def teacher_force(url: str, prompt_ids: list[int], output_ids: list[int], timeou
     meta = post_json(f"{url.rstrip('/')}/generate", body, timeout)["meta_info"]
     lps = meta["input_token_logprobs"]
     tops = meta["input_top_logprobs"]
-    # Entries cover positions start-1 .. end; the prediction for the token at
-    # position p is stored at index p - (start - 1). Position start-1 itself has
-    # no prediction in this window (None); the first generated token is index 1.
     forced, argmax = [], []
     for k in range(len(output_ids)):
         e = lps[k + 1]

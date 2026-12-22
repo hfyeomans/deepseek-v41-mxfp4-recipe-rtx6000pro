@@ -1,27 +1,5 @@
 #!/usr/bin/env python3
-"""T3.6b: one MoE layer of DeepSeek-V4.1-Flash through kt-kernel's MXFP4 CPU path.
-
-Checks the CPU tier of the hybrid recipe in isolation, before any GPU serving:
-
-  1. kt-kernel 0.7.0.post4 accepts the layer with a gpu_experts_mask and the
-     V4.1 swiglu_limit, loads the MXFP4 experts straight from the HF snapshot
-     (no re-quantization) and runs them.
-  2. Its output matches an independent dequantized reference (E2M1 grid x
-     2^(ue8m0-127), SwiGLU with the V4.1 clamp, top-k weighted sum) for
-     routings that hit CPU experts only, and ignores GPU-expert ids.
-  3. CPU time per layer at decode-like and prefill-like token counts.
-  4. Optional: RSS with and without the overlay's loader GPU-skip patch.
-
-Run inside the recipe image with the overlay and HF cache mounted:
-
-  docker run --rm --gpus all --ipc=host \
-    -v ~/.cache/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash:/hfm:ro \
-    -v ~/dev/src/sglang-dsv41-overlay/python/sglang:/sgl-workspace/sglang/python/sglang:ro \
-    -v "$PWD/scripts:/recipe:ro" --entrypoint python dsv41-kt:recipe \
-    /recipe/test-kt-one-layer.py --weight-path /hfm/snapshots/<sha> --json /tmp/out.json
-
-Writes a JSON report (numbers only; no weights) for evidence/.
-"""
+"""T3.6b: one MoE layer of DeepSeek-V4.1-Flash through kt-kernel's MXFP4 CPU path."""
 
 from __future__ import annotations
 
@@ -46,7 +24,6 @@ def rss_gib() -> float:
 
 
 def anon_gib() -> float:
-    """Anonymous (non file-backed) resident memory: what the scale copies cost."""
     with open("/proc/self/status") as f:
         for line in f:
             if line.startswith("RssAnon:"):
@@ -55,7 +32,6 @@ def anon_gib() -> float:
 
 
 def anon_huge_gib() -> float:
-    """Anonymous memory on transparent huge pages (T3.36: is the expert arena on 2 MiB pages?)."""
     try:
         with open("/proc/self/smaps_rollup") as f:
             for line in f:
@@ -88,19 +64,16 @@ class Snapshot:
 
 
 def dequant_mxfp4(packed: torch.Tensor, scale_u8: torch.Tensor, dev) -> torch.Tensor:
-    """[N, K/2] uint8 nibbles (low nibble first) + [N, K/32] ue8m0 -> float32 [N, K]."""
-    packed = packed.view(torch.uint8).to(dev)  # checkpoint stores int8; avoid arithmetic >>
+    packed = packed.view(torch.uint8).to(dev)
     n, half_k = packed.shape
     lo = packed & 0x0F
     hi = packed >> 4
-    codes = torch.stack([lo, hi], dim=-1).reshape(n, half_k * 2)  # k order: lo, hi
+    codes = torch.stack([lo, hi], dim=-1).reshape(n, half_k * 2)
     mag = E2M1_GRID.to(dev)[(codes & 0x7).long()]
     sign = torch.where((codes & 0x8) != 0, -1.0, 1.0)
     vals = mag * sign
-    # safetensors yields F8_E8M0 as torch.float8_e8m0fnu; reinterpret the bits
-    # (a value cast would turn 2^(e-127) into an integer and lose it).
     exp = scale_u8.view(torch.uint8).to(dev).to(torch.int32) - 127
-    scales = torch.pow(2.0, exp.to(torch.float32))  # [N, K/32]
+    scales = torch.pow(2.0, exp.to(torch.float32))
     scales = scales.repeat_interleave(32, dim=1)
     return vals * scales
 
@@ -115,7 +88,6 @@ def reference_layer(
     swiglu_limit: float,
     dev,
 ) -> torch.Tensor:
-    """CPU-tier contribution only: sum_k w_k * expert_k(x) for k routed to CPU."""
     T = x.shape[0]
     out = torch.zeros(T, x.shape[1], dtype=torch.float32, device=dev)
     xf = x.to(dev).float()
@@ -135,7 +107,6 @@ def reference_layer(
         gate = xe @ w1.T
         up = xe @ w3.T
         if swiglu_limit > 0:
-            # deep_gemm _apply_swiglu_limit / trtllm gemm1_clamp_limit semantics
             gate = gate.clamp(max=swiglu_limit)
             up = up.clamp(min=-swiglu_limit, max=swiglu_limit)
         h = torch.nn.functional.silu(gate) * up
@@ -201,13 +172,8 @@ def main() -> int:
     compact = not args.no_loader_patch
     report["compact_cpu_view"] = compact
     if compact:
-        # Same path the serving wrapper takes (T3.19c): KtRuntime.load_cpu_experts
-        # hands kt a CompactMXFP4Loader for this layer's mask, so kt-kernel sees an
-        # n_cpu-expert MoE and ids are remapped; it raises if kt did not use it.
         kt_num_experts, kt_mask = n_cpu, None
     else:
-        # kt-kernel's native memory model: all 384 experts loaded, mask skips
-        # GPU experts at run time only.
         kt_num_experts, kt_mask = args.num_experts, gpu_mask
 
     rss0, anon0 = rss_gib(), anon_gib()
@@ -273,7 +239,6 @@ def main() -> int:
         w = w / w.sum(dim=1, keepdim=True)
         return ids.to(torch.int64), w.to(torch.float32)
 
-    # ---- correctness -----------------------------------------------------
     if not args.skip_reference:
         T = args.check_tokens
         x = (torch.randn(T, args.hidden) * args.x_scale).to(torch.bfloat16)
@@ -285,17 +250,12 @@ def main() -> int:
 
         snap = Snapshot(Path(args.weight_path))
         ref = reference_layer(snap, args.layer, x, ids, w, cpu_mask, args.swiglu_limit, dev)
-        # Same routing but clamp disabled in the reference -> shows the clamp
-        # is actually applied by kt-kernel (must be WORSE than with clamp
-        # whenever any activation exceeds the limit).
         ref_noclamp = reference_layer(snap, args.layer, x, ids, w, cpu_mask, 0.0, dev)
 
         err = (out - ref).abs()
         rel = err.norm() / ref.norm()
         err_nc = (out - ref_noclamp).abs()
         rel_nc = err_nc.norm() / ref_noclamp.norm()
-        # tokens with a GPU id in slot 0: their CPU output must equal the
-        # reference that already excludes that slot (weight on GPU id ignored)
         report["correctness"] = {
             "tokens": T,
             "tokens_with_gpu_id": T // 2,
@@ -313,7 +273,6 @@ def main() -> int:
             f"rel-L2 vs no-clamp ref {rel_nc:.4g}"
         )
 
-    # ---- timing ----------------------------------------------------------
     bench = {}
     for T in [int(t) for t in args.bench_tokens.split(",") if t]:
         if T > args.chunked_prefill_size:
@@ -327,7 +286,6 @@ def main() -> int:
             if args.shared_routing:
                 ids = ids[:1].expand(T, -1).clone()
             if cpu_slots < args.topk:
-                # slots [cpu_slots, topk) -> distinct GPU expert ids (kt skips them)
                 ids[:, cpu_slots:] = torch.stack(
                     [torch.randperm(args.num_gpu_experts)[: args.topk - cpu_slots] for _ in range(T)]
                 )

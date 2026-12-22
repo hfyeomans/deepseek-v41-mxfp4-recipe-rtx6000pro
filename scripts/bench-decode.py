@@ -1,19 +1,5 @@
 #!/usr/bin/env python3
-"""Decode throughput at fixed concurrency levels.
-
-Method (matches the GLM and V4-Flash sibling recipes so numbers are comparable):
-  - fixed code-agent style fixture, temperature 0.2, fixed seed, thinking off
-  - --max-tokens forced output per sequence (default 256); min_tokens where supported
-  - --warmup runs discarded, then --runs measured runs per concurrency level
-  - each sequence is timed from its own first to last streamed token; aggregate
-    decode = sum of per-sequence rates; TTFT excluded and reported separately
-  - nearest-rank p95 of within-stream event gaps pooled per run. A server can
-    batch multiple tokens per event; this measures pauses seen by the client.
-  - median / min / max across runs
-
-If the server exposes Prometheus /metrics with spec-decode counters, the
-acceptance rate delta is recorded per run (SGLang and vLLM both do).
-"""
+"""Decode throughput at fixed concurrency levels."""
 from __future__ import annotations
 
 import argparse
@@ -71,9 +57,6 @@ def one_run(url: str, model: str, concurrency: int, max_tokens: int, seed: int, 
     after = spec_counters(url)
     rates = [r.decode_tps() or 0.0 for r in results]
     gaps = sorted(gap for r in results for gap in r.stream_gaps_ms)
-    # Wall-clock aggregate: honest when the server queues requests (e.g. max-num-seqs
-    # below the concurrency level); the summed per-sequence rate is not, because
-    # queued sequences run one after another yet each still reports its own full rate.
     total_tokens = sum(r.completion_tokens or 0 for r in results)
     wall_tps = total_tokens / wall_s if wall_s > 0 else 0.0
     acc = None

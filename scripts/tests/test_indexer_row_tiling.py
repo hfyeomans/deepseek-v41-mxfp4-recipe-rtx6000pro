@@ -1,60 +1,5 @@
 #!/usr/bin/env python3
-"""GPU bit-equality test for the row-tiled dense fp4 indexer (recipe E34b, E34b-ii).
-
-Runs INSIDE the recipe image with the overlay's python/sglang mounted over the installed
-package (scripts/tests/run-indexer-tiling-tests.sh); needs one GPU (the deep_gemm
-`fp8_fp4_mqa_logits` kernel, the fused ragged top-k and the block selection all run on
-device). Takes the GPU for a few seconds only; safe while a server is not using GPU 0.
-
-Background: `_low_ratio_index_topk_dense` scored every query row of a prefill chunk in one
-`[rows, width]` fp32 logits tensor (4 B x prefix per row: 1 GiB at 64K, 1.75 GiB at 110K),
-which is what OOMed the 128K ladder step (E34). E34b walks the rows in tiles sized by
-`_TORCH_INDEXER_SCORE_BUDGET_BYTES`. Every kernel on the path is per row, so the tiling
-must be bit-exact: the same `selected` indices and the same published candidate masks
-whatever the tile size, including tiles that straddle a request boundary and 1-row tiles.
-
-What a wrong implementation would get wrong, and which assertion catches it:
-  - mapping a tile's rows to the wrong request (so the wrong `candidate_masks[b]` slice is
-    applied, or a request's rows published under another request) -> consumer and source
-    runs with 37-row tiles, whose tiles cross the 700-row request boundary.
-  - slicing a request's mask by the tile-relative row instead of the request-relative row
-    -> consumer run; masks are random per row, so a shifted slice changes `selected`.
-  - passing whole-batch `ks` / `compress_lens` with a tile's logits (row i of the tile
-    reads offset i of the batch) -> any run with more than one tile; request 1's rows
-    would read request 0's offsets.
-  - dropping or re-ordering published mask parts -> the concatenated mask equality.
-  - forgetting `_mask_topk_scores` on a tile -> consumer run: underfilled rows keep -inf
-    picks instead of -1.
-  - a kernel that is not actually row-independent (accumulation that depends on T) ->
-    the 1-row-tile run.
-
-E34b-ii: the source publishes block-level masks `[rows, ceil(lc / block_size)]`
-(`select_candidate_block_keep`) and each consumer tile expands its own rows
-(`expand_candidate_blocks`). What a wrong implementation would get wrong:
-  - an expansion that is not the old `repeat_interleave(block_size)[..., :width]` ->
-    `test_block_expansion` compares it with an index-gather reference and checks the
-    old per-position mask (`select_candidate_blocks`) equals the expanded keep.
-  - a consumer that still indexes the block mask by position (or expands to the wrong
-    width) -> consumer runs on block masks: a pick outside a kept block, or a shape error.
-  - publishing per-position masks again -> the published shape check.
-
-E34e e-i: the source publishes block-ID lists `[rows, min(topk_blocks, blocks)]` int32,
--1 padded (`select_candidate_block_ids`), prefix-independent in size, and the consumer
-expands them (`expand_candidate_ids`). What a wrong implementation would get wrong:
-  - an ID list that is not the keep mask (a dropped -inf check keeps unreachable
-    blocks; a clamp of -1 to 0 inside the scatter can erase a real block-0 pick) ->
-    `test_block_ids` compares expand(ids) with the keep path bit for bit at every lc,
-    with rows that have fewer reachable blocks than topk (so -1 padding occurs while
-    block 0 is kept), and counts the -1 entries against the keep mask.
-  - publishing keep masks again -> the published shape / dtype check.
-  - a consumer that reads the IDs as a mask -> consumer runs on ID lists.
-
-Equality is on the picks sorted per row: the fused ragged top-k writes a row's k picks
-in a launch-shape-dependent order (measured: identical sets, different order, at every
-tile size), and `_low_ratio_index_topk_dense` sorts each row ascending before any
-consumer sees it. The logits themselves are bit-identical at every tile size (checked
-while writing this test); the sort is the only normalisation applied.
-"""
+"""GPU bit-equality test for the row-tiled dense fp4 indexer (recipe E34b, E34b-ii)."""
 from __future__ import annotations
 
 import sys
@@ -74,10 +19,9 @@ from sglang.srt.layers.attention.dsv4.indexer import (
 )
 
 DEV = torch.device("cuda")
-HEADS = 32  # index_n_heads
-RATIO = 1  # the low-ratio dense path; compress_lens == pos + 1
-# two requests: visible compressed positions and query rows (the newest rows)
-LC = [6001, 1500]  # 6001: the last block is partial, so expansion must truncate
+HEADS = 32
+RATIO = 1
+LC = [6001, 1500]
 Q_LENS = [700, 300]
 HUGE = 1 << 40
 BLOCK = 8
@@ -159,7 +103,6 @@ def run(mode: str, budget: int, inputs, masks=None):
     finally:
         backend._TORCH_INDEXER_SCORE_BUDGET_BYTES = saved
     torch.cuda.synchronize()
-    # the caller's normalisation: -1 (underfilled) last, positions ascending
     unselected = torch.iinfo(torch.int32).max
     ordered = selected.masked_fill(selected < 0, unselected).sort(dim=-1).values
     ordered = ordered.masked_fill(ordered == unselected, -1)
@@ -177,7 +120,7 @@ def random_masks(seed: int = 1):
     out = []
     for lc, t_len in zip(LC, Q_LENS):
         m = torch.rand((t_len, blocks_of(lc)), device=DEV, generator=g) < 0.08
-        m[:, -1] = True  # the block holding the newest position is always a candidate
+        m[:, -1] = True
         out.append(ids_of(m))
     return out
 
@@ -217,7 +160,6 @@ def test_source_is_tile_invariant(inputs):
 def test_consume_is_tile_invariant(inputs, masks):
     one, _ = run("consume", HUGE, inputs, masks)
     check_shape_and_validity(one, inputs[4], inputs[3])
-    # the consumer must never pick a non-candidate position
     col = one.to(torch.int64) - inputs[3][:, None].to(torch.int64)
     r0 = 0
     for b, (lc, t_len) in enumerate(zip(LC, Q_LENS)):
@@ -274,8 +216,6 @@ def test_block_ids():
     for lc in (6001, 1500, 8, 9, 1):
         rows = 64
         logits = torch.randn((rows, lc), device=DEV, generator=g)
-        # short lens: rows with fewer reachable blocks than topk, so -1 padding occurs
-        # while block 0 is kept
         lens = torch.randint(1, lc + 1, (rows, 1), device=DEV, generator=g)
         lens[: rows // 2] = torch.randint(1, min(lc, 40) + 1, (rows // 2, 1), device=DEV, generator=g)
         logits = logits.masked_fill(
@@ -290,7 +230,6 @@ def test_block_ids():
             assert torch.equal(
                 expand_candidate_ids(ids, BLOCK, lc), expand_candidate_blocks(keep, BLOCK, lc)
             ), f"ids differ from keep at lc={lc} topk={topk}"
-            # the collision case is exercised: block 0 kept in some row, -1 padding in some row
             assert bool(keep[:, 0].any()), (lc, topk)
             assert k == 1 or bool((ids < 0).any()), (lc, topk)
 
@@ -315,7 +254,6 @@ def main() -> int:
         except Exception as e:  # noqa: BLE001
             failures += 1
             print(f"FAIL {name}: {type(e).__name__}: {e}")
-    # the consumer run on masks a source layer actually published
     try:
         masks = test_source_is_tile_invariant(inputs)
         test_consume_is_tile_invariant(inputs, masks)

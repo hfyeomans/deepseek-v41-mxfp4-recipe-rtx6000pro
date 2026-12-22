@@ -1,14 +1,4 @@
-"""Strip vendored third-party packages out of a wheel before installing it.
-
-kt-kernel 0.7.0.post4 ships ~1,000 files that are not kt-kernel: a cu12 copy of
-deep_gemm, sgl_kernel 0.3.21, triton_kernels, flash_attn_origin, mscclpp.
-`pip install --no-deps` unpacks all of them over the base image's newer copies
-(TROUBLESHOOTING.md: "libnvrtc.so.12 at decode graph capture"). This keeps only
-the entries whose top-level directory belongs to the named distribution and
-filters RECORD to match.
-
-Usage: prune_wheel.py in.whl out_dir [dist_name]
-"""
+"""Strip vendored third-party packages out of a wheel before installing it."""
 
 import re
 import sys

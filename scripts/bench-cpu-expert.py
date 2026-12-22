@@ -50,8 +50,6 @@ HIDDEN = 5120
 INTER = 2304
 PARAMS_PER_EXPERT = 3 * HIDDEN * INTER
 GIB = 2**30
-# Calculator defaults (scripts/feasibility-calc.py): 1.75 GiB of MXFP4 expert
-# bytes per token on 2 GPUs, 5 ms of GPU time per token.
 MXFP4_GIB_PER_TOKEN = 1.75
 GPU_MS_PER_TOKEN = 5.0
 
@@ -108,8 +106,8 @@ def bench_variant(variant: str, pool: int, per_token: int, tokens: int, warmup: 
 
 def bench_read(size_gib: float, reps: int, gen: torch.Generator) -> dict:
     n = int(size_gib * GIB / 4)
-    x = torch.ones(n, dtype=torch.float32)  # fp32: the reduction is bandwidth-bound, unlike a bf16 sum
-    x.sum()  # fault in
+    x = torch.ones(n, dtype=torch.float32)
+    x.sum()
     times = []
     for _ in range(reps):
         t0 = time.perf_counter()

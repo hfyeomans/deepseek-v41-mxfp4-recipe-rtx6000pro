@@ -1,36 +1,5 @@
 #!/usr/bin/env python3
-"""E22a: how fast can kt-kernel hand its CPU-resident MXFP4 experts to the GPUs?
-
-HISTORICAL (T3.39 window 2, 2026-10-10): this measures the *export* path
-(`write_weight_scale_to_buffer` -> pinned host slice -> `_StreamedExpertSlots.load`)
-that the overlay replaced with shared weight arenas + side-stream 2D copies. It
-imports `_HostSlice` / `_StreamedExpertSlots.load` from the overlay and so only
-runs against overlay commits <= 9d481b0b; kept for the E22a / T3.39 window 1
-evidence it produced, not maintained.
-
-Layerwise GPU prefill (T3.6b2) re-exports every CPU expert of a layer once per
-prefill chunk: kt-kernel's `write_weight_scale_to_buffer` copies the expert's
-packed FP4 bytes and bf16 scales into pinned host buffers (one TP slice per
-GPU rank), each rank DMAs its slice, and the GPU fixes the layout up for
-FlashInfer's SM120 CUTLASS MoE (gate/up half swap, bf16 -> E8M0 shift,
-`block_scale_interleave`). This script measures each stage on one real layer
-of DeepSeek-V4.1-Flash, with no server running:
-
-  1. byte-compare the export against the safetensors shards (both rank slices)
-  2. export throughput: all experts, one sync; and grouped (sync per group)
-  3. GPU prep: per-expert swap-copies to both cards concurrently + scale fix-up
-  4. the pipelined per-layer cost: write(group g+1) while H2D(group g)
-
-Run inside the recipe image (kt-kernel 0.7.0.post4, FlashInfer):
-
-  docker run --rm --gpus all --ipc=host \
-    -v ~/.cache/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash:/hfm:ro \
-    -v ~/dev/src/sglang-dsv41-overlay/python/sglang:/sgl-workspace/sglang/python/sglang:ro \
-    -v "$PWD/scripts:/recipe:ro" --entrypoint python dsv41-kt:recipe \
-    /recipe/kt-export-bench.py --weight-path /hfm/snapshots/<sha> --json /tmp/out.json
-
-Writes a JSON report (numbers only) for evidence/.
-"""
+"""E22a: how fast can kt-kernel hand its CPU-resident MXFP4 experts to the GPUs?"""
 
 from __future__ import annotations
 
@@ -101,13 +70,11 @@ class DeviceLayer:
         self.s13 = torch.empty((num_experts, 2 * inter_tp, hidden // 32), dtype=torch.uint8, device=device)
         self.w2 = torch.empty((num_experts, hidden, inter_tp // 2), dtype=torch.int8, device=device)
         self.s2 = torch.empty((num_experts, hidden, inter_tp // 32), dtype=torch.uint8, device=device)
-        # bf16 scale scratch; the E8M0 shift + interleave read from here.
         self.s13_raw = torch.empty((num_experts, 2 * inter_tp, hidden // 32), dtype=torch.bfloat16, device=device)
         self.s2_raw = torch.empty((num_experts, hidden, inter_tp // 32), dtype=torch.bfloat16, device=device)
         self.stream = torch.cuda.Stream(device=device)
 
     def copy_group(self, host: HostSlots, host_slots: range, dst_experts: range) -> None:
-        """H2D for a group of experts, swapping the gate/up halves of w13."""
         it = self.inter_tp
         with torch.cuda.stream(self.stream):
             for hs, de in zip(host_slots, dst_experts):
@@ -160,7 +127,6 @@ E2M1_GRID = torch.tensor([0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0])
 
 
 def dequant_mxfp4(packed: torch.Tensor, scale_u8: torch.Tensor, dev) -> torch.Tensor:
-    """[N, K/2] uint8 nibbles (low nibble first) + [N, K/32] ue8m0 -> float32 [N, K] (as test-kt-one-layer)."""
     packed = packed.view(torch.uint8).to(dev)
     n, half_k = packed.shape
     lo = packed & 0x0F
@@ -175,7 +141,6 @@ def dequant_mxfp4(packed: torch.Tensor, scale_u8: torch.Tensor, dev) -> torch.Te
 
 def reference_cpu_tier(snap: Snapshot, layer: int, x: torch.Tensor, topk_ids: torch.Tensor, topk_w: torch.Tensor,
                        first_cpu_id: int, swiglu_limit: float, dev) -> torch.Tensor:
-    """sum_k w_k * expert_k(x) over slots routed to CPU experts (global id >= first_cpu_id), fp32."""
     out = torch.zeros(x.shape[0], x.shape[1], dtype=torch.float32, device=dev)
     xf = x.to(dev).float()
     for e in sorted(set(topk_ids.flatten().tolist())):
@@ -195,7 +160,6 @@ def reference_cpu_tier(snap: Snapshot, layer: int, x: torch.Tensor, topk_ids: to
 
 
 def resident_layout(snap: Snapshot, layer: int, global_ids: list, rank: int, tp: int, inter: int, dev):
-    """Build [n, ...] expert tensors the way SGLang's resident loader does (w13 = [up; gate], interleaved E8M0)."""
     from flashinfer import block_scale_interleave
 
     it = inter // tp
@@ -282,13 +246,13 @@ def main() -> int:
 
     sys.path.insert(0, "/sgl-workspace/sglang/python")
     import sglang.srt.layers.moe.kt_ep_wrapper as ktw
-    import sglang.srt.layers.moe.kt_prefill as ktp  # _HostSlice/_StreamedExpertSlots live here since T3.19d
+    import sglang.srt.layers.moe.kt_prefill as ktp
 
     n_cpu = args.num_experts - args.num_gpu_experts
     gpu_mask = torch.zeros(args.num_experts, dtype=torch.bool)
     gpu_mask[: args.num_gpu_experts] = True
 
-    from sglang.srt.layers.moe.kt_runtime import KtRuntime  # compact CPU-expert load, as the server does (T3.19c)
+    from sglang.srt.layers.moe.kt_runtime import KtRuntime
 
     t0 = time.time()
     wrapper = KTMoEWrapper(
@@ -313,7 +277,7 @@ def main() -> int:
     tp = args.gpu_tp
     inter_tp = args.intermediate // tp
     hosts = [HostSlots(n_cpu, args.hidden, inter_tp) for _ in range(tp)]
-    per_expert = hosts[0].bytes_per_expert  # one rank's slice
+    per_expert = hosts[0].bytes_per_expert
     report["bytes_per_expert_per_rank"] = per_expert
     report["bytes_per_layer_all_ranks"] = per_expert * tp * n_cpu
     print(
@@ -327,7 +291,6 @@ def main() -> int:
             tp, expert, [q[0] for q in p], [q[1] for q in p], [q[2] for q in p], [q[3] for q in p]
         )
 
-    # ---- 1. byte-compare -------------------------------------------------
     snap = Snapshot(Path(args.weight_path))
     cpu_global_ids = torch.nonzero(~gpu_mask).flatten().tolist()
     checks = []
@@ -354,12 +317,6 @@ def main() -> int:
             Path(args.json).write_text(json.dumps(report, indent=2))
         return 1
 
-    # ---- 1b. streamed path end to end (overlay classes + FlashInfer kernel) -------
-    # Export every expert through the overlay's _HostSlice layout, stage on each
-    # GPU with _StreamedExpertSlots.load(), run the SM120 fused MoE per TP rank,
-    # sum the rank slices and compare with (a) the same kernel on tensors built
-    # the resident-loader way (expect identical bytes -> identical output) and
-    # (b) the dequantized fp32 reference.
     if not args.skip_gpu and args.check_kernel:
         devs = [torch.device(f"cuda:{r}") for r in range(tp)]
         if torch.cuda.device_count() < tp:
@@ -387,7 +344,6 @@ def main() -> int:
             g = torch.Generator().manual_seed(args.seed)
             T = args.check_tokens
             x = (torch.randn(T, args.hidden, generator=g) * args.x_scale).to(torch.bfloat16)
-            # top-k distinct experts per token: 1 GPU-resident id (must be skipped) + CPU ids
             ids = torch.empty(T, args.topk, dtype=torch.int64)
             for i in range(T):
                 perm = torch.randperm(n_cpu, generator=g)[: args.topk - 1] + args.num_gpu_experts
@@ -414,7 +370,7 @@ def main() -> int:
             diff_sr = (out_streamed - out_resident).abs().max()
             report["kernel_check"] = {
                 "tokens": T,
-                "layout_bytes_identical_per_rank": layout_same,  # [w13, s13, w2, s2] per rank
+                "layout_bytes_identical_per_rank": layout_same,
                 "streamed_vs_resident_max_abs_diff": float(diff_sr),
                 "streamed_rel_l2_err_vs_ref": float(err_s),
                 "resident_rel_l2_err_vs_ref": float(err_r),
@@ -435,7 +391,6 @@ def main() -> int:
             Path(args.json).write_text(json.dumps(report, indent=2))
         return 0
 
-    # ---- 2. export throughput ------------------------------------------------
     layer_bytes = per_expert * tp * n_cpu
 
     def time_export_all() -> float:
@@ -476,7 +431,6 @@ def main() -> int:
             Path(args.json).write_text(json.dumps(report, indent=2))
         return 0
 
-    # ---- 3. GPU prep: H2D swap-copies to every card concurrently + scale fix-up ----
     devices = [torch.device(f"cuda:{i}") for i in range(min(tp, torch.cuda.device_count()))]
     if len(devices) < tp:
         print(f"only {len(devices)} GPUs visible; timing H2D on those (rank slices {list(range(len(devices)))})")
@@ -496,7 +450,7 @@ def main() -> int:
         sync_all()
         return time.perf_counter() - t
 
-    time_h2d_full(True)  # warm-up (allocator, interleave kernel)
+    time_h2d_full(True)
     h2d = [time_h2d_full(False) for _ in range(args.iters)]
     h2d_s = [time_h2d_full(True) for _ in range(args.iters)]
     per_rank_bytes = per_expert * n_cpu
@@ -511,13 +465,9 @@ def main() -> int:
         f"({gib(per_rank_bytes) / min(h2d):.1f} GiB/s per card), copy+scale fix-up {min(h2d_s) * 1e3:.1f} ms"
     )
 
-    # ---- 4. pipelined: export(g+1) while H2D(g) ---------------------------------
     pipelined = {}
     for G in groups:
         n_groups = (n_cpu + G - 1) // G
-        # two host slots of G experts each would be the serving layout; here the
-        # host buffer holds the whole layer, so slot == expert and only the
-        # ordering (write g+1 after launching H2D g) is what is measured.
         def run_once() -> float:
             sync_all()
             t = time.perf_counter()

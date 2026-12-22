@@ -58,8 +58,6 @@ class ManifestError(RuntimeError):
     pass
 
 
-# ---- helpers --------------------------------------------------------------------------------
-
 def _tilde(value: Any, home: str | None) -> Any:
     """Replace $HOME with ~ in strings (recursively) so manifests carry no account name. Anywhere in
     the string, not only at the start: a knob such as EXTRA_DOCKER_ARGS holds `-v $HOME/...:...`."""
@@ -102,8 +100,6 @@ def finalize(manifest: dict) -> dict:
 def verify(manifest: dict) -> bool:
     return manifest.get("content_hash") == content_hash(manifest)
 
-
-# ---- collectors (each returns a JSON value; failures are recorded by collect()) ---------------
 
 def git_state(repo: Path) -> dict:
     sha = _run(["git", "-C", str(repo), "rev-parse", "HEAD"])
@@ -173,7 +169,6 @@ def pressure() -> dict:
 
 
 def engram_residency(cfg: dict) -> list[dict]:
-    """Measure the files actually used for row gathers, including pre-E55f manifests."""
     if "TP3_DIR" in cfg:
         directory = Path(cfg["TP3_DIR"]) / "model/deployments/gb202-tp3"
         paths = sorted(directory.glob("engram-*-shard-*.safetensors"))
@@ -253,8 +248,6 @@ def collect(env: dict[str, str], *, container: str | None = None, collectors: di
     return _tilde(m, env.get("HOME"))  # one pass over everything: no collector may leak an account name
 
 
-# ---- files -----------------------------------------------------------------------------------
-
 def manifest_dir(env: dict[str, str] | None = None) -> Path:
     env = os.environ if env is None else env
     return Path(_untilde(serve_config.resolve(env)["MANIFEST_DIR"]))
@@ -279,7 +272,6 @@ def load(path: Path) -> dict:
 
 
 def locate(env: dict[str, str] | None = None) -> Path | None:
-    """The manifest the evidence scripts should stamp with; None means EVIDENCE_MANIFEST=none."""
     env = os.environ if env is None else env
     choice = env.get("EVIDENCE_MANIFEST", "")
     if choice == "none":
@@ -288,8 +280,6 @@ def locate(env: dict[str, str] | None = None) -> Path | None:
         return Path(_untilde(choice))
     return manifest_dir(env) / "current.json"
 
-
-# ---- stamping evidence ----------------------------------------------------------------------
 
 def stamp(report: dict, output: Path, tool: str, *, env: dict[str, str] | None = None,
           container_id: Callable[[str], str] = docker_container_id,
@@ -344,9 +334,7 @@ def stamp_or_exit(report: dict, output: Path, tool: str) -> dict:
         raise SystemExit(f"FAIL evidence manifest: {e}")
 
 
-# ---- CI check -------------------------------------------------------------------------------
-
-CONTAINER_CHECK_CUTOVER = "2026-10-12"  # stamps before this could record "unavailable" without opting in (R15)
+CONTAINER_CHECK_CUTOVER = "2026-10-12"
 
 
 SHAPE_KNOBS = {"MF_CONTEXT": "CONTEXT_LENGTH", "MF_SLOTS": "MAX_RUNNING_REQUESTS", "MF_EXPERTS": "KT_NUM_GPU_EXPERTS",
@@ -364,7 +352,6 @@ def serve_shape_lines(m: dict) -> list[str]:
 
 
 def check_evidence(root: Path) -> list[str]:
-    """Every stamped JSON under root matches its sibling manifest.json, whose hash recomputes."""
     problems = []
     for path in sorted(root.rglob("*.json")):
         if path.name == "manifest.json":
@@ -376,10 +363,10 @@ def check_evidence(root: Path) -> list[str]:
         try:
             doc = json.loads(path.read_text())
         except ValueError:
-            continue  # legacy text capture under a .json name (E34a soak); a stamped file is always JSON
+            continue
         ev = doc.get("evidence") if isinstance(doc, dict) else None
         if not isinstance(ev, dict) or "recorded_utc" not in ev:
-            continue  # pre-cut-over file
+            continue
         if ev.get("manifest_hash") is None:
             if not ev.get("unmanifested"):
                 problems.append(f"{path}: stamped without a manifest hash and without an `unmanifested` reason")
@@ -431,16 +418,11 @@ def rescrub(evidence_dir: Path, home: str | None) -> tuple[str, str, list[Path]]
             continue
         sib.write_text(text.replace(f'"manifest_hash": "{old}"', f'"manifest_hash": "{new_m["content_hash"]}"'))
         restamped.append(sib)
-    # Nested runs (the rungs' corpus/ trees carry their own manifest.json copy, which leaked the
-    # same way): each is scrubbed against its own manifest, so check_evidence keeps verifying
-    # every file against the manifest beside it.
     for nested in sorted(p for p in evidence_dir.rglob("manifest.json") if p != path):
         _, _, files = rescrub(nested.parent, home)
         restamped.extend(files)
     return old, new_m["content_hash"], restamped
 
-
-# ---- CLI ------------------------------------------------------------------------------------
 
 def summary(m: dict) -> str:
     rec, ov, ct = m.get("recipe") or {}, m.get("overlay") or {}, m.get("container") or {}
@@ -489,7 +471,7 @@ def main(argv: list[str]) -> int:
                 return 2
         m = collect(dict(os.environ), container=container, recipe=recipe)
         path = write(m, out_dir or manifest_dir(), container)
-        print(_tilde(str(path), os.environ.get("HOME")))  # launch.txt is captured into evidence; no account name
+        print(_tilde(str(path), os.environ.get("HOME")))
         for e in m["errors"]:
             print(f"warning: {e}", file=sys.stderr)
         return 0

@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Source this. Loads $ENV_FILE (default: repo .env) if present, then defaults.
-# Only KEY=VALUE lines are accepted; anything else is rejected so a stray
-# command in .env cannot execute. A trailing unquoted " # comment" is dropped
-# and a fully "quoted"/'quoted' value is unquoted (R21); nothing is expanded.
 ROOT="${ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)}"
 ENV_FILE="${ENV_FILE:-${ROOT}/.env}"
 if [[ -f "$ENV_FILE" ]]; then
@@ -10,8 +6,6 @@ if [[ -f "$ENV_FILE" ]]; then
     [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]] && continue
     if [[ "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*=[^\`\$\(\)\;\&\|]*$ ]]; then
       key="${line%%=*}"; val="${line#*=}"
-      # A fully quoted value keeps everything inside the quotes (including '#');
-      # otherwise a trailing unquoted " # comment" and trailing blanks are dropped.
       if [[ "$val" =~ ^\"([^\"]*)\"[[:space:]]*(#.*)?$ ]] || [[ "$val" =~ ^\'([^\']*)\'[[:space:]]*(#.*)?$ ]]; then
         val="${BASH_REMATCH[1]}"
       else
@@ -41,7 +35,7 @@ fi
 : "${MEM_FRACTION_STATIC:=0.90}"
 : "${CHUNKED_PREFILL_SIZE:=8192}"
 : "${MAX_RUNNING_REQUESTS:=8}"
-: "${DSPARK_K:=${DSPARK_BLOCK_SIZE:-5}}"  # DSPARK_BLOCK_SIZE is the pre-R21 name; DSPARK_K matches the hybrid knob
+: "${DSPARK_K:=${DSPARK_BLOCK_SIZE:-5}}"
 unset DSPARK_BLOCK_SIZE
 : "${KV_CACHE_DTYPE:=auto}"
 : "${ENGRAM_PLACEMENT:=dram}"
@@ -59,6 +53,6 @@ export MODEL_REPO="deepseek-ai/DeepSeek-V4.1-Flash-1214"
 export MODEL_REVISION="8108c1f477ea07125394e8be834696f6f9b13cfe"
 export MODEL_PIN="${MODEL_REPO}@${MODEL_REVISION}"
 export MODEL_SHARDS=48
-export MODEL_TOTAL_BYTES=510286023000  # 475.2408927306533 GiB; index metadata and shard headers agree
+export MODEL_TOTAL_BYTES=510286023000
 
 gpu_count() { local IFS=,; local -a a; read -r -a a <<<"$GPU_DEVICES"; echo "${#a[@]}"; }

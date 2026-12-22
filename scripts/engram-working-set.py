@@ -52,7 +52,6 @@ TEXT_SUFFIXES = {".md", ".py", ".sh", ".txt", ".json", ".yaml", ".yml", ".toml",
 
 
 def smoke_requests(context: int, slots: int, corpus_dir: Path) -> list[tuple[str, str]]:
-    """(label, prompt) in the order release-smoke.sh --full sends them."""
     reqs: list[tuple[str, str]] = []
     n = context - 2048
     for i in range(slots):
@@ -125,8 +124,6 @@ class Hasher:
         self.offsets = torch.tensor(np.array([np.cumsum([0, *s[:-1]]) for s in flat]))
         self.num_embeddings = list(cfg.engram_num_embeddings)
         self.layer_ids = list(cfg.engram_layer_ids)
-        # Byte offsets of each layer's weight / scale blocks inside its shard, for page ids
-        # that match what the serve's _FileTable._pages() computes.
         self.w_off, self.s_off, self.shards = [], [], []
         index = json.loads((model_dir / "model.safetensors.index.json").read_text())["weight_map"]
         for lid in self.layer_ids:
@@ -150,7 +147,6 @@ class Hasher:
         )
 
     def pages(self, layer: int, rows: torch.Tensor) -> torch.Tensor:
-        """Union of the pages touched, including the shared weight/scale boundary."""
         w = row_pages(self.w_off[layer], self.dim, rows)
         s = row_pages(self.s_off[layer], self.dim // 32, rows)
         return torch.unique(torch.cat([w, s]))
@@ -229,7 +225,7 @@ def main() -> int:
     total_tokens = 0
     for label, text in reqs:
         t1 = time.time()
-        ids = h.ids(text)  # [T, layers, cols]
+        ids = h.ids(text)
         t = ids.shape[0]
         total_tokens += t
         row = {"request": label, "tokens": t, "layers": []}

@@ -1,39 +1,5 @@
 #!/usr/bin/env python3
-"""GPU bit-equality test for the fp4 indexer key-row gather (recipe E34d-v (ii)).
-
-Runs INSIDE the recipe image with the overlay's python/sglang mounted over the installed
-package (scripts/tests/run-prefill-transient-tests.sh); needs one GPU for a few seconds.
-
-Background: `DeepSeekV4IndexerPool.get_index_k_fp4(layer_id, slots)` returns the packed
-fp4 key rows (payload int8 [n, 64], scales int32 [n]) at `slots` of a page buffer laid
-out `[pages, page_size * 64 payload bytes | page_size * 4 scale bytes]`; the low-ratio
-dense indexer passes the whole prefix of a request as `slots`. The previous
-implementation gathered with per-byte column grids ([n, 64] + [n, 4] int64 = 544 B per
-slot), a 332 MiB transient at the ~680K prefix where the 1M x 1 prefill OOMed (E34d-v (i)).
-The fix indexes `[pages, page_size, 64]` / `[pages, page_size, 4]` views with the [n]
-page and offset tensors (16 B per slot). It must return the same bytes.
-
-The reference here is the old column-grid gather, written out inline (the production code
-no longer has it); both read the same randomly filled buffer and are compared byte for
-byte. What a wrong implementation would get wrong, and which case catches it:
-  - splitting the page at the wrong byte (payload region `p * 63` or `p * 65` wide, or the
-    scale region read from the payload bytes) -> every slot with off > 0 reads shifted
-    bytes; the random fill makes any shift visible.
-  - a page/offset mix-up (slot % p as the page) -> slots in page 1+ differ.
-  - a view that drops the row stride (reshape of a non-contiguous slice copying the whole
-    buffer, or viewing the full `[pages, p * 68]` row as `[pages, p, 68]`) -> the second
-    returns 68-byte rows: shape or byte mismatch.
-  - the last page: `size` is not a multiple of `page_size` here, so the gather at the
-    highest slots reads the partial trailing page.
-  - unsorted and repeated slots: an implementation that sorts or deduplicates (an
-    `index_select` on unique pages, say) changes the row order.
-  - `scales`: the 4 scale bytes must come back as one little-endian int32 per slot, so a
-    non-contiguous gather that `.view(torch.int32)` rejects, or a byte-order change,
-    fails the int32 equality.
-The dequant readback `get_index_k_dequant` shares the gather and is compared against the
-same reference's bf16 output. A size check asserts the gather allocates no more than
-~96 B per slot on top of its output (the old path peaked at ~600 B per slot).
-"""
+"""GPU bit-equality test for the fp4 indexer key-row gather (recipe E34d-v (ii))."""
 from __future__ import annotations
 
 import sys
@@ -44,9 +10,9 @@ from sglang.srt.layers.quantization.fp8 import DSV4_DEQUANT_FP4_TABLE
 from sglang.srt.mem_cache.deepseek_v4_memory_pool import DeepSeekV4IndexerPool
 
 DEV = torch.device("cuda")
-PAGE = 256  # the recipe's served page size (launch log: c128_page_size 256)
-HEAD_DIM = 128  # index_head_dim: 64 payload + 4 scale bytes per token
-SIZE = 7 * PAGE + 133  # pool slots: the last page is partial
+PAGE = 256
+HEAD_DIM = 128
+SIZE = 7 * PAGE + 133
 
 
 def make_pool() -> DeepSeekV4IndexerPool:
@@ -67,7 +33,6 @@ def make_pool() -> DeepSeekV4IndexerPool:
 
 
 def reference_gather(buf: torch.Tensor, p: int, slots: torch.Tensor):
-    """The pre-E34d-v (ii) column-grid gather, verbatim."""
     slots = slots.to(torch.int64)
     page, off = (slots // p).unsqueeze(-1), slots % p
     payload_cols = (off * 64).unsqueeze(-1) + torch.arange(64, device=buf.device)
@@ -127,10 +92,8 @@ def test_dequant(pool: DeepSeekV4IndexerPool) -> None:
         got = pool.get_index_k_dequant(1, slots)
         ref = reference_dequant(buf, PAGE, slots)
         assert got.shape == ref.shape == (slots.numel(), HEAD_DIM), (name, got.shape)
-        # bit patterns: random scale bytes make some rows 0 * inf = NaN, which torch.equal
-        # would call unequal
         assert torch.equal(got.view(torch.int16), ref.view(torch.int16)), f"dequant differs: {name}"
-    got = pool.get_index_k_dequant(1)  # slots=None: every slot
+    got = pool.get_index_k_dequant(1)
     ref = reference_dequant(buf, PAGE, torch.arange(SIZE, device=DEV))
     assert torch.equal(got.view(torch.int16), ref.view(torch.int16)), "dequant(None)"
 
@@ -149,7 +112,6 @@ def test_gather_is_small(pool: DeepSeekV4IndexerPool) -> None:
     per_slot = (peak - out) / n
     assert per_slot <= 96, f"gather transient {per_slot:.0f} B per slot (expected <= 96: two int64 [n])"
     print(f"      gather transient {per_slot:.0f} B per slot above the {out / n:.0f} B output")
-    # and the reference really was the fat path
     torch.cuda.reset_peak_memory_stats()
     base = torch.cuda.memory_allocated()
     ref_p, ref_s = reference_gather(pool.index_k_with_scale_buffer[0], PAGE, slots)

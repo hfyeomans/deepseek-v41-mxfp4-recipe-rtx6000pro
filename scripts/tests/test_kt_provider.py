@@ -1,33 +1,5 @@
 #!/usr/bin/env python3
-"""GPU-free conformance tests for the CpuExpertProvider seam (recipe T3.19b).
-
-Runs INSIDE the recipe image via scripts/tests/run-kt-provider-tests.sh: the overlay's
-kt_contract.py / kt_provider.py / kt_runtime.py are imported through a stub `sglang` package, and
-kt_kernel.experts_base (with the recipe patches applied) supplies the real Python
-decision layer over the same C++ recorders test_kt_deferral_adjacency.py uses. No
-CUDA is touched.
-
-The suite is written once against the protocol and run against two providers:
-  FakeProvider      a from-scratch implementation (no kt), the reference for what any
-                    future CPU tier (another rank, a native coordinator) must satisfy.
-  KtKernelProvider  the adapter the live server uses, over the recorder Wrapper.
-
-What a wrong adapter would get wrong, and which test catches it:
-  - accepting a shape kt keys its buffers on differently            -> test_validate_rejects_bad_shapes
-  - reporting deferral the wrong way round (D=0 layer deferring,
-    D>0 layer not)                                                   -> test_submission_reports_deferral
-  - letting layer L+2 consume layer L's deferred slot, or a forward
-    end with a slot outstanding                                      -> test_adjacency_is_enforced,
-                                                                       test_forward_end_is_checked
-  - waiting on another layer's handle                                 -> test_wait_rejects_foreign_submission
-  - accepting a capture contract that shrinks or mismatches          -> test_reserve_contract
-kt-only:
-  - the adapter changing what kt sees (task order, slots, incremental,
-    allow_pending) relative to the direct calls                      -> test_kt_calls_are_unchanged
-  - the timed wait reordering kt's sync and H2D steps                 -> test_kt_timed_wait_order
-  - a captured buffer set replaced underneath the graphs              -> test_kt_lease_detects_replaced_buffers
-  - the two forward-end views (ledger vs kt flags) disagreeing        -> test_kt_forward_end_sees_kt_flags
-"""
+"""GPU-free conformance tests for the CpuExpertProvider seam (recipe T3.19b)."""
 from __future__ import annotations
 
 import sys
@@ -57,8 +29,6 @@ IDS, SCORES = adj.routing(
     [[0.9, 0.8, 0.1, 0.2, 0.3, 0.4], [0.1, 0.2, 0.3, 0.4, 0.8, 0.9]],
 )
 
-
-# --- reference provider (no kt) -----------------------------------------------------------
 
 class FakeProvider:
     """Protocol reference: output = sum of weights per token broadcast over hidden (bf16)."""
@@ -103,8 +73,6 @@ class FakeProvider:
         self._ledger.check_forward_end(pending_flags=self.pending_flags, last_layer_idx=self.layer_idx)
 
 
-# --- factories ----------------------------------------------------------------------------
-
 def fake_factory():
     ledger = ForwardLedger()
 
@@ -137,8 +105,6 @@ def run(p, ids=IDS, scores=SCORES, mark=None):
     return sub, p.wait(sub, STREAM, mark=mark)
 
 
-# --- conformance (both providers) --------------------------------------------------------
-
 def conf_validate_rejects_bad_shapes(make) -> None:
     p = make(3)
     for bad in (ExpertBatchShape(0, HIDDEN, TOP_K), ExpertBatchShape(2, HIDDEN + 1, TOP_K), ExpertBatchShape(2, HIDDEN, TOP_K - 1)):
@@ -169,7 +135,7 @@ def conf_adjacency_is_enforced(make) -> None:
         pass
     else:
         raise AssertionError("layer 8 consumed layer 6's deferred slot")
-    run(b)  # the right consumer is still accepted after the refused submit
+    run(b)
     run(c)
 
 
@@ -184,7 +150,7 @@ def conf_forward_end_is_checked(make) -> None:
         raise AssertionError("forward end accepted with layer 38's slot outstanding")
     run(last)
     last.check_forward_end()
-    bad_last = make(39)  # D>0 on the rule layer
+    bad_last = make(39)
     run(bad_last)
     try:
         bad_last.check_forward_end()
@@ -215,7 +181,7 @@ def conf_reserve_contract(make) -> None:
         raise AssertionError("accepted a contract for another hidden size")
     p.reserve(CaptureContract((4, 1, 2), HIDDEN, TOP_K))
     assert p.contract.batch_sizes == (1, 2, 4)
-    p.reserve(CaptureContract((1, 2, 4, 8), HIDDEN, TOP_K))  # accumulate: fine
+    p.reserve(CaptureContract((1, 2, 4, 8), HIDDEN, TOP_K))
     try:
         p.reserve(CaptureContract((1, 2), HIDDEN, TOP_K))
     except KTContractError:
@@ -223,10 +189,7 @@ def conf_reserve_contract(make) -> None:
     raise AssertionError("accepted a shrinking contract")
 
 
-# --- kt-specific --------------------------------------------------------------------------
-
 def test_kt_calls_are_unchanged() -> None:
-    """Direct kt calls and provider calls must leave identical recorder traces."""
     def trace(via_provider: bool):
         adj.reset()
         rt = KtRuntime(tp_rank=0)
@@ -236,7 +199,6 @@ def test_kt_calls_are_unchanged() -> None:
                 run(rt.new_provider(w, layer_idx=L, hidden=HIDDEN, top_k=TOP_K, max_deferred=d))
             else:
                 adj.submit(w, IDS, SCORES)
-        # buffer addresses differ between runs; compare which slot each task targets
         slots = {adj.slot_ptr(2, s): s for s in (0, 1)}
         return [(t.layer, t.kind, slots[t.out_ptr], t.incremental) for t in adj.INFER.queue], list(adj.INFER.syncs)
 
@@ -260,17 +222,16 @@ def test_kt_lease_detects_replaced_buffers() -> None:
     rt = KtRuntime(tp_rank=0)
     KExpertsCPUBuffer.capture_bs = [2]
     p = kt_provider(rt, 6)
-    run(p)  # eager warmup promotes bs=2 into capture_buffers; no lease yet
+    run(p)
     assert 2 not in rt.leases
-    kp._capturing = lambda: True  # pretend a graph is capturing this submit
+    kp._capturing = lambda: True
     try:
         run(kt_provider(rt, 7))
     finally:
         kp._capturing = lambda: False
     lease = rt.leases[2]
     assert isinstance(lease, BufferLease) and len(lease.ptrs) == 14
-    run(kt_provider(rt, 8))  # same tuple: ok
-    # Replace the captured tuple with a fresh one (what clear_buffer_cache + re-promotion does).
+    run(kt_provider(rt, 8))
     BaseMoEWrapper.clear_buffer_cache()
     adj.INFER.queue.clear()
     try:
@@ -283,12 +244,11 @@ def test_kt_lease_detects_replaced_buffers() -> None:
 
 
 def test_kt_forward_end_sees_kt_flags() -> None:
-    """The ledger can be clean while kt's own flag says the last layer deferred: still refused."""
     adj.reset()
     p = kt_provider(KtRuntime(tp_rank=0), 39, d=0)
     run(p)
     p.check_forward_end()
-    BaseMoEWrapper._layer_has_pending_deferred[39] = True  # kt's view diverges
+    BaseMoEWrapper._layer_has_pending_deferred[39] = True
     try:
         p.check_forward_end()
     except KTContractError:

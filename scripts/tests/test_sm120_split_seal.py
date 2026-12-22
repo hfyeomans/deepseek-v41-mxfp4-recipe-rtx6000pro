@@ -1,30 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic, GPU-free tests for the SM120 page-split buffer seal (review C5).
-
-Runs INSIDE the recipe image with the overlay's python/sglang mounted over the installed
-package (scripts/tests/run-sm120-split-seal-tests.sh). CPU tensors only; the buffer
-registry (`get_resources().buffers`) and `torch.cuda.is_current_stream_capturing` are
-replaced so no CUDA context is needed. The decisions under test are pure dict/shape logic,
-so what they decide here is what they decide on the GPU.
-
-Background: E23 R1 bug B was a page-split buffer grown after CUDA-graph capture; the old
-tensor was freed and every replay wrote a dangling pointer (Xid 31). `838490a6` made a
-grow retire-not-free and pre-sized from the pool geometry; C5 asked that a grow after
-reservation be *rejected*, because a grow at that point means the geometry was wrong.
-
-What a wrong implementation would get wrong, and which test catches it:
-  - sealing everything on first allocation (autotune's small buffer would then block the
-    real reservation) -> test_grow_before_reservation_is_allowed_and_retires.
-  - sealing only the mask, or only the split buffers -> test_reserved_mask_cannot_grow,
-    test_reserved_split_cannot_grow.
-  - sealing by device-agnostic key so an "extra"-tag buffer seals the ""-tag one
-    -> test_seal_is_per_key.
-  - a request within the reserved size must not raise (the whole point of reserving)
-    -> test_request_within_reservation_is_a_no_op.
-  - raising on the *first* allocation after seal for a key that was never reserved
-    (a pool the caller did not list) would kill launches that worked yesterday; that key
-    keeps the old grow-and-log behaviour -> test_unreserved_key_still_grows.
-"""
+"""Deterministic, GPU-free tests for the SM120 page-split buffer seal (review C5)."""
 from __future__ import annotations
 
 import sys
@@ -32,13 +7,13 @@ import types
 
 import torch
 
-torch.cuda.is_current_stream_capturing = lambda: False  # no CUDA context in the test image
+torch.cuda.is_current_stream_capturing = lambda: False
 
 import sglang.srt.runtime_context as rc  # noqa: E402
 from sglang.kernels.ops.attention import flash_mla_sm120 as m  # noqa: E402
 
 DEV = torch.device("cpu")
-SRC_PBS = 256  # a compressed-pool page size that needs re-paging to 64 (ratio 4)
+SRC_PBS = 256
 
 
 def fresh_registry() -> dict:
@@ -70,7 +45,6 @@ def test_reserved_mask_cannot_grow():
 def test_reserved_split_cannot_grow():
     fresh_registry()
     m.reserve_split_buffers([(100, SRC_PBS, ""), (300, SRC_PBS, "extra")], DEV)
-    # "" was reserved at 100 * 4 = 400 dst pages, "extra" at 1200.
     assert m._ensure_split_buffer(DEV, "", 400).shape[0] == 400
     assert m._ensure_split_buffer(DEV, "extra", 1200).shape[0] == 1200
     for tag, pages in (("", 401), ("extra", 1201)):
@@ -93,16 +67,15 @@ def test_request_within_reservation_is_a_no_op():
 
 def test_seal_is_per_key():
     fresh_registry()
-    # Only the "extra" pool is listed; the "" split buffer is not reserved and not sealed.
     m.reserve_split_buffers([(300, SRC_PBS, "extra")], DEV)
     first = m._ensure_split_buffer(DEV, "", 10)
-    grown = m._ensure_split_buffer(DEV, "", 20)  # unsealed key: grow-and-retire as before
+    grown = m._ensure_split_buffer(DEV, "", 20)
     assert grown is not first and grown.shape[0] == 20
 
 
 def test_unreserved_key_still_grows():
     fresh_registry()
-    m.reserve_split_buffers([(64, m._PBS_DST, "")], DEV)  # page size already 64: nothing reserved
+    m.reserve_split_buffers([(64, m._PBS_DST, "")], DEV)
     a = m._ensure_mask(DEV, 5)
     c = m._ensure_mask(DEV, 6)
     assert c is not a and c.shape[0] == 6

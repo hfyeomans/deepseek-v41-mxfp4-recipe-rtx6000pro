@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""Where are the GPU-idle gaps? For each gap >= floor between GPU events in a
-torch-profiler trace, report the kernel/memcpy before and after the gap and
-the host-side CUDA runtime calls (memcpy, host-func launch, sync) that overlap
-it. Companion to step-profile.py: that one says *how much* idle time there
-is; this one says *what the GPU was waiting on*.
-
-  python3 scripts/gap-context.py <trace.json.gz> [--floor-us 100] [--top 12]
-"""
+"""Match GPU idle intervals in a torch-profiler trace to overlapping host CUDA calls."""
 
 from __future__ import annotations
 
@@ -68,7 +61,6 @@ def main() -> int:
         key = (short(a["name"], 45), short(b["name"], 45))
         pair[key] += 1
         pair_ms[key] += (e - s) / 1000
-        # host runtime calls overlapping the gap
         seen = set()
         for h in host:
             hs, he = h["ts"], h["ts"] + h["dur"]
@@ -80,7 +72,6 @@ def main() -> int:
         for n in seen:
             hostc[n] += 1
             hostc_ms[n] += (e - s) / 1000
-        # innermost-ish python/cpu op spanning the gap midpoint
         mid = (s + e) / 2
         best = None
         for o in pyops:

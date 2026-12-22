@@ -1,14 +1,5 @@
 #!/usr/bin/env python3
-"""Worst-case VRAM check: fill every running slot with a near-context prompt.
-
-Sends N concurrent requests, each with a unique ~T-token prompt and M output
-tokens, so all N KV slots are near their cap while chunked prefill and decode
-run together. Samples `nvidia-smi` once a second and reports peak use and
-minimum free per GPU. Total minus used includes driver reservations. Use it
-after any change that spends VRAM (expert placement, chunk size, capture
-list) - a single 32K prefill at C1 is not the
-worst case a served config admits.
-"""
+"""Worst-case VRAM check: fill every running slot with a near-context prompt."""
 from __future__ import annotations
 
 import argparse
@@ -27,7 +18,7 @@ from bench_prompts import stress_prompt as make_prompt
 from evidence_manifest import stamp_or_exit  # noqa: E402
 from openai_client import chat_stream, get_json  # noqa: E402
 
-PROMPT_MIN_FRACTION = 0.95  # of --prompt-tokens, by the server's prompt_tokens (R14); the recipe lands at ~97.3 %
+PROMPT_MIN_FRACTION = 0.95
 
 
 def sample_vram(stop: threading.Event, out: list[dict]) -> None:
@@ -90,9 +81,6 @@ def main() -> int:
                 min_free[k] = min(min_free.get(k, v), v)
     first_good = next((s for s in samples if "error" not in s), {})
     totals = {k: v for k, v in first_good.items() if k.endswith("_total_mib")}
-    # Fail closed (R14): every slot must have finished, prefilled at least 95 % of the target
-    # (a request the server truncated or that tokenised short did not exercise the KV it claims)
-    # and produced at least one token (decode ran with every slot full, which is the point).
     min_prompt = int(args.prompt_tokens * PROMPT_MIN_FRACTION)
     for r in results:
         r["ok"] = (r["finish_reason"] is not None and (r["prompt_tokens"] or 0) >= min_prompt

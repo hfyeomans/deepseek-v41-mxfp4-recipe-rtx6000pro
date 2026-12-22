@@ -1,21 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the DSpark multi-stream-overlap gate (review C4, Bug A).
-
-Pure Python, no torch, no docker: the gate module is loaded by file path from the
-overlay (OVERLAY_DIR, default ~/dev/src/sglang-dsv41-overlay). The wrong implementations
-these are written against:
-  - gating on "any speculation" or on the platform alone would force the overlap off for
-    the qualified plain-decode profile (consistency PASS at bs 1..4 *with* overlap on)
-    -> test_plain_decode_untouched, test_dspark_off_sm120_untouched.
-  - silently overriding an explicit `=1` would hide that the operator asked for the
-    corrupting combination -> test_explicit_true_is_refused.
-  - honouring only "unset" and not an explicit `=0` would leave a launch that already
-    carries the old workaround without the log line -> test_explicit_false_forced_off.
-  - case-sensitive algorithm match ("dspark" from a lower-cased CLI) -> test_case_insensitive.
-  - gating DSpark only: NGRAM verifies through the same captured target forward, so a
-    gate keyed on the drafter name would leave the n-gram serve exposed to Bug A
-    -> test_ngram_forced_off, test_ngram_explicit_true_is_refused (T3.9h).
-"""
+"""Tests for the DSpark multi-stream-overlap gate (review C4, Bug A)."""
 from __future__ import annotations
 
 import importlib.util
@@ -47,7 +31,6 @@ def test_dspark_unset_forced_off():
 
 
 def test_explicit_false_forced_off():
-    # A launch still carrying the old workaround gets the same decision and the log line.
     d = decide(speculative_algorithm="DSPARK", is_sm120=True, env_is_set=True, env_value=False)
     assert d.force_off, d
 
@@ -69,7 +52,6 @@ def test_plain_decode_untouched():
 
 
 def test_dspark_off_sm120_untouched():
-    # Not this overlay's problem on Hopper/Blackwell-datacenter parts; leave upstream behaviour.
     d = decide(speculative_algorithm="DSPARK", is_sm120=False, env_is_set=True, env_value=True)
     assert not d.force_off, d
 

@@ -48,13 +48,12 @@ def categorize(name: str) -> str:
 
 
 def short(name: str, n: int = 90) -> str:
-    name = re.sub(r"\(.*$", "", name)  # drop template/arg tails
+    name = re.sub(r"\(.*$", "", name)
     name = name.replace("void ", "")
     return name if len(name) <= n else name[: n - 1] + "…"
 
 
 def union_ms(intervals: list[tuple[float, float]]) -> tuple[float, list[tuple[float, float]]]:
-    """Total covered time (ms) and the list of idle gaps (start, end) in µs."""
     if not intervals:
         return 0.0, []
     intervals.sort()

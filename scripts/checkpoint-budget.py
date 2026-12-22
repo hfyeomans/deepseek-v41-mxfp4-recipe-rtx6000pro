@@ -29,7 +29,6 @@ from pathlib import Path
 
 GIB = 2**30
 
-# Bits per element by safetensors dtype string.
 DTYPE_BITS = {
     "F64": 64, "I64": 64, "U64": 64,
     "F32": 32, "I32": 32, "U32": 32,

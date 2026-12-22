@@ -1,32 +1,5 @@
 #!/usr/bin/env python3
-"""T3.21 window 1 — large-M block-[32,32] FP8 GEMM candidates on SM120, timed L2-cold.
-
-V4.1-Flash's dense projections are FP8 e4m3 weights with FP32 [32, 32] block scales and
-per-token-group (1 x 32) FP32 activation scales.  Prefill runs them at M = chunk tokens
-(8192 by default).  The serving path is SGLang's Triton `w8a8_block_fp8_matmul_triton`
-with the E20-tuned configs (≈ 200–240 TFLOPS at M = 4096, well under the SM120 FP8 roof).
-
-Candidates (same inputs, same math where marked exact):
-  triton_tuned  SGLang Triton kernel + overlay configs                    exact (the baseline)
-  cutile_32     FlashInfer cuTile `gemm_fp8_nt_groupwise(backend="cutile")`
-                at scale_granularity_mnk=(1, 32, 32)                        exact-in-intent (checked)
-  cutlass_128   FlashInfer CUTLASS SM120 groupwise at (1, 128, 128), scales
-                subsampled to 128-blocks                                    NOT the same math; ceiling
-                                                                            for a K-128 block kernel
-  scaled_mm     torch._scaled_mm per-tensor FP8 -> bf16 (cuBLASLt)         NOT the same math; roofline
-
-Every candidate is compared against an FP32 dequantised reference (max rel err, with the
-caveat that cutlass_128 / scaled_mm use different scales and are expected to differ).
-
-Timing: 256 MiB L2 flush before every launch, CUDA events, median of --iters.
-
-Run inside the recipe container with the overlay mounted (GPU 1 free):
-
-  docker run --rm --gpus '"device=1"' --entrypoint python3 \
-    -v ~/dev/src/sglang-dsv41-overlay/python/sglang:/sgl-workspace/sglang/python/sglang:ro \
-    -v $PWD/kernels/t321:/tmp/t321:ro -v /tmp/t321-out:/out dsv41-kt:recipe \
-    /tmp/t321/bench_fp8_prefill_gemm.py --out /out/results.json
-"""
+"""T3.21 window 1 — large-M block-[32,32] FP8 GEMM candidates on SM120, timed L2-cold."""
 
 from __future__ import annotations
 
@@ -41,7 +14,6 @@ import torch
 
 FP8 = torch.float8_e4m3fn
 BLOCK = 32
-# The seven dense (N, K) shapes of the TP2 rank (E20).
 SHAPES: List[Tuple[int, int]] = [
     (16384, 1280),
     (1792, 5120),
@@ -83,7 +55,7 @@ class Timer:
         self.flush = torch.empty(flush_bytes, dtype=torch.uint8, device="cuda")
 
     def run(self, fn: Callable[[], torch.Tensor], iters: int) -> List[float]:
-        fn()  # warm (JIT / autotune happens here, outside the timed region)
+        fn()
         torch.cuda.synchronize()
         times: List[float] = []
         for _ in range(iters):
@@ -94,7 +66,7 @@ class Timer:
             fn()
             e.record()
             torch.cuda.synchronize()
-            times.append(s.elapsed_time(e) * 1000.0)  # us
+            times.append(s.elapsed_time(e) * 1000.0)
         return times
 
 
@@ -112,8 +84,6 @@ def candidates(a, b, a_s, b_s, out_bf16: torch.Tensor) -> Dict[str, Tuple[Callab
     )
 
     import flashinfer.gemm as fg
-    # The public dispatcher refuses anything but (1, 128, 128) for cuTile; the kernel module
-    # itself takes any (block_n, block_k) (it asserts BLOCK_SIZE_N == block_n, BLOCK_SIZE_K == block_k).
     from flashinfer.gemm.kernels.cutile.gemm_fp8_nt_groupwise_cutile import gemm_fp8_nt_groupwise_cutile
 
     def cutile_32():
@@ -124,7 +94,7 @@ def candidates(a, b, a_s, b_s, out_bf16: torch.Tensor) -> Dict[str, Tuple[Callab
     cands["cutile_32"] = (cutile_32, True)
 
     if k % 128 == 0 and n % 128 == 0:
-        a_s128 = a_s[:, ::4].contiguous()  # one of the four 32-scales per 128 block: wrong math, right cost
+        a_s128 = a_s[:, ::4].contiguous()
         b_s128 = b_s[::4, ::4].contiguous()
 
         def cutlass_128():
@@ -143,12 +113,9 @@ def candidates(a, b, a_s, b_s, out_bf16: torch.Tensor) -> Dict[str, Tuple[Callab
         cands["cutile_128"] = (cutile_128, False)
 
     one = torch.ones((), device="cuda", dtype=torch.float32)
-    bt = b.t()  # (k, n) column-major view, what _scaled_mm wants for the second operand
+    bt = b.t()
 
     def scaled_mm():
-        # Written into the shared out_bf16 so the timed region holds no allocation, matching the
-        # flashinfer candidates.  (triton_tuned is sglang's wrapper, which allocates its output
-        # internally on every call; its number therefore includes one caching-allocator hit.)
         return torch._scaled_mm(a, bt, scale_a=one, scale_b=one, out_dtype=torch.bfloat16, out=out_bf16)
 
     cands["scaled_mm"] = (scaled_mm, False)
@@ -200,7 +167,6 @@ def main() -> int:
                     results["rows"].append({"N": n, "K": k, "M": m, "candidate": name, "error": str(exc)[:400]})
                     continue
                 med = statistics.median(times)
-                # quantiles() needs >= 2 samples; with --iters 1 report the single value as p10 = p90.
                 q = statistics.quantiles(times, n=10) if len(times) >= 2 else [med, med]
                 tflops = flops / med / 1e6
                 print(f"{n:>6} {k:>5} {m:>6} {name:<13} {med:>10.1f} {q[0]:>7.1f}-{q[-1]:<8.1f} {tflops:>8.1f} {err:>9.2e} {'y' if exact else 'n'}")

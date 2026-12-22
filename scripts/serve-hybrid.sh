@@ -1,13 +1,4 @@
 #!/usr/bin/env bash
-# Launch Flash-1214 on two cards (SGLang + KT, default) or three (Hyperflare).
-# Choose at startup. Stop the previous container first; never switch it in place.
-#
-#   scripts/serve-hybrid.sh [tp2|tp3] --wait    # launch and check a streamed answer
-#   scripts/serve-hybrid.sh [tp2|tp3] --print   # preview only
-#   scripts/stop.sh                    # stop (removes the hybrid or the legacy container, whichever is up)
-#
-# Configuration comes from the environment and config/profiles/<PROFILE>.env only; the repo
-# `.env` file belongs to the legacy serve.sh chain and is never read here (docs/CONFIG.md).
 set -euo pipefail
 
 print_only=0
@@ -24,24 +15,12 @@ for arg in "$@"; do
   esac
 done
 
-# Every knob (type, default, evidence, where it goes) is declared once in
-# scripts/serve_config.py (T3.19e). It validates the environment, refuses the
-# combinations the evidence condemned (T3.16b / E34d / T3.29; each refusal names its
-# override), rejects unknown KT_* / DSPARK* / NGRAM* variables and removed knobs, and emits the
-# resolved values this script evals. `python3 scripts/serve_config.py markdown` prints
-# the knob table (docs/CONFIG.md). PROFILE=<name> (default `qualified`) loads
-# config/profiles/<name>.env under the environment (T3.24a): registry default < profile
-# < environment; the resolved line and the manifest name the profile and every env override.
-# Unsafe knobs (ALLOW_UNTESTED_FIT, KT_ALLOW_UNSAFE_DEFERRAL, ALLOW_UNKNOWN_KNOBS), EXTRA_* and
-# diagnostics are refused under every profile but PROFILE=developer (T3.24b).
 scripts=$(dirname -- "${BASH_SOURCE[0]}")
 if [[ $recipe == tp3 ]]; then
   cfg="$(python3 "$scripts/serve_config.py" tp3 "$@")" || exit $?
 else
   cfg="$(python3 "$scripts/serve_config.py" shell)" || exit $?
 fi
-# Assigned by the eval (listed for shellcheck): the knobs this script reads directly plus
-# RESOLVED_LINE, CONTAINER_ENV (fixed + forwarded -e pairs) and DIAG_ENV (set-only diagnostics).
 declare SNAPSHOT SERVED_MODEL_NAME KT_NUM_GPU_EXPERTS KT_EXPERT_MAP KT_CPUINFER KT_MAX_DEFERRED DSPARK DSPARK_K DSPARK_SPS_TABLE NGRAM NGRAM_DRAFT_TOKENS NGRAM_BREADTH \
   MEM_FRACTION_STATIC CHUNKED_PREFILL_SIZE CONTEXT_LENGTH MAX_RUNNING_REQUESTS CUDA_GRAPH_MAX_BS \
   CUDA_GRAPH_BS MAX_TOTAL_TOKENS EXTRA_SERVER_ARGS EXTRA_DOCKER_ENV EXTRA_DOCKER_ARGS DRY_RUN \
@@ -58,16 +37,12 @@ recipe=${recipe:-tp2}
 echo "$RESOLVED_LINE"
 if [[ "$DRY_RUN" == 1 ]]; then exit 0; fi
 
-# Mount only the bearer file. Its contents never go on either server's command line.
 api_key_mount=()
 if [[ -n "$API_KEY_FILE" ]]; then
   api_key_mount=(-v "$(realpath -- "$API_KEY_FILE"):/run/secrets/api-key:ro")
 fi
 
 tp2_command() {
-# T3.52: with HOST_THREAD_CPUS set the whole server process tree (both TP ranks, tokenizer, HTTP)
-# starts under `taskset -c <list>`; kt-kernel re-pins its workers to the physical cores itself, so
-# only the floating host threads move off them (E44: C4 106 / 123 -> 125, no slow mode).
 entrypoint=python3
 entrypoint_args=()
 if [[ -n "$HOST_THREAD_CPUS" ]]; then
@@ -105,15 +80,11 @@ server_args=(
 if [[ "$SERIAL_SHARD_LOAD" == 1 ]]; then
   server_args+=(--model-loader-extra-config '{"enable_multithread_load":false}')
 fi
-# Expert placement map (T3.8b): mounted read-only, named to the overlay's kt_remap.py.
 expert_map_mount=()
 if [[ -n "$KT_EXPERT_MAP" ]]; then
   server_args+=(--kt-expert-map /expert-map.json)
   expert_map_mount=(-v "${KT_EXPERT_MAP}:/expert-map.json:ro")
 fi
-# Kernel caches (T3.47 / E40): /root/.cache/sglang holds the Triton, DeepGEMM, FlashInfer-autotune and
-# CUDA JIT caches. Ephemeral before 2026-10-11, so every serve paid the first prefill's Triton
-# compiles (14 s for `_hc_mix_reduce_sinkhorn_kernel` alone) on the first user request.
 kernel_cache_mount=()
 if [[ -n "$KERNEL_CACHE_DIR" ]]; then
   kernel_cache_mount=(-v "${KERNEL_CACHE_DIR}:/root/.cache/sglang")
@@ -139,8 +110,6 @@ fi
 # shellcheck disable=SC2206  # intentional word splitting of the override string
 server_args+=($EXTRA_SERVER_ARGS)
 
-# Container env from the registry (fixed Engram/indexer values, forwarded knobs), then
-# diagnostics the caller set (KT_TIMELINE*, SGLANG_BCG_DEBUG_*, ...), then EXTRA_DOCKER_ENV.
 container_env_flags=()
 for kv in $CONTAINER_ENV; do
   container_env_flags+=(-e "$kv")
@@ -162,8 +131,6 @@ if [[ -n "$DSPARK_SPS_TABLE" ]]; then
   blob_mounts+=(-v "$DSPARK_SPS_TABLE:/tmp/compact.json:ro")
 fi
 
-# --init: a PID-1 reaper, so a killed server never leaves a zombie that makes the first
-# `docker rm -f` fail ("PID ... is zombie and can not be killed", seen twice 2026-10-11; R22).
 docker_cmd=(
   docker run -d --init --name "$CONTAINER_NAME"
   --gpus "\"device=${TP_GPU_IDS}\""
@@ -228,9 +195,6 @@ if [[ $recipe == tp2 ]]; then
     mkdir -p -- "$KERNEL_CACHE_DIR" || { echo "FAIL cannot create KERNEL_CACHE_DIR=$KERNEL_CACHE_DIR"; exit 1; }
   fi
 fi
-# A same-name container that is still running is a conflict; one that has exited (reboot, OOM,
-# a killed serve) is debris and is removed here so a relaunch does not need a manual `docker rm`
-# (R22: blocked a relaunch twice on 2026-10-11).
 state="$(docker inspect -f '{{.State.Status}}' "$CONTAINER_NAME" 2>/dev/null || true)"
 case "$state" in
   "") ;;
@@ -253,7 +217,6 @@ if [[ $recipe == tp3 && $TP3_MTP == adaptive ]]; then
   # Measured free-memory drop on all three cards: evidence/e64/README.md.
   awk -F', *' '$3+0 < 96955 { print "FAIL adaptive MTP-5 needs 96955 MiB free; GPU" $1 " has " $3 " MiB"; exit 1 }' <<<"$cards"
 fi
-# Port preflight: ss when present, else a bind probe (R22: a missing ss used to skip the check).
 if command -v ss >/dev/null 2>&1; then
   port_busy=$(ss -ltn "( sport = :${PORT} )" | grep -c LISTEN || true)
 else
@@ -270,9 +233,6 @@ cid=$("${docker_cmd[@]}")
 echo "$cid"
 # A concurrent restart can reuse the name. On failure remove only our own instance.
 trap 'docker rm -f "$cid" >/dev/null' EXIT
-# Evidence manifest (T3.19f): what served, on what, in what box state, with a content hash the
-# evidence scripts stamp into every JSON they write. A serve without one cannot produce evidence,
-# so a write failure stops the container rather than leaving an unrecorded server up.
 if ! manifest="$(python3 "$scripts/evidence_manifest.py" write --recipe "$recipe" --container "$CONTAINER_NAME" --out-dir "$MANIFEST_DIR")"; then
   echo "FAIL evidence manifest not written; stopping $CONTAINER_NAME"; exit 1
 fi

@@ -46,7 +46,6 @@ class HeadlineError(Exception):
 
 
 def _load_stamped(path: Path, manifest: dict) -> dict | None:
-    """The stamped JSON at path, or None when the file is absent; refuses a bad stamp."""
     if not path.exists():
         return None
     doc = json.loads(path.read_text())
@@ -79,8 +78,6 @@ def _prefill(doc: dict | None) -> str:
         if not sizes:
             continue
         s = sizes[0]
-        # R28: the cold-pass median hides the first prompt the serve ever prefilled (t339 16K:
-        # 662 tok/s / 24.1 s against a 2,934 median), so the first run is shown beside it.
         runs = s.get("runs") or []
         first = ""
         if p["pass"] == "cold" and runs and runs[0].get("prefill_tps"):

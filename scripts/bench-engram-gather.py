@@ -40,11 +40,9 @@ ALIGN = 4096
 
 
 def build_table(rows: int, row_bytes: int, path: Path | None, force: bool = False) -> tuple[object, bool]:
-    """Returns (table, created): created is True only when this call wrote the file."""
     total = rows * row_bytes
     if path is None:
         m = mmap.mmap(-1, total)
-        # touch every page so the measurement is not page-fault bound
         step = mmap.PAGESIZE
         for off in range(0, total, step):
             m[off] = 1
@@ -71,13 +69,12 @@ def gather_dram(m: mmap.mmap, offsets: list[int], row_bytes: int) -> int:
     mv = memoryview(m)
     acc = 0
     for off in offsets:
-        acc += len(bytes(mv[off:off + row_bytes]))  # one memcpy per row: every cache line of the row is read
+        acc += len(bytes(mv[off:off + row_bytes]))
     return acc
 
 
 def gather_nvme(fd: int, offsets: list[int]) -> int:
-    # O_DIRECT needs the user buffer aligned too; an anonymous mmap is page-aligned, a `bytes`
-    # object from os.pread is not guaranteed to be.
+    # O_DIRECT requires both the buffer and the file offset to be aligned.
     buf = mmap.mmap(-1, ALIGN)
     acc = 0
     for off in offsets:

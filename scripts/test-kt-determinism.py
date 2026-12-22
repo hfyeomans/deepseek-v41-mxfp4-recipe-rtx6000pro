@@ -1,27 +1,5 @@
 #!/usr/bin/env python3
-"""T3.15b: is kt-kernel's CPU expert tier bit-reproducible run to run?
-
-The hybrid's greedy bs=1 decode drifts between runs of the same server (E21
-result 7, T3.15: 320-390 characters at D=0). The CPU tier is one candidate: a
-thread-pool reduction whose order depends on scheduling would make the same
-(x, routing) give different bits each call. This script loads one MoE layer
-through the same wrapper the server uses (test-kt-one-layer.py), then pushes
-one fixed input through it N times at decode-like and small-batch shapes and
-compares every result bitwise with the first. It also runs the same input under
-a different thread count, which tells partition dependence (deterministic, but
-a function of the thread count) apart from non-determinism.
-
-Run inside the recipe image exactly like test-kt-one-layer.py:
-
-  docker run --rm --gpus all --ipc=host \
-    -v ~/.cache/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash:/hfm:ro \
-    -v ~/dev/src/sglang-dsv41-overlay/python/sglang:/sgl-workspace/sglang/python/sglang:ro \
-    -v "$PWD/scripts:/recipe:ro" --entrypoint python dsv41-kt:recipe \
-    /recipe/test-kt-determinism.py --weight-path /hfm/snapshots/<sha> --json /tmp/out.json
-
-Exit 0 when every repeat is bit-identical to the first for every shape and
-thread count; 1 otherwise. The report names the first differing element.
-"""
+"""T3.15b: is kt-kernel's CPU expert tier bit-reproducible run to run?"""
 
 from __future__ import annotations
 
@@ -88,7 +66,6 @@ def main() -> int:
     shapes = [int(t) for t in args.tokens.split(",") if t]
     report: dict = {"args": vars(args), "torch": torch.__version__, "runs": {}}
 
-    # Fixed inputs, generated once so every thread count sees the same bits.
     torch.manual_seed(args.seed)
     gpu_mask = torch.zeros(args.num_experts, dtype=torch.bool)
     gpu_mask[: args.num_gpu_experts] = True
@@ -99,7 +76,6 @@ def main() -> int:
         x = torch.randn(T, args.hidden).to(torch.bfloat16)
         ids = torch.stack([cpu_ids[torch.randperm(n_cpu)[: args.topk]] for _ in range(T)])
         if args.cpu_slots_per_token < args.topk:
-            # Remaining slots go to GPU ids, which contribute nothing on the CPU tier.
             ids[:, args.cpu_slots_per_token:] = torch.randint(
                 0, args.num_gpu_experts, (T, args.topk - args.cpu_slots_per_token)
             )

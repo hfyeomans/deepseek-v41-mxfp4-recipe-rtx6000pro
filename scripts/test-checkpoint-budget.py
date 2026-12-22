@@ -64,10 +64,8 @@ def test_classifier():
 def test_end_to_end_local():
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
-        # expert weight: 128 x 64 INT8-packed FP4 pairs => 8192 bytes; scale 128 x 2 E8M0 => 256 bytes
         s1 = {"layers.0.ffn.experts.0.w1.weight": ("I8", [128, 64]), "layers.0.ffn.experts.0.w1.scale": ("F8_E8M0", [128, 2]),
               "layers.0.attn.wq_a.weight": ("F8_E4M3", [64, 64])}
-        # engram table 1000 rows x 256 FP8 = 256000; scale 1000 x 8 = 8000; dspark bf16 16x16 = 512
         s2 = {"layers.1.engram.embed.weight": ("F8_E4M3", [1000, 256]), "layers.1.engram.embed.scale": ("F8_E8M0", [1000, 8]),
               "mtp.0.norm.weight": ("BF16", [16, 16])}
         write_shard(root / "a.safetensors", s1)
@@ -84,7 +82,6 @@ def test_end_to_end_local():
         assert rep["components"]["engram_table"]["scale_bytes"] == 8000
         assert rep["components"]["dspark"]["weight_bytes"] == 512
         assert rep["components"]["attention"]["weight_bytes"] == 4096
-        # resident_without_engram_tables must exclude both table weight and table scale
         assert rep["summary_bytes"]["engram_tables"] == 256000 + 8000
         assert rep["summary_bytes"]["resident_without_engram_tables"] == 8192 + 256 + 4096 + 512
         assert rep["summary_bytes"]["resident_without_engram_dspark_vision"] == 8192 + 256 + 4096

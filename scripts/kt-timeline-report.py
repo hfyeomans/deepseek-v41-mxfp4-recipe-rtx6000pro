@@ -62,8 +62,6 @@ def load(paths):
                 (steps if rec.get("t") == "step" else ticks).append(rec)
         if not steps:
             continue
-        # Only samples carry a rank. Ticks belong to that file's clock, and
-        # a sampled replay synchronizes before the next tick starts.
         rank, = {s["rank"] for s in steps}
         sampled = {(s["key"], s["n"]) for s in steps}
         for s in steps:
@@ -134,13 +132,12 @@ def main() -> int:
         med = {k: median([b[k] for b in bs]) for k in bs[0]}
         event_err = max(median([abs(b["_span_err"]) for b in bs]), median([b["_layer_err"] for b in bs]))
         period = median(periods[rank, key])
-        if period != period:  # no unsampled ticks (e.g. SAMPLE=1): fall back to the synced host step
+        if period != period:
             period = med["_host_step_ms"]
             period_source = "host_step (no unsampled ticks)"
         else:
             period_source = "unsampled tick period"
         med["between_replays"] = period - med["_gpu_span_ms"]
-        # between_replays is a residual, so the informative number is the GPU sum vs the period:
         gpu_share = med["_gpu_sum_ms"] / period if period else float("nan")
         identity_err = abs(1.0 - gpu_share)
         worst = max(worst, event_err, identity_err)

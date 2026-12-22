@@ -44,7 +44,7 @@ class StreamResult:
     finish_reason: str | None
     stream_token_events: int
     raw_usage: dict = field(default_factory=dict)
-    reasoning: str = ""  # reasoning_content deltas (thinking on); counted in ttft_s and stream_token_events, not in text
+    reasoning: str = ""
     stream_gaps_ms: list[float] = field(default_factory=list)
 
     @property

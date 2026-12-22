@@ -1,30 +1,5 @@
 #!/usr/bin/env python3
-"""Run-to-run greedy drift of one server: the same prompt, N times, from a flushed cache.
-
-T3.15b. Every quality gate here is teacher-forced (prefill path) and bit-stable
-across serves; the decode path is not (E21 result 7, T3.15: bs=1 greedy
-continuations of one prompt diverge after 320-390 characters at D=0). This
-script measures that drift directly so a candidate cause can be toggled and
-compared:
-
-  * each prompt is sent --repeats times at temperature 0 with the radix cache
-    flushed before every request (so every run prefills from scratch and the
-    only variable is the server's own numerics);
-  * per prompt it reports whether all repeats are byte-identical, the earliest
-    token index at which any repeat departs from the first, and the largest
-    |delta logprob| on the shared prefix (drift that has not yet flipped a
-    token);
-  * --long-tokens adds prompts built from scripts/fixtures/nll-corpus/ of about
-    that many tokens, so contexts past the indexer top-k (512 for V4.1-Flash)
-    are covered separately from short ones. The server's prompt_tokens is
-    recorded for each.
-
-  python3 scripts/greedy-drift.py --output evidence/t315b/a-baseline/drift.json
-  python3 scripts/greedy-drift.py --output evidence/t315b/b-toggle/drift.json \
-      --compare evidence/t315b/a-baseline/drift.json
-
-Exit 0 always; this is a measurement, not a gate.
-"""
+"""Run-to-run greedy drift of one server: the same prompt, N times, from a flushed cache."""
 from __future__ import annotations
 
 import argparse

@@ -1,27 +1,5 @@
 #!/usr/bin/env python3
-"""HumanEval pass@1, greedy, on the served hybrid (E32).
-
-Two phases, both from this script:
-
-  generate  164 problems through /v1/chat/completions, temperature 0, one sample each, thinking
-            off, max_tokens 4096, stop on the model's own stop. Per request: TTFT, decode tok/s
-            (first-to-last token), completion tokens, finish reason. Writes samples.jsonl plus a
-            program file per problem (model code + the dataset's check()).
-  score     runs every program inside a throwaway container with no network (--network none,
-            default image dsv41-kt:recipe, mounted read-only), one subprocess per problem with a
-            wall timeout; a problem passes when check() exits 0. Each process starts with the
-            same --test-seed and hash seed 0, independently of the model's --seed.
-
-Both phases write report.json, stamped with the serve's evidence manifest like the other served
-scripts. The six problems the mlx-stream V4.1-Flash recipe fails (32, 83, 132, 140, 145, 163) are
-reported separately so the two numbers can be compared on the other 158.
-
-Dataset: data/HumanEval.jsonl.gz from github.com/openai/human-eval (MIT), expected at
-~/.cache/dsv41-recipe/humaneval/HumanEval.jsonl.gz; --dataset overrides.
-
-    python3 scripts/bench-humaneval.py --url http://127.0.0.1:8000 --model dsv41-flash-hybrid \
-        --output-dir evidence/e32-humaneval
-"""
+"""HumanEval pass@1, greedy, on the served hybrid (E32)."""
 from __future__ import annotations
 
 import argparse
@@ -40,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from evidence_manifest import stamp_or_exit  # noqa: E402
 from openai_client import chat_stream, get_json  # noqa: E402
 
+# Dataset (MIT): https://github.com/openai/human-eval/blob/master/data/HumanEval.jsonl.gz
 DEFAULT_DATASET = Path.home() / ".cache" / "dsv41-recipe" / "humaneval" / "HumanEval.jsonl.gz"
 MLX_STREAM_FAILS = (32, 83, 132, 140, 145, 163)
 INSTRUCTION = (
@@ -48,8 +27,6 @@ INSTRUCTION = (
 )
 FENCE = re.compile(r"```(?:python|py)?[ \t]*\n(.*?)```", re.S)
 
-# Executed inside the scoring container. Runs every *.py under /work/programs with a per-problem
-# timeout and writes /out/results.json. stdlib only; no network is reachable in that container.
 RUNNER = r'''
 import json, os, subprocess, sys
 progs = sorted(os.listdir("/work/programs"))

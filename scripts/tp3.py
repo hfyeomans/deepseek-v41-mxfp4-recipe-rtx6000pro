@@ -53,7 +53,6 @@ def stage(root: Path, core: Path, flare: Path, trust: Path, seccomp: Path, image
         for source, name in ((flare, "flare"), (trust, "approved.toml"), (seccomp, "seccomp.json")):
             shutil.copyfile(source, dest / name)
             (dest / name).chmod(0o500 if name == "flare" else 0o400)
-        # Never duplicate hundreds of GiB, link a mutable export or change its permissions.
         files = {c["name"]: c["bytes"] for c in meta["core"]["companions"]}
         for name, size in {**files, "model.safetensors": core.stat().st_size}.items():
             source = core.parent / name
@@ -89,7 +88,6 @@ def installation(root: Path, *, mtp: str = "off", preview: bool = False) -> dict
             file = root / "model" / name
             if not file.is_file() or file.stat().st_size != size:
                 raise ValueError(f"missing or truncated model/{name}")
-    # Hyperflare verifies the signatures and the full payload again at every start.
     return {k: record[k] for k in ("image", "core_id", "sha256")}
 
 

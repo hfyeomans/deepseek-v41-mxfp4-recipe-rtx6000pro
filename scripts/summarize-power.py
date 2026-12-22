@@ -25,9 +25,9 @@ import sys
 from pathlib import Path
 
 PK, CK, UK, TK = "power.draw [W]", "clocks.current.sm [MHz]", "utilization.gpu [%]", "temperature.gpu"
-FK, RK = "fan.speed [%]", "clocks_event_reasons.active"  # optional; older CSVs predate them
-THERMAL_MASK = 0x20 | 0x40  # sw_thermal_slowdown | hw_thermal_slowdown
-POWER_CAP_MASK = 0x4        # sw_power_cap
+FK, RK = "fan.speed [%]", "clocks_event_reasons.active"
+THERMAL_MASK = 0x20 | 0x40
+POWER_CAP_MASK = 0x4
 
 
 def read_samples(path: Path) -> list[dict[str, str]]:
@@ -126,7 +126,6 @@ def main() -> int:
         if bench.exists():
             b = json.loads(bench.read_text())
             if kind == "decode":
-                # Per-stream tok/s at C1; aggregate wall tok/s once streams are batched.
                 lvl = b["levels"][0]
                 tps = lvl["median_tps"] if conc == 1 else lvl["median_wall_tps"]
                 per_run = [r["wall_tps" if conc != 1 else "per_seq_tps"] for r in lvl["runs"]]
@@ -135,13 +134,9 @@ def main() -> int:
                 size = b["sizes"][0]
                 tps = size["median_prefill_tps"]
                 per_run = [r["prefill_tps"] for r in size["runs"]]
-                # A 32K prompt cannot prefill in well under a second on these cards; that is a
-                # prefix-cache hit (same seeded prompt already in the server's KV).
                 cached = [r for r in size["runs"] if r["ttft_s"] < 1.0]
                 if cached:
                     suspect = f"{len(cached)}/{len(size['runs'])} runs look prefix-cached (TTFT < 1 s); rerun with a new --seed"
-            # One stalled run (first shapes after launch, a hiccup) can drag a 3-run median by
-            # 5-10 %: T2.9 dsv4 had 7,544 / 3,623 / 8,582. Flag any run below 70 % of the best.
             if per_run and min(per_run) < 0.7 * max(per_run):
                 stall = f"run spread {min(per_run):.0f}-{max(per_run):.0f} tok/s: one or more runs stalled; rerun with --runs 5"
                 suspect = f"{suspect}; {stall}" if suspect else stall

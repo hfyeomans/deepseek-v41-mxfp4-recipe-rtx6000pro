@@ -1,24 +1,5 @@
 #!/usr/bin/env python3
-"""Functional acceptance for a DeepSeek-V4/V4.1 OpenAI-compatible endpoint.
-
-Checks, in order:
-  1. /v1/models lists the expected alias and reports max_model_len >= --context
-  2. exact arithmetic sanity (17*19=323, the vLLM recipe's smoke test), thinking off
-  3. thinking on produces reasoning_content or a longer answer (mode toggle works)
-  4. structured tool call round-trip
-  5. multi-needle retrieval at --context tokens: N records planted at spread
-     depths in synthetic filler; all must be recalled exactly, and the server's
-     prompt_tokens must be >= 95 % of --context (the prompt targets 97.5 %, leaving
-     room for the answer under the ceiling)
-
-Writes a JSON report with --output. Exit 0 only if every check passes.
-
-Fill calibration (R11, T3.43b): the filler assumed 1.3 tokens per word, but the
-20-word vocabulary tokenises at 1.10-1.105 on DeepSeek's tokenizer, so before
-2026-10-11 every needle prompt reached only ~84.5 % of --context (55,206 /
-65,536; 221,756 / 262,144; 887,387 / 1,048,576) while being reported as "at the
-configured context". The server's prompt_tokens is now asserted, not assumed.
-"""
+"""Functional acceptance for a DeepSeek-V4/V4.1 OpenAI-compatible endpoint."""
 from __future__ import annotations
 
 import argparse
@@ -64,8 +45,6 @@ def main() -> int:
     m = next((x for x in models if x["id"] == model), None)
     max_len = (m or {}).get("max_model_len")
     record("models_alias", m is not None, model=model, max_model_len=max_len)
-    # A server that does not report its ceiling cannot be certified for --context (R11: this used
-    # to be skipped silently, so the headline's "ceiling" column read as unverified-but-passing).
     record("context_ceiling", max_len is not None and int(max_len) >= args.context, max_model_len=max_len, required=args.context)
 
     r = chat_stream(args.url, model, [{"role": "user", "content": "What is 17*19? Reply with only the number."}], max_tokens=16, thinking=False)

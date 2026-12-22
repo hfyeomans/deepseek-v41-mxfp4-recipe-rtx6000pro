@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# CPU-seconds burned by kt-kernel's worker threads (numa_*_t_*/numa_*_m_*) in
-# the TP0 scheduler process per decode step, at several concurrencies.
-# Separates "kt does more work per step" from "kt waits longer per step".
-#
-#   bash scripts/kt-cpu-per-step.sh [--url URL] [--model NAME] [--concurrency 1,2,4]
-#                                   [--max-tokens 200] [--output DIR]
 set -euo pipefail
 URL=http://127.0.0.1:8000
 MODEL=dsv41-flash-hybrid
@@ -23,13 +17,12 @@ while [[ $# -gt 0 ]]; do
 done
 HERE=$(cd "$(dirname "$0")" && pwd)
 CPID=$(docker inspect -f '{{.State.Pid}}' dsv41-kt)
-# TP0 = the child of the container entrypoint that owns the numa_* threads
 TP0=$(for p in $(pgrep -P "$CPID"; pgrep -P "$(pgrep -P "$CPID" | head -1)" || true); do
         if grep -qs '^numa_' /proc/"$p"/task/*/comm 2>/dev/null; then echo "$p"; break; fi; done)
 [[ -n "$TP0" ]] || { echo "could not find the TP0 process with numa_* threads" >&2; exit 1; }
 tick=$(getconf CLK_TCK)
 
-cpu_kt() {  # CPU-seconds of kt threads + main scheduler thread
+cpu_kt() {
   local kt=0 main=0
   for t in /proc/"$TP0"/task/*; do
     local comm; comm=$(cat "$t"/comm)
@@ -56,8 +49,6 @@ for c in "${CS[@]}"; do
   wall=$(echo "$t1 - $t0" | bc -l)
   ktsec=$(echo "($kt1 - $kt0) / $tick" | bc -l)
   msec=$(echo "($m1 - $m0) / $tick" | bc -l)
-  # steps ~= max_tokens (one step per token per stream, streams share steps);
-  # prefill steps are few and ignored here
   printf "%3d %8d %10.1f %12.2f %12.4f %12.4f %12.2f\n" "$c" "$MAXTOK" "$wall" "$ktsec" \
     "$(echo "$ktsec / $MAXTOK" | bc -l)" "$(echo "$msec / $MAXTOK" | bc -l)" "$(echo "$ktsec / $wall" | bc -l)"
   grep -E "^\s+[0-9]+\s" "${OUT:-/tmp}/kt-cpu-c$c.bench.out" | sed 's/^/      bench: /'

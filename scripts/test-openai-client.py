@@ -21,7 +21,7 @@ RECEIVED_AUTH: list[str | None] = []
 
 
 class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *a):  # silence
+    def log_message(self, *a):
         pass
 
     def do_POST(self):
@@ -31,9 +31,6 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
-        # reasoning delta first (must not count as content but is the first token, so it
-        # sets the TTFT), then 3 content events carrying 5 tokens total per usage, then
-        # usage-only chunk
         chunks = [
             {"choices": [{"delta": {"reasoning_content": "thinking..."}, "finish_reason": None}]},
             {"choices": [{"delta": {"content": "Hel"}, "finish_reason": None}]},
@@ -43,7 +40,7 @@ class Handler(BaseHTTPRequestHandler):
         ]
         for i, c in enumerate(chunks):
             if i == 0:
-                time.sleep(0.05)  # TTFT
+                time.sleep(0.05)
             self.wfile.write(f"data: {json.dumps(c)}\n\n".encode())
             self.wfile.flush()
         self.wfile.write(b"data: [DONE]\n\n")
@@ -77,7 +74,6 @@ def test_decode_gaps_exclude_ttft_and_usage():
         thread = threading.Thread(target=srv.serve_forever, daemon=True)
         thread.start()
         try:
-            # Batch start, request start, four streamed events, request end, batch end.
             with patch("time.perf_counter", side_effect=[0, 1, 4, 4.125, 4.625, 4.875, 6, 7]):
                 row = bench["one_run"](f"http://127.0.0.1:{srv.server_port}", "m", 1, 5, 0)
         finally:
@@ -88,7 +84,6 @@ def test_decode_gaps_exclude_ttft_and_usage():
 
 
 def test_tp3_first_packet_is_neither_first_read_nor_first_text():
-    # The kernel received headers before the client ran. The first event only sets the role.
     times = [ms * 1_000_000 for ms in (1000, 1009, 1009, 1025, 1038, 1040)]
     with patch("http.client.HTTPConnection") as http, patch("time.perf_counter_ns", side_effect=times), \
             patch("time.time_ns", side_effect=[12_000_000_000, 12_009_000_000]):
@@ -138,13 +133,11 @@ def test_api_key_file_sets_bearer_on_every_request():
 
 def test_decode_tps_uses_usage_and_excludes_ttft():
     r = StreamResult(text="", ttft_s=1.0, total_s=3.0, completion_tokens=201, prompt_tokens=1, finish_reason="length", stream_token_events=50)
-    # 200 inter-token intervals over 2.0 s of decode
     assert abs(r.decode_tps() - 100.0) < 1e-9
     r2 = StreamResult(text="", ttft_s=1.0, total_s=3.0, completion_tokens=None, prompt_tokens=1, finish_reason=None, stream_token_events=51)
     assert abs(r2.decode_tps() - 25.0) < 1e-9
     r3 = StreamResult(text="", ttft_s=1.0, total_s=1.5, completion_tokens=1, prompt_tokens=1, finish_reason=None, stream_token_events=1)
     assert r3.decode_tps() is None
-    # R27: usage says 512 tokens but nothing was streamed (ttft_s == total_s): not 5e11 tok/s, None
     r4 = StreamResult(text="", ttft_s=3.0, total_s=3.0, completion_tokens=512, prompt_tokens=1, finish_reason="stop", stream_token_events=0)
     assert r4.decode_tps() is None
 

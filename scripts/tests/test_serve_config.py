@@ -50,7 +50,6 @@ def launcher(args: list[str], **env: str) -> subprocess.CompletedProcess:
 
 
 def fake_sysfs_9955wx(tmp: str) -> None:
-    """The topology the goldens were captured on: 16 cores, core i = {i, i+16} (HOST_THREAD_CPUS=auto -> 16-31)."""
     for cpu in range(32):
         d = Path(tmp) / f"cpu{cpu}/topology"
         d.mkdir(parents=True)
@@ -359,7 +358,7 @@ def test_goldens() -> None:
         "resolved-262k-226-4096.txt": ([], {"DRY_RUN": "1", "CONTEXT_LENGTH": "262144", "MAX_RUNNING_REQUESTS": "1",
                                             "KT_NUM_GPU_EXPERTS": "226", "CHUNKED_PREFILL_SIZE": "4096"}),
         "resolved-dspark-208.txt": ([], {"DRY_RUN": "1", "DSPARK": "1", "KT_NUM_GPU_EXPERTS": "208",
-                                         "MEM_FRACTION_STATIC": "0.935", "CONTEXT_LENGTH": "65536"}),   # 208 fits 64K x 4 only
+                                         "MEM_FRACTION_STATIC": "0.935", "CONTEXT_LENGTH": "65536"}),
         "resolved-ngram.txt": ([], {"DRY_RUN": "1", "NGRAM": "1"}),
         "print-default.txt": (["--print"], {}),
         "print-adaptive.txt": (["--print"], {"PROFILE": "adaptive"}),
@@ -367,9 +366,8 @@ def test_goldens() -> None:
                                                    "EXTRA_DOCKER_ENV": "CUDA_LAUNCH_BLOCKING=1 KT_TIMELINE=1",
                                                    "EXTRA_SERVER_ARGS": "--log-level debug"}),
     }
-    with tempfile.TemporaryDirectory() as tmp:   # HOST_THREAD_CPUS=auto (the default) must resolve the same on any CI host
+    with tempfile.TemporaryDirectory() as tmp:
         fake_sysfs_9955wx(tmp)
-        # Keep the machine's downloaded Hub blobs out of the portable Docker command.
         home = str(Path(tmp) / "home")
         for name, (args, env) in cases.items():
             p = launcher(args, HOME=home, DSV41_SYSFS_CPU=tmp, **env)
@@ -382,20 +380,17 @@ def test_goldens() -> None:
 def test_unknown_knob_refused() -> None:
     p = launcher([], DRY_RUN="1", KT_FOO="1")
     assert p.returncode == 2 and "FAIL config: unknown knob(s) KT_FOO" in p.stderr, (p.returncode, p.stderr)
-    p = launcher([], DRY_RUN="1", KT_FOO="1", ALLOW_UNKNOWN_KNOBS="1", PROFILE="developer")  # T3.24b: developer-only
+    p = launcher([], DRY_RUN="1", KT_FOO="1", ALLOW_UNKNOWN_KNOBS="1", PROFILE="developer")
     assert p.returncode == 0 and p.stdout.startswith("resolved:"), (p.returncode, p.stderr)
-    # T3.43a / R13: every owned family, not just KT_/DSPARK/NGRAM (these six launched the default silently).
     for typo in ("ENGRAM_FILE_PREFECTH", "SGLANG_DSV41_EXPANDABLE_SEGMENT", "MEM_FRACTION_STATC",
                  "CUDA_GRAPH_MAX_BS_DECODE", "EXTRA_SERVER_ARG", "CONTEXT_LENGTHH"):
         p = launcher([], DRY_RUN="1", **{typo: "1"})
         assert p.returncode == 2 and f"unknown knob(s) {typo}" in p.stderr, (typo, p.returncode, p.stderr)
-    # ...while host variables outside the families pass through untouched.
     p = launcher([], DRY_RUN="1", CUDA_VISIBLE_DEVICES="0,1", HF_TOKEN="x", SGLANG_UNRELATED="1")
     assert p.returncode == 0 and p.stdout.startswith("resolved:"), (p.returncode, p.stderr)
 
 
 def test_context_ceiling_refused() -> None:
-    """T3.43a / R24: the ladder stops at 1M x 1; 2M at the 1M fraction used to resolve (rc 0)."""
     p = launcher([], DRY_RUN="1", CONTEXT_LENGTH="2097152", MAX_RUNNING_REQUESTS="1", MEM_FRACTION_STATIC="0.962")
     assert p.returncode == 2 and "CONTEXT_LENGTH=2097152: the ladder stops at 1M" in p.stderr, (p.returncode, p.stderr)
     p = launcher([], DRY_RUN="1", CONTEXT_LENGTH="1048576", MAX_RUNNING_REQUESTS="1", MEM_FRACTION_STATIC="0.962")
@@ -421,13 +416,10 @@ def test_bind_and_key() -> None:
             p = launcher([], DRY_RUN="1", API_KEY_FILE=path)
             assert p.returncode == 2 and f"API_KEY_FILE={path}: {msg}" in p.stderr, (path, p.returncode, p.stderr)
         p = launcher(["--print"], BIND_ADDRESS="0.0.0.0", API_KEY_FILE=str(one))
-        # R23: the key never reaches the docker command line; the file is mounted and the server reads it.
         assert p.returncode == 0 and "sk-test-token" not in p.stdout and "--api-key" not in p.stdout, (p.stdout, p.stderr)
         assert f"{one}:/run/secrets/api-key:ro" in p.stdout and "SGLANG_API_KEY_FILE=/run/secrets/api-key" in p.stdout, p.stdout
-        # the client reads the same file to the same key
         import openai_client
         assert openai_client.read_api_key(str(one)) == "sk-test-token"
-        # A stale overlay can accept file authentication but print the resolved credential.
         (Path(tmp) / "python/sglang/srt").mkdir(parents=True)
         old = launcher(["tp2", "--print"], OVERLAY_DIR=tmp, API_KEY_FILE=str(one))
         assert old.returncode == 2 and "0068" in old.stderr and "0069" in old.stderr, old.stderr
@@ -436,7 +428,6 @@ def test_bind_and_key() -> None:
 
 
 def test_endpoint_defaults() -> None:
-    """T3.43a / R3: one source of the client defaults; wait-ready / release-smoke / stop.sh read it."""
     assert sc.endpoint_lines(sc.resolve({})) == ["URL=http://127.0.0.1:8000", "MODEL=dsv41-flash-hybrid", "CONTAINER=dsv41-kt"]
     assert sc.endpoint_lines(sc.resolve({"BIND_ADDRESS": "0.0.0.0", "PORT": "8011", "CONTAINER_NAME": "x"}))[0::2] == \
         ["URL=http://127.0.0.1:8011", "CONTAINER=x"]
@@ -481,9 +472,6 @@ def test_empty_disables() -> None:
 
 
 def test_expert_map_knob() -> None:
-    # T3.8b: a map is mounted at /expert-map.json and named to the overlay. Default (owner flip
-    # 2026-10-10) = the repo's el8 mix map; KT_EXPERT_MAP="" = checkpoint order, and then neither
-    # the mount nor the server arg appears and the resolved line says `positional`.
     p = launcher(["--print"], PROFILE="qualified", KT_EXPERT_MAP="/tmp/some-map.json")
     assert p.returncode == 0, p.stderr
     line, cmd = p.stdout.splitlines()[:2]
@@ -502,12 +490,7 @@ def test_expert_map_knob() -> None:
 
 
 def test_host_thread_cpus() -> None:
-    # T3.52: the server tree starts under `taskset -c <list>`; the default `auto` (flipped 2026-10-12, E46)
-    # resolves on the host's sysfs to the SMT siblings of the first KT_CPUINFER cores -- by sibling sets,
-    # not by assuming cores are 0..N-1 and siblings N..2N-1 -- so the goldens carry `16-31` and
-    # `--entrypoint taskset`; empty restores the floating threads and `--entrypoint python3`; a list that
-    # lands on a worker CPU is refused (E44: forced collision C4 33.8).
-    p = launcher(["--print"], HOST_THREAD_CPUS="100-103")   # no host has a worker there
+    p = launcher(["--print"], HOST_THREAD_CPUS="100-103")
     assert p.returncode == 0, p.stderr
     line, cmd = p.stdout.splitlines()[:2]
     assert " host_thread_cpus=100-103 " in line and " overrides=[HOST_THREAD_CPUS]" in line, line
@@ -525,7 +508,6 @@ def test_host_thread_cpus() -> None:
         p = launcher([], DRY_RUN="1", HOST_THREAD_CPUS=bad)
         assert p.returncode == 2 and "FAIL config: HOST_THREAD_CPUS=" in p.stderr, (bad, p.returncode, p.stderr)
     with tempfile.TemporaryDirectory() as tmp:
-        # an interleaved topology: core i = {2i, 2i+1}, 6 cores
         for cpu in range(12):
             d = Path(tmp) / f"cpu{cpu}/topology"
             d.mkdir(parents=True)
@@ -544,11 +526,10 @@ def test_host_thread_cpus() -> None:
                 assert "overlaps kt-kernel's worker CPUs 4,6 " in str(e), e
             else:
                 raise AssertionError("4-11 overlaps workers 4 and 6 and was not refused")
-            sc.guards(sc.resolve({"HOST_THREAD_CPUS": "8-11", "KT_CPUINFER": "4"}))   # cores 4 and 5 are free
-            # no SMT at all: auto is a documented no-op with a warning, never a refusal
+            sc.guards(sc.resolve({"HOST_THREAD_CPUS": "8-11", "KT_CPUINFER": "4"}))
             for cpu in range(12):
                 (Path(tmp) / f"cpu{cpu}/topology/thread_siblings_list").write_text(f"{cpu}\n")
-            for env in ({"HOST_THREAD_CPUS": "auto"}, {}):   # explicit and the registry default
+            for env in ({"HOST_THREAD_CPUS": "auto"}, {}):
                 r = sc.resolve(env)
                 assert r["HOST_THREAD_CPUS"] == "" and any("no SMT siblings" in w for w in sc.warnings(r)), env
             r = sc.resolve({"HOST_THREAD_CPUS": ""})
@@ -564,17 +545,12 @@ def test_diagnostic_forwarded() -> None:
     cmd = p.stdout.splitlines()[1]
     for kv in ("KT_TIMELINE=1", "KT_TIMELINE_DIR=/tmp/tl", "SGLANG_BCG_DEBUG_SYNC=1", "KT_NAN_PROBE_MIN_TOKENS=1"):
         assert f"-e {kv} " in cmd, (kv, cmd)
-    # the diagnostics sit after the registry env and before EXTRA_DOCKER_ENV
     assert cmd.index("SGLANG_DSV41_REJECT_NAN_ROWS=1") < cmd.index("KT_TIMELINE=1")
     default_cmd = (GOLDEN / "print-default.txt").read_text().splitlines()[1]
-    # T3.24b: the NaN probe is a diagnostic, forwarded only when set (the default docker command does not carry it)
     assert "KT_TIMELINE" not in default_cmd and "KT_NAN_PROBE_MIN_TOKENS" not in default_cmd
 
 
 def test_developer_only_knobs_in_the_environment() -> None:
-    # T3.24b: unsafe flags, EXTRA_* and diagnostics set to a non-default value are refused under
-    # any profile but developer, with the message naming PROFILE=developer; at their default they
-    # are not an experiment, and under developer they resolve and are listed as overrides
     for env, needle in (({"ALLOW_UNTESTED_FIT": "1"}, "ALLOW_UNTESTED_FIT is unsafe"),
                         ({"KT_ALLOW_UNSAFE_DEFERRAL": "1"}, "KT_ALLOW_UNSAFE_DEFERRAL is unsafe"),
                         ({"ALLOW_UNKNOWN_KNOBS": "1", "KT_FOO": "1"}, "ALLOW_UNKNOWN_KNOBS is unsafe"),
@@ -593,7 +569,6 @@ def test_developer_only_knobs_in_the_environment() -> None:
     r = sc.resolve({"PROFILE": "developer", "ALLOW_UNTESTED_FIT": "1", "KT_NAN_PROBE_MIN_TOKENS": "1"})
     assert r["ALLOW_UNTESTED_FIT"] == "1" and r["KT_NAN_PROBE_MIN_TOKENS"] == "1"
     assert r["PROFILE_OVERRIDES"] == "KT_NAN_PROBE_MIN_TOKENS ALLOW_UNTESTED_FIT", r
-    # a mistyped value is still a type error, not a profile error
     try:
         sc.resolve({"ALLOW_UNTESTED_FIT": "yes"})
     except sc.ConfigError as e:
@@ -603,7 +578,6 @@ def test_developer_only_knobs_in_the_environment() -> None:
 
 
 def test_guards_match_launcher_messages() -> None:
-    # the registry raises the exact messages test-serve-config.sh pins; probe two directly
     for env, needle in (({"KT_MAX_DEFERRED": "5"}, "D>=5 fails the NLL gate"),
                         ({"CONTEXT_LENGTH": "524288", "MAX_RUNNING_REQUESTS": "2", "MEM_FRACTION_STATIC": "0.962"},
                          "Larger multi-slot pools were never run"),
@@ -628,7 +602,6 @@ def test_registry_declares_everything_launcher_uses() -> None:
     for k in sc.REGISTRY:
         if k.sink == sc.CONTAINER_ENV:
             assert (k.container_name or k.name) in " ".join(sc.container_env(sc.resolve({})))
-    # every env the launcher forwards with -e comes from the registry, not a hard-coded line
     assert "-e SGLANG_" not in text and '-e "KT_' not in text
 
 
@@ -639,26 +612,20 @@ def _profile(tmp: str, name: str, body: str) -> str:
 
 
 def test_profile_resolution_order() -> None:
-    # registry default (chunk 8192, 4 slots) < profile (chunk 4096, 1 slot) < environment (slots 2):
-    # a wrong implementation reads the profile over the env, or the default over the profile.
     with tempfile.TemporaryDirectory() as tmp:
         p = _profile(tmp, "exp", "# comment\n\nKT_NUM_GPU_EXPERTS=226\nCHUNKED_PREFILL_SIZE=4096\n"
                                  "MAX_RUNNING_REQUESTS='1'\nKT_EXPERT_MAP={repo}/config/expert-map-el8-mix-219.json\n")
         r = sc.resolve({"PROFILE": p, "MAX_RUNNING_REQUESTS": "2", "DRY_RUN": "1"})
         assert r["CHUNKED_PREFILL_SIZE"] == "4096" and r["MAX_RUNNING_REQUESTS"] == "2", r
-        assert r["KT_CPUINFER"] == "16"                              # untouched registry default
-        assert r["KT_EXPERT_MAP"] == str(ROOT / "config/expert-map-el8-mix-219.json")   # {repo} expanded
-        assert r["PROFILE"] == p and r["PROFILE_OVERRIDES"] == "MAX_RUNNING_REQUESTS", r  # DRY_RUN never listed
+        assert r["KT_CPUINFER"] == "16"
+        assert r["KT_EXPERT_MAP"] == str(ROOT / "config/expert-map-el8-mix-219.json")
+        assert r["PROFILE"] == p and r["PROFILE_OVERRIDES"] == "MAX_RUNNING_REQUESTS", r
         assert sc.resolved_line(r).endswith(f"profile={p} overrides=[MAX_RUNNING_REQUESTS]")
-        # through the launcher: the resolved line names the profile and the overrides (226 / 4096 x 1 is a
-        # qualified rung above 64K, E34b-ii) ...
         q = launcher([], DRY_RUN="1", PROFILE=p, CONTEXT_LENGTH="262144", MAX_RUNNING_REQUESTS="1")
         assert q.returncode == 0 and q.stdout.rstrip().endswith(
             f"profile={p} overrides=[CONTEXT_LENGTH MAX_RUNNING_REQUESTS]"), (q.returncode, q.stdout, q.stderr)
-        # ... and the guards judge the profile's values, not the registry defaults (226 at chunk 8192 is refused)
         q = launcher([], DRY_RUN="1", PROFILE=p, CHUNKED_PREFILL_SIZE="8192")
         assert q.returncode == 2 and "KT_NUM_GPU_EXPERTS<=219" in q.stderr, (q.returncode, q.stderr)
-    # the shipped profiles resolve by bare name; an empty env reports no overrides
     r = sc.resolve({})
     assert r["PROFILE"] == "qualified" and r["PROFILE_OVERRIDES"] == ""
     r = sc.resolve({"PROFILE": "developer"})
@@ -686,11 +653,9 @@ def test_profile_refusals() -> None:
                 assert needle in str(e), (name, e)
             else:
                 raise AssertionError(f"{name}: profile accepted")
-        # the same knobs are accepted by a file named developer.env, wherever it lives (a local copy)
         p = _profile(tmp, "developer", "ALLOW_UNTESTED_FIT=1\nEXTRA_SERVER_ARGS=--log-level debug\n")
         r = sc.resolve({"PROFILE": p})
         assert r["ALLOW_UNTESTED_FIT"] == "1" and r["EXTRA_SERVER_ARGS"] == "--log-level debug", r
-    # missing profile, empty name, derived knob set by hand: all refused at the launcher
     for env, needle in (({"PROFILE": "nope"}, "cannot read"), ({"PROFILE": ""}, "name a profile"),
                         ({"PROFILE_OVERRIDES": "x"}, "derived from the environment")):
         p = launcher([], DRY_RUN="1", **env)
@@ -703,11 +668,9 @@ def test_shipped_profiles_match_registry() -> None:
     for name in names:
         assert sc.profile_drift(name) == [], (name, sc.profile_drift(name))
         prof = sc.load_profile(name)
-        # the profile states the serve shape explicitly rather than inheriting it silently
         for knob in ("KT_NUM_GPU_EXPERTS", "KT_EXPERT_MAP", "KT_MAX_DEFERRED", "KT_CPUINFER", "CHUNKED_PREFILL_SIZE",
                      "CONTEXT_LENGTH", "MAX_RUNNING_REQUESTS", "MEM_FRACTION_STATIC", "KT_REJECT_NAN_ROWS"):
             assert knob in prof, (name, knob)
-    # drift is detected: a profile that disagrees with the registry names the knob and both values
     with tempfile.TemporaryDirectory() as tmp:
         p = _profile(tmp, "drift", "KT_CPUINFER=14\n")
         assert sc.profile_drift(p) == ["KT_CPUINFER: profile='14' registry='16'"]

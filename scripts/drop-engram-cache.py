@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""T3.49 helper: drop the Engram shards' page cache (the two largest shards)
-so a measurement starts page-cache cold, mirroring wait-ready's no-root
-posix_fadvise(DONTNEED) drop but for the Engram tables."""
+"""T3.49 helper: drop the Engram shards' page cache (the two largest shards)"""
 import argparse
 import os
 from pathlib import Path

@@ -1,5 +1,5 @@
 import sys, torch, time, statistics
-out_path = sys.argv[1] if len(sys.argv) > 1 else "/w/results/e1b.json"  # /w = the repo mount inside the container
+out_path = sys.argv[1] if len(sys.argv) > 1 else "/w/results/e1b.json"
 n = 8 * 2**30 // 4
 out = []
 for th in (8, 16, 32):

@@ -1,17 +1,5 @@
 #!/usr/bin/env python3
-"""T3.8d step 1: can co-activation / EMA placement beat the static el8 map?
-
-Offline, on the 1017 recorder dumps (evidence/t1017/recorder, gitignored .pt):
-single-token decode passes give per-token routed-expert traces per layer (the
-recorder's logical ids are post-el8-remap, so a mask over logical ids compares
-directly with the el8 map's realized share). Trains the PR #2093 co-activation
-planner (scripts/expert_placement.py, vendored) and its EMA tracker on the first
-60 % of the decode-distinct passes; scores every mask on the held-out decode
-passes and on the prefill-text set. The go bar (T3.8d): held-out CPU share < 8 %
-(per-set oracle is 2-3 %, the el8 map reads 14.4-15 %).
-
-Usage (inside dsv41-kt, torch): python3 t38d-mask-eval.py <recorder-root>
-"""
+"""T3.8d step 1: can co-activation / EMA placement beat the static el8 map?"""
 import glob
 import json
 import os
@@ -35,10 +23,10 @@ def load_passes(root):
             continue
         seen.add(key)
         keep.append(f)
-    passes = []  # (per_layer_ids, is_single)
+    passes = []
     for f in keep:
         d = torch.load(f, map_location="cpu", weights_only=False)
-        lc = (d["logical_count"] if isinstance(d, dict) else d).to(torch.int64)  # [P, L, E]
+        lc = (d["logical_count"] if isinstance(d, dict) else d).to(torch.int64)
         L = lc.shape[1]
         per_pass = lc.sum(dim=(1, 2)) / L
         single = (per_pass > 0) & (per_pass <= 12)
@@ -71,23 +59,19 @@ def main():
     split = int(len(passes) * 0.6)
     train, held = passes[:split], passes[split:]
 
-    # per-layer token traces for the planner
     traces = {l: torch.tensor([[p[l] for p in train]], dtype=torch.int64).reshape(-1, TOP) for l in range(L)}
     cov = plan_gpu_expert_placement(L, 384, G, token_traces=traces, strategy="coverage")
     clu = plan_gpu_expert_placement(L, 384, G, token_traces=traces, strategy="cluster")
 
-    # EMA tracker warmed on the train traces, emitted after the last token
     trk = EmaHotnessTracker(L, 384, G)
     for rows in train:
         for l in range(L):
             trk.observe(l, torch.tensor(rows[l], dtype=torch.int64))
     ema = trk.mask()
 
-    # el8 map (logical ids 0..218 = GPU): mask over logical ids
     el8 = torch.zeros(L, 384, dtype=torch.bool)
     el8[:, :G] = True
 
-    # held-out decode counts + prefill-text counts
     held_counts = torch.zeros(L, 384, dtype=torch.int64)
     for rows in held:
         for l in range(L):
@@ -100,7 +84,6 @@ def main():
     print(f"held-out decode mean CPU share: el8 {share(el8, held_counts):.3f}  "
           f"co-activation {share(cov, held_counts):.3f}  cluster {share(clu, held_counts):.3f}  ema {share(ema, held_counts):.3f}")
 
-    # prefill-text counts (route total > 12 = prefill passes)
     pt_root = os.path.join(os.path.dirname(root.rstrip("/")), "prefill-text")
     files = sorted(glob.glob(os.path.join(pt_root, "expert_distribution_recorder_*.pt")))
     keep, seen = [], set()

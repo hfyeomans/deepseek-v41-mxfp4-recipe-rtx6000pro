@@ -1,15 +1,8 @@
 #!/usr/bin/env bash
-# Read-only firmware / platform inventory for the BIOS optimisation map (docs/BIOS-OPTIMIZATION-GUIDE.md).
-# Unprivileged: reads sysfs/procfs only. Never changes anything. Serial numbers, UUIDs and asset tags are
-# not read (the sysfs files that hold them are root-only anyway) — safe to commit the output.
-#
-#   bash scripts/bios-inventory.sh > evidence/e25-dram-revalidation/bios-inventory.txt
-#
-# Re-run after every BIOS change and diff against the committed copy.
 set -u
 
 section() { printf '\n== %s\n' "$1"; }
-show() { # show <label> <path>
+show() {
     if [[ -r "$2" ]]; then printf '%-28s %s\n' "$1" "$(tr -d '\n' < "$2")"; else printf '%-28s (unreadable)\n' "$1"; fi
 }
 
@@ -59,7 +52,6 @@ section "PCIe / IOMMU"
 printf '%-28s %s\n' "IOMMU groups" "$(find /sys/kernel/iommu_groups -maxdepth 1 -mindepth 1 2>/dev/null | wc -l)"
 printf '%-28s %s\n' "IOMMU devices" "$(find /sys/class/iommu -maxdepth 1 -mindepth 1 -printf "%f " 2>/dev/null)"
 for g in $(lspci -Dn -d 10de: 2>/dev/null | awk '$2 ~ /^03/{print $1}'); do
-    # BDF is machine-private (ci.sh rejects it); print ordinal only
     i=$((${i:-0}))
     printf 'GPU%-25s link %s x%s (max %s x%s); BAR1 %s\n' "$i" \
         "$(cat /sys/bus/pci/devices/"$g"/current_link_speed 2>/dev/null)" "$(cat /sys/bus/pci/devices/"$g"/current_link_width 2>/dev/null)" \

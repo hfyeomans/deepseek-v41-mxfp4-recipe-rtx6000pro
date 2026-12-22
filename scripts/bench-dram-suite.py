@@ -34,14 +34,13 @@ SRC = REPO / "scripts" / "bench-dram-stream.c"
 
 
 def read_topology() -> dict:
-    """Physical-core list per L3 (CCD) and SMT siblings, from sysfs."""
     per_l3: dict[int, list[int]] = {}
     smt: dict[int, int] = {}
     for p in sorted(glob.glob("/sys/devices/system/cpu/cpu[0-9]*"), key=lambda s: int(s.rsplit("cpu", 1)[1])):
         cpu = int(p.rsplit("cpu", 1)[1])
         sibs = [int(x) for x in Path(p, "topology/thread_siblings_list").read_text().replace("-", ",").split(",")]
         if cpu != min(sibs):
-            continue  # SMT sibling, not the primary
+            continue
         l3 = int(Path(p, "cache/index3/id").read_text())
         per_l3.setdefault(l3, []).append(cpu)
         smt[cpu] = max(sibs)
@@ -55,13 +54,13 @@ def placement(topo: dict, kind: str, threads: int) -> list[int]:
         cpus = ccds[0][:threads]
     elif kind == "ccd1":
         cpus = ccds[1][:threads]
-    elif kind == "split":  # round-robin across CCDs
+    elif kind == "split":
         cpus = []
         i = 0
         while len(cpus) < threads:
             cpus.append(ccds[i % len(ccds)][i // len(ccds)])
             i += 1
-    elif kind == "smt-all":  # both hyperthreads of every core, split across CCDs
+    elif kind == "smt-all":
         prim = placement(topo, "split", threads // 2)
         cpus = prim + [topo["smt_sibling"][c] for c in prim]
     elif kind == "smt-ccd0":
@@ -132,7 +131,7 @@ def run_one(binary: Path, cpus: list[int], pattern: str, size_gib: float, iters:
     mon.stop.set()
     mon.join()
     r = json.loads(out.strip().splitlines()[-1])
-    steady = r["gbps"][1:]  # drop warm-up iteration
+    steady = r["gbps"][1:]
     r.update({"cpus": cpus, "pattern_label": pattern + ("-nt" if nt else ""),
               "gbps_min": min(steady), "gbps_median": statistics.median(steady), "gbps_max": max(steady),
               "wall_s": round(wall, 2), "monitor": mon.summary()})
@@ -140,7 +139,6 @@ def run_one(binary: Path, cpus: list[int], pattern: str, size_gib: float, iters:
 
 
 def gpu_dma_process(gpus: list[int], seconds: int, image: str) -> subprocess.Popen:
-    """Pinned H2D copy loop on the given GPUs, in the project's torch container (needs docker + --gpus)."""
     code = (
         "import torch,time,threading,sys\n"
         f"gpus={gpus}; secs={seconds}\n"
@@ -156,8 +154,6 @@ def gpu_dma_process(gpus: list[int], seconds: int, image: str) -> subprocess.Pop
         "ts=[threading.Thread(target=go,args=(d,)) for d in gpus]\n"
         "[t.start() for t in ts]; [t.join() for t in ts]\n"
     )
-    # Only the requested GPUs are exposed; inside the container they are renumbered 0..n-1, so the
-    # loop addresses local indices and the caller keeps the host ids for the report.
     code = code.replace(f"gpus={gpus};", f"gpus={list(range(len(gpus)))};")
     devices = "device=" + ",".join(str(g) for g in gpus)
     cmd = ["docker", "run", "--rm", "--gpus", f'"{devices}"', "--ipc=host", "--entrypoint", "python3", image, "-c", code]
@@ -225,7 +221,6 @@ def main() -> int:
                 cpus = placement(topo, kind, th)
                 rec("scaling", f"{kind} x{th}", run_one(binary, cpus, "read", args.size_gib, args.iters, hugepage=True))
         rec("scaling", "split x16 4KiB pages", run_one(binary, placement(topo, "split", n_cores), "read", args.size_gib, args.iters, hugepage=False))
-        # drift check: repeat the headline config
         rec("scaling", "split x16 repeat", run_one(binary, placement(topo, "split", n_cores), "read", args.size_gib, args.iters, hugepage=True))
 
     if "patterns" in sections:
@@ -238,7 +233,7 @@ def main() -> int:
 
     if "expert" in sections:
         cpus16 = placement(topo, "split", n_cores)
-        pool = max(args.size_gib, 32.0)  # 32 GiB pool of 21.8 MiB experts, 100 random per iteration (2.2 GB)
+        pool = max(args.size_gib, 32.0)
         for pattern, extra in (("expert-chunk", []), ("expert-rows", ["--chunks-per-sync", "3"]),
                                ("expert-rows", ["--chunks-per-sync", "100"]), ("expert-rows", ["--chunks-per-sync", "1"])):
             for hp in (True, False):
@@ -253,7 +248,7 @@ def main() -> int:
             gpus = [int(g) for g in spec.split(",")]
             secs = 40
             proc = gpu_dma_process(gpus, secs, args.image)
-            head = wait_dma_ready(proc, len(gpus))  # DMA is running from here on
+            head = wait_dma_ready(proc, len(gpus))
             r = run_one(binary, cpus16, "read", args.size_gib, args.iters, hugepage=True)
             out, _ = proc.communicate(timeout=180)
             dma = [line for line in head + out.splitlines() if "h2d" in line]

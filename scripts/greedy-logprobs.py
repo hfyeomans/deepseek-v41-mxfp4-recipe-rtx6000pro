@@ -1,25 +1,5 @@
 #!/usr/bin/env python3
-"""Greedy-decode a fixed prompt set with logprobs and save/compare the result.
-
-Detects approximation drift (expert deferral, quantised kernels, batch-size
-dependent CPU paths) that a coherence check would miss: same prompts, same
-greedy decoding, compare token-by-token and logprob-by-logprob against a saved
-baseline from another server configuration.
-
-  # baseline on config A
-  python3 scripts/greedy-logprobs.py --output evidence/x/greedy-d0.json
-  # on config B, compare
-  python3 scripts/greedy-logprobs.py --output evidence/x/greedy-d2.json --compare evidence/x/greedy-d0.json
-  # the same prompt inside a batch of K (K-1 filler streams), to test batch-size dependence
-  python3 scripts/greedy-logprobs.py --batch 4 --output evidence/x/greedy-bs4.json --compare evidence/x/greedy-d0.json
-
-CAVEAT (E21 result 7): on this hybrid the decode path is not bit-reproducible,
-and greedy picks flip at near-tie tokens even between two runs of the same
-server (D=0 vs D=0: token changes on 2/4 prompts, max |Δlogp| ≤ 0.32). Token
-divergence therefore says nothing about approximation quality. Use this only
-for gross sanity (garbage, NaN, wrong language); for a real quality number use
-nll-score.py (teacher-forced NLL, deterministic on the prefill path).
-"""
+"""Greedy-decode a fixed prompt set with logprobs and save/compare the result."""
 import argparse
 import concurrent.futures as cf
 import json

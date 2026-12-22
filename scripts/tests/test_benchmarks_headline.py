@@ -1,13 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the generated BENCHMARKS headline table (T3.24e). Pure Python, temp dir only.
-
-Wrong implementations these are written against:
-  - a table that carries a number no stamped file holds (the hand-edited paragraph it replaces
-    mixed two serves) -> test_numbers_come_from_the_stamped_files.
-  - reading a file whose stamp does not match its sibling manifest (a re-launched serve's
-    evidence copied over an old manifest), or an unstamped file at all -> test_refuses_bad_stamps.
-  - `check` passing on a stale block, or on a document without the markers -> test_check_detects_stale.
-"""
+"""Tests for the generated BENCHMARKS headline table (T3.24e). Pure Python, temp dir only."""
 from __future__ import annotations
 
 import importlib.util
@@ -75,17 +67,14 @@ def test_numbers_come_from_the_stamped_files():
         root = pathlib.Path(tmp)
         cfg = {"rows": [write_rung(root, "r1", c1_median=57.25)]}
         md = bh.markdown(cfg, root)
-        assert "| 57.2 / 55.5 |" in md, md  # c1 median / wall, from c1.json
-        # R28: the first (truly cold) run is named beside the cold median; the warm pass has no first run
+        assert "| 57.2 / 55.5 |" in md, md
         assert "2,934 cold (TTFT 5.5 s; first run 662, TTFT 24.1 s) / 3,264 warm (TTFT 4.9 s)" in md, md
-        # R28: the caption's runs / warmups / tokens come from the stamped files, not a typed sentence
         assert "over 6 runs (C1) and ? runs (C4) of 512 forced tokens after 1 warmup, distinct prompts" in md, md
         assert "6/6 at 55,206 tokens, TTFT 13 s, ceiling 65,536" in md, md
         assert "C4 × 61,764 tokens, wall 80 s, TTFT max 73 s, all finished" in md, md
         assert "z +0.26, 65,226 of 65,653 moved" in md, md
-        assert "| — |" in md  # c4.json absent -> dash, never a guessed number
+        assert "| — |" in md
         assert "overlay `bbbbbbbb`, image `cccccccccccc`, 219 / 165 experts (map.json), chunk 8192, D=4, fraction 0.96, lever on, host threads floating, cap 325 W" in md, md
-        # a changed stamped number changes the table (no cached or typed value survives)
         cfg2 = {"rows": [write_rung(root, "r2", c1_median=41.3)]}
         assert "| 41.3 / 55.5 |" in bh.markdown(cfg2, root)
 
@@ -101,7 +90,6 @@ def test_refuses_bad_stamps():
                 assert "c1.json" in str(e), e
             else:
                 raise AssertionError(f"{kw}: accepted")
-        # a tampered sibling manifest (content hash no longer recomputes) is refused too
         cfg = {"rows": [write_rung(root, "tampered")]}
         mp = root / "evidence" / "tampered" / "manifest.json"
         m = json.loads(mp.read_text()); m["config"]["KT_NUM_GPU_EXPERTS"] = "230"; mp.write_text(json.dumps(m))

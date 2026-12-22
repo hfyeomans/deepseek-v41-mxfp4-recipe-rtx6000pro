@@ -46,12 +46,12 @@ def snapshot():
             {"device": 0, "total_size": 1000, "stream": 0, "blocks": [
                 block(300, "active_allocated", [CPP, TORCH, SGL]),
                 block(200, "inactive"),
-                block(100, "active_allocated", None),            # predates recording
+                block(100, "active_allocated", None),
                 block(400, "inactive"),
             ]},
             {"device": 0, "total_size": 560, "stream": 0, "blocks": [
-                block(500, "active_allocated", [TORCH, KT, SGL]),  # innermost own frame is KT
-                block(60, "active_pending_free"),                  # freed, still owned by a stream (R26)
+                block(500, "active_allocated", [TORCH, KT, SGL]),
+                block(60, "active_pending_free"),
             ]},
         ],
         "device_traces": [[
@@ -67,7 +67,6 @@ def test_reserved_allocated_inactive():
     assert s["reserved_bytes"] == 1560 and s["segments"] == 2
     assert s["allocated_bytes"] == 900, s
     assert s["inactive_bytes"] == 600 and s["inactive_blocks"] == 2 and s["largest_inactive_bytes"] == 400
-    # R26: every block lands in exactly one bucket, so the buckets account for the reservation
     assert s["pending_free_bytes"] == 60
     assert s["allocated_bytes"] + s["inactive_bytes"] + s["pending_free_bytes"] == s["reserved_bytes"]
 
@@ -91,7 +90,7 @@ def test_site_attribution():
     assert tpm.site_of(None) == "pre-recording" and tpm.site_of([]) == "pre-recording"
     assert tpm.site_of([CPP, TORCH, SGL]).startswith("sglang/srt/layers/attention/nsa/indexer.py:1132 select_candidate_block_keep")
     assert tpm.site_of([TORCH, KT, SGL]).startswith("sglang/srt/layers/moe/kt_prefill.py:40")
-    assert tpm.site_of([CPP, TORCH]).startswith("torch/_tensor.py:10")  # no own frame: innermost Python frame
+    assert tpm.site_of([CPP, TORCH]).startswith("torch/_tensor.py:10")
     assert tpm.site_of([CPP]) == "c10/cuda/CUDACachingAllocator.cpp:1 malloc"
     sites = {x["site"]: x for x in tpm.summarise_snapshot(snapshot())["0"]["live_sites"]}
     assert sites["pre-recording"]["bytes"] == 100
@@ -100,15 +99,15 @@ def test_site_attribution():
 
 def test_window_peak():
     w = tpm.summarise_snapshot(snapshot())["0"]["window"]
-    assert w["peak_delta_bytes"] == 400, w   # 100 + 300, before the first free; not 450 (sum of allocs)
+    assert w["peak_delta_bytes"] == 400, w
     assert w["net_delta_bytes"] == 50 and w["allocs"] == 3 and w["frees"] == 2 and w["segment_allocs"] == 1
 
 
 def test_diff_sites():
     a = tpm.summarise_snapshot(snapshot())
     b_snap = snapshot()
-    b_snap["segments"][0]["blocks"][0]["size"] = 700          # SGL site grows by 400
-    b_snap["segments"][1]["blocks"] = [block(500, "inactive")]  # KT block freed (now cached)
+    b_snap["segments"][0]["blocks"][0]["size"] = 700
+    b_snap["segments"][1]["blocks"] = [block(500, "inactive")]
     b_snap["segments"].append({"device": 0, "total_size": 64, "stream": 0, "blocks": [
         block(64, "active_allocated", [TORCH, {"filename": "/sgl-workspace/sglang/python/sglang/srt/new.py", "line": 1, "name": "f"}])]})
     b = tpm.summarise_snapshot(b_snap)
@@ -117,9 +116,9 @@ def test_diff_sites():
     assert d["inactive_bytes"] == 500
     by = {m["site"].split(" ")[0]: m["delta_bytes"] for m in d["sites"]}
     assert by["sglang/srt/layers/attention/nsa/indexer.py:1132"] == 400
-    assert by["sglang/srt/layers/moe/kt_prefill.py:40"] == -500       # vanished site still reported
-    assert by["sglang/srt/new.py:1"] == 64                             # new site reported
-    assert d["sites"][0]["site"].startswith("sglang/srt/layers/moe/kt_prefill.py")  # sorted by |delta|
+    assert by["sglang/srt/layers/moe/kt_prefill.py:40"] == -500
+    assert by["sglang/srt/new.py:1"] == 64
+    assert d["sites"][0]["site"].startswith("sglang/srt/layers/moe/kt_prefill.py")
     assert tpm.diff_devices(None, b) == {}
 
 

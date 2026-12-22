@@ -1,28 +1,5 @@
 #!/usr/bin/env python3
-"""E34e e-ii: where does VRAM go as the prefix grows? Allocator snapshots at fixed prefix lengths.
-
-Drives the served model through one near-fresh prompt per requested prefix length (ascending),
-recording the CUDA caching allocator between `/start_profile {"activities": ["MEM"]}` and
-`/stop_profile`, which makes every scheduler rank dump `torch.cuda.memory._dump_snapshot` into
-the container. The pickles are copied out with `docker cp`, summarised per device (reserved vs
-allocated vs inactive bytes, live bytes per allocation site, the in-window high-water mark), and
-diffed against the previous prefix. `nvidia-smi` is sampled at 1 Hz throughout so the torch
-reserved total can be set against the driver's view: growth nvidia-smi sees but torch does not is
-not the caching allocator (kt-kernel, NCCL, cuBLAS workspaces).
-
-    python3 scripts/trace-prefix-memory.py --prefixes 131072,262144,393216,507904 \
-        --snapshot-dir .amp/in/e34e-ii/snapshots --output evidence/e34-indexer-memory/e-ii/trace.json
-
-Reads: `make_prompt` / `sample_vram` from `stress-kv-full.py` (same prompt recipe, distinct seed per
-prefix so the radix cache cannot serve any of it). The JSON is stamped with the evidence manifest.
-The pickles stay under `--snapshot-dir` (hundreds of MB, not evidence); the summary is.
-
-Reading the output. The Part e question is whether the above-262K staircase is allocator
-high-water retention (reserved grows, allocated does not; superseded grow-on-demand buffers sit
-`inactive`) or genuine per-token state (allocated grows in lockstep). `delta_vs_previous` names
-the sites whose live bytes changed; `window_peak_delta_bytes` is how far allocation climbed above
-its start inside the window, i.e. the transient the chunk needed.
-"""
+"""E34e e-ii: where does VRAM go as the prefix grows? Allocator snapshots at fixed prefix lengths."""
 from __future__ import annotations
 
 import argparse
@@ -51,10 +28,8 @@ make_prompt, sample_vram = _skf.make_prompt, _skf.sample_vram
 
 CONTAINER_DIR = "/tmp/memtrace"
 TOP_SITES = 25
-HISTORY_MAX_ENTRIES = 100_000  # SGLang's SGLANG_MEM_PROFILE_MAX_ENTRIES default
+HISTORY_MAX_ENTRIES = 100_000
 
-
-# ---- snapshot summary (pure; tested in scripts/tests/test_trace_prefix_memory.py) ---------------
 
 def site_of(frames: list[dict] | None) -> str:
     """The allocation site: the innermost frame in sglang / kt / flashinfer code, else the innermost
@@ -94,8 +69,6 @@ def summarise_snapshot(snap: dict) -> dict:
                 d["inactive_blocks"] += 1
                 d["largest_inactive_bytes"] = max(d["largest_inactive_bytes"], b["size"])
             else:
-                # active_pending_free: freed by the caller, still owned by an in-flight stream
-                # (R26: uncounted before 2026-10-11, so reserved != allocated + inactive).
                 d["pending_free_bytes"] += b["size"]
     for dev, traces in enumerate(snap.get("device_traces", []) or []):
         d = per_dev.setdefault(dev, {"reserved_bytes": 0, "allocated_bytes": 0, "inactive_bytes": 0,
@@ -119,13 +92,11 @@ def summarise_snapshot(snap: dict) -> dict:
                 segs_free += 1
         d["window"] = {"events": len(traces), "allocs": allocs, "frees": frees, "segment_allocs": segs_alloc,
                        "segment_frees": segs_free, "peak_delta_bytes": peak, "net_delta_bytes": cur,
-                       # SGLANG_MEM_PROFILE_MAX_ENTRIES defaults to 100000: at the cap the ring has wrapped and
-                       # the replayed peak / net are from a truncated window. The live-block state is unaffected.
                        "possibly_truncated": len(traces) >= HISTORY_MAX_ENTRIES}
     out = {}
     for dev, d in sorted(per_dev.items()):
         if d["reserved_bytes"] == 0 and not d.get("window", {}).get("events"):
-            continue  # the other rank's device: every process snapshot lists all devices
+            continue
         sites = sorted(((k, v[0], v[1]) for k, v in d["live_sites"].items()), key=lambda x: -x[1])
         out[str(dev)] = {k: v for k, v in d.items() if k != "live_sites"}
         out[str(dev)]["live_sites"] = [{"site": k, "bytes": b, "blocks": n} for k, b, n in sites[:TOP_SITES]]
@@ -161,8 +132,6 @@ def load_snapshots(local_dir: Path) -> dict[str, dict]:
             out[rank] = summarise_snapshot(pickle.load(fh))
     return out
 
-
-# ---- driver ------------------------------------------------------------------------------------
 
 def post(url: str, body: dict | None = None, timeout: float = 600) -> dict:
     with urllib.request.urlopen(json_request(url, body or {}), timeout=timeout) as r:
@@ -252,7 +221,7 @@ def main() -> int:
                 for m in dd.get("sites", [])[:6]:
                     print(f"    {m['delta_bytes'] / 2**20:+9.0f} MiB  {m['site']}")
     stop.set()
-    sampler.join()  # R26: the last sample must be in `samples` before it is serialised
+    sampler.join()
     report = {"url": args.url, "model": model, "container": args.container, "prefixes": prefixes,
               "max_tokens": args.max_tokens, "seed": args.seed, "steps": steps, "vram_samples": samples,
               "snapshot_dir": str(args.snapshot_dir), "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z")}

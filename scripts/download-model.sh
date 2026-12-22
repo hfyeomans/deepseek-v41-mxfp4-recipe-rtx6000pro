@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Download the pinned DeepSeek-V4.1-Flash snapshot (475.24 GiB) into MODEL_DIR
-# and write RECIPE_PIN.txt. Refuses to start without ~500 GiB free.
-# Pass --language-only to skip vision.* shards is NOT possible: the checkpoint
-# interleaves components across all 48 shards, so the whole thing is needed.
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=scripts/load-env.sh
@@ -13,7 +9,7 @@ command -v hf >/dev/null || { echo "FAIL missing hf CLI (pip install -U huggingf
 mkdir -p "$MODEL_DIR"
 free_gib="$(df -BG --output=avail "$MODEL_DIR" | tail -1 | tr -dc '0-9')"
 have_gib="$(du -sBG "$MODEL_DIR" 2>/dev/null | cut -f1 | tr -dc '0-9')"
-need_gib=$(( 500 - ${have_gib:-0} ))   # a resumed / re-pinned download only needs what is still missing
+need_gib=$(( 500 - ${have_gib:-0} ))
 if (( need_gib > 0 && free_gib < need_gib )); then
   echo "FAIL only ${free_gib} GiB free at MODEL_DIR (${have_gib:-0} GiB already there); need ~${need_gib} GiB more for the 475.24 GiB checkpoint"; exit 1
 fi

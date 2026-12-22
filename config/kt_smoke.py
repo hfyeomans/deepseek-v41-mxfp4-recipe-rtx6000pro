@@ -1,9 +1,4 @@
-"""Import smoke test for the dsv41-kt image (T3.6a).
-
-Runs at build time and on demand. Fails loudly if kt-kernel is missing, picked
-the wrong SIMD variant for this host class, or cannot see the MXFP4 pieces the
-2-GPU hybrid depends on (E6-DESIGN §4.1). Does not touch a GPU.
-"""
+"""Import smoke test for the dsv41-kt image (T3.6a)."""
 
 import importlib.metadata
 import sys
@@ -13,11 +8,10 @@ import torch
 import kt_kernel
 from kt_kernel.utils import loader
 
-EXPECTED_VARIANT = "avx512_bf16"  # Zen 5 (Threadripper PRO 9955WX); see HARDWARE.md
-V41_MOE_LAYERS, V41_EXPERTS = 40, 384  # V4.1-Flash shapes used by the mask check
-# Base-image packages that kt-kernel's unpruned wheel overwrote (Dockerfile note).
+EXPECTED_VARIANT = "avx512_bf16"
+V41_MOE_LAYERS, V41_EXPERTS = 40, 384
 BASE_SGL_KERNEL = "0.4.6.post1"
-BASE_DEEP_GEMM_FN = "fp8_fp4_paged_mqa_logits"  # required by deepseek_v4_backend
+BASE_DEEP_GEMM_FN = "fp8_fp4_paged_mqa_logits"
 
 
 def base_image_intact() -> list[str]:
@@ -68,8 +62,6 @@ def main() -> int:
     if not hasattr(loader, "MXFP4SafeTensorLoader"):
         problems.append("kt_kernel.utils.loader lacks MXFP4SafeTensorLoader")
 
-    # kt patch 0003 (T3.39 window 2): the avx512_bf16 extension is rebuilt from
-    # source with the caller-owned weight arena; the stock wheel lacks these.
     moe = kt_kernel.kt_kernel_ext.moe
     fp4 = getattr(moe, "AMXFP4_KGroup_MOE", None)
     if fp4 is None:
@@ -80,19 +72,11 @@ def main() -> int:
     cfg.weight_arenas = [64]
     if getattr(cfg, "weight_arenas", None) != [64]:
         problems.append(f"MOEConfig.weight_arenas does not round-trip: {getattr(cfg, 'weight_arenas', None)}")
-    # The rebuilt extension must keep the wheel's CUDA host-stream bridge
-    # (cudaLaunchHostFunc behind submit/sync_with_cuda_stream): the hybrid's
-    # decode graphs and layerwise prefill submit through it. A CPUINFER_USE_CUDA=0
-    # build compiles these bindings out (KTRANSFORMERS_CPU_ONLY) and only fails
-    # at CUDA-graph warmup (window 2 qualification attempt 1).
     cpu_infer = kt_kernel.kt_kernel_ext.CPUInfer
     for name in ("submit_with_cuda_stream", "sync_with_cuda_stream"):
         if not hasattr(cpu_infer, name):
             problems.append(f"CPUInfer lacks {name} (extension built without CPUINFER_USE_CUDA=1)")
 
-    # --kt-num-gpu-experts N becomes a [layers, experts] bool mask holding
-    # layers*N experts chosen by *global* top-k of activation frequency
-    # (uniform frequencies -> ties, still exactly layers*N set).
     freq = torch.ones(V41_MOE_LAYERS, V41_EXPERTS)
     per_layer = 224
     mask = kt_kernel.generate_gpu_experts_masks(freq, per_layer * V41_MOE_LAYERS)

@@ -1,19 +1,5 @@
 #!/usr/bin/env python3
-"""T3.49 gate probe: does an admitted request's first-chunk Engram fetch overlap
-the decode in flight?
-
-Each round: a decode stream (fresh fixture) starts, and after `--delay` s a
-prefill request of `--tokens` fresh tokens (make_prompt from bench-prefill, so
-its Engram rows are page-cache cold for the round's seed) is admitted. Reports
-the prefill's TTFT and the decode's tok/s alongside. With
-ENGRAM_ADMISSION_PREFETCH=1 the prefill's chunk-0 rows ride the shared worker
-during the decode, so the prefill TTFT should shrink toward the warm-page
-value; the control serve pays the full cold fetch inside the prefill (E40:
-+1.7-3.1 s per request, flat in prompt length).
-
-The decode runs on a worker thread (chat_stream blocks until completion); the
-prefill runs on the main thread so its timing is uncontended by the client.
-"""
+"""T3.49: measure first-token latency and ongoing decode speed when a new prompt joins."""
 from __future__ import annotations
 
 import argparse

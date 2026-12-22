@@ -1,17 +1,5 @@
 #!/usr/bin/env python3
-"""E13 stage 1 driver: run the MXFP4 grouped GEMM binary at DeepSeek-V4.1-Flash expert shapes.
-
-Stdlib only. Generates CUTLASS-style benchmark files (one "idx MxNxK" line per group), runs the binary
-inside the CUDA devel image with --gpus all, parses the two schedules' output and writes JSON.
-
-Per-expert weight shapes (plan/RESEARCH.md): gate/up fused [N=4608, K=5120], down [N=5120, K=2304].
-Decode: top-6 experts, 1..8 tokens each (M = tokens routed to that expert).
-Prefill: a 4096-token chunk spread over 384 experts × top-6 = 24,576 token-expert pairs ≈ 64 tokens/expert.
-
-Usage:
-  kernels/e13/run.py [--binary kernels/e13/mxf4_grouped_gemm_n128k128] [--output results/e13-stage1.json]
-                     [--iterations 50] [--skip-prefill] [--verify-decode]
-"""
+"""E13 stage 1 driver: run the MXFP4 grouped GEMM binary at DeepSeek-V4.1-Flash expert shapes."""
 import argparse
 import json
 import os
@@ -32,8 +20,6 @@ SHAPES = {
 
 
 def tp_shapes(tp: int):
-    # Tensor parallel splits the expert intermediate dimension: gate/up loses rows (N),
-    # down loses its reduction dimension (K). TP1 returns SHAPES unchanged.
     return {
         "gate_up": {"n": SHAPES["gate_up"]["n"] // tp, "k": SHAPES["gate_up"]["k"]},
         "down": {"n": SHAPES["down"]["n"], "k": SHAPES["down"]["k"] // tp},
@@ -55,7 +41,6 @@ def cases(skip_prefill: bool, tp: int = 1, decode_groups: int = 6):
 
 
 def weight_bytes(groups):
-    # MXFP4: 0.5 byte/element + 1 byte UE8M0 scale per 32 elements
     return sum(n * k * 0.5 + n * k / 32 for _, n, k in groups)
 
 

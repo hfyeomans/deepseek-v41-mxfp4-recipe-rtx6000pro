@@ -1,42 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic, GPU-free tests for kt-kernel's expert-deferral adjacency rules (T3.16e).
-
-Runs INSIDE the recipe image (it imports kt_kernel.experts_base with the recipe patches
-applied) via scripts/tests/run-kt-deferral-tests.sh. No CUDA is touched: the C++ MoE and
-CPUInfer are replaced by recorders, so what is under test is exactly the Python decision
-layer -- which slot each task writes, with which `incremental` flag, in which order, and
-what `sync(allow_pending)` is asked to wait for. The C++ contract those decisions rely on
-was read from upstream kt-kernel (moe-tp.hpp merge_results, common.hpp should_skip_expert,
-cpu_backend/task_queue.cpp) and is restated in each test's docstring so a change on
-either side of the boundary fails a named test.
-
-The deferral rule (max_deferred_experts_per_token = D of top_k = K):
-  - per token, the K-D highest-scored routed slots are "protected"; an expert protected
-    for ANY token in the batch is computed immediately for every token that routes to it;
-    everything else is deferred (-1 in immediate_ids, the id in deferred_ids).
-  - layer L's immediate task writes output slot L%2 with incremental=False (overwrite);
-    its deferred task writes slot (L+1)%2 with incremental=False; layer L+1's immediate
-    task then writes slot (L+1)%2 with incremental=True (accumulate), so L's deferred
-    experts land in L+1's MoE output. The single FIFO TaskQueue makes that safe.
-  - sync_forward(L) waits with allow_pending=1 iff L deferred something (the one task
-    allowed to stay in flight is L's deferred task, which is behind L's immediate task).
-  - upstream has no last-layer rule: layer 39's deferred task is computed and never
-    consumed. The recipe overlay (kt_ep_wrapper.py) sets D=0 on layer num_layers-1;
-    test_last_layer_deferral_has_no_consumer pins down why.
-
-What a wrong implementation would get wrong, and which test catches it:
-  - deferring exactly D per token (ignoring batch-wide protection)  -> test_protection_is_batch_wide
-  - immediate/deferred not an exact partition of the routed ids     -> test_partition_is_exact
-  - overlay compact selector diverging from upstream on plain ids   -> test_compact_selector_matches_upstream
-  - deferred task aimed at the current slot, or next layer not
-    accumulating (or accumulating when nothing was deferred)        -> test_deferred_lands_in_next_slot_and_next_layer_accumulates,
-                                                                       test_no_deferral_means_next_layer_overwrites
-  - sync waiting for zero pending (serialising the deferred task)
-    or for more than one                                             -> test_sync_allow_pending_tracks_own_deferral
-  - submission order that breaks the FIFO argument                   -> test_submission_order_is_immediate_then_deferred_per_layer
-  - an all-protected batch treated as "no deferral" on one path but
-    not the other (upstream inconsistency, documented)               -> test_all_protected_batch_still_submits_empty_deferred_task
-"""
+"""Deterministic, GPU-free tests for kt-kernel's expert-deferral adjacency rules (T3.16e)."""
 from __future__ import annotations
 
 import ast
@@ -51,8 +14,8 @@ from kt_kernel.experts_base import BaseMoEWrapper, KExpertsCPUBuffer
 HIDDEN = 64
 TOP_K = 6
 NUM_EXPERTS = 384
-D = 4  # the qualified deferral depth
-STREAM = 0xC0FFEE  # opaque "cuda stream" handle; only recorded, never dereferenced
+D = 4
+STREAM = 0xC0FFEE
 
 if not torch.cuda.is_available():
     def _unpinned(fn):
@@ -66,8 +29,6 @@ if not torch.cuda.is_available():
     torch.full = _unpinned(torch.full)  # type: ignore[assignment]
     torch.empty = _unpinned(torch.empty)  # type: ignore[assignment]
 
-
-# --- recorders standing in for the C++ side ---------------------------------------------
 
 class Task:
     def __init__(self, layer: int, kind: str, ids_ptr: int, out_ptr: int, incremental: bool):
@@ -83,7 +44,6 @@ class FakeMoE:
         self.n = 0
 
     def forward_task(self, bsz_ptr, k, ids_ptr, w_ptr, in_ptr, out_ptr, incremental):
-        # kt's Python submits immediate first, then (optionally) deferred; label by order.
         kind = "immediate" if self.n % 2 == 0 else "deferred"
         self.n += 1
         return Task(self.layer, kind, ids_ptr, out_ptr, bool(incremental))
@@ -151,7 +111,6 @@ _COMPACT = None
 
 
 def compact_selector():
-    """Load the overlay's _select_deferred_experts_compact without importing sglang."""
     global _COMPACT
     if _COMPACT is None:
         path = os.environ.get("KT_EP_WRAPPER_PY", "/overlay/kt_ep_wrapper.py")
@@ -195,8 +154,6 @@ def tasks(layer: int) -> list[Task]:
     return [t for t in INFER.queue if t.layer == layer]
 
 
-# --- selection rule ----------------------------------------------------------------------
-
 def test_partition_is_exact() -> None:
     """Every routed slot is in exactly one of immediate/deferred; the other side is -1."""
     reset()
@@ -210,7 +167,6 @@ def test_partition_is_exact() -> None:
     assert torch.equal(torch.where(imm >= 0, imm, dfr), ids), (imm, dfr)
     assert not ((imm >= 0) & (dfr >= 0)).any(), "a slot is both immediate and deferred"
     assert not ((imm < 0) & (dfr < 0)).any(), "a routed slot was dropped from both"
-    # disjoint experts across tokens -> exactly K-D immediate per token
     assert (imm >= 0).sum(dim=-1).tolist() == [TOP_K - D, TOP_K - D]
     assert set(imm[0].tolist()) - {-1} == {0, 1}
     assert set(imm[1].tolist()) - {-1} == {14, 15}
@@ -249,7 +205,7 @@ def test_compact_selector_matches_upstream() -> None:
     b = cp.select_deferred_experts(ids, scores, TOP_K - D)
     assert torch.equal(a[0], b[0]) and torch.equal(a[1], b[1]), "compact selector diverged from upstream"
     ids_gpu = ids.clone()
-    ids_gpu[0, 0] = -1  # this token's top expert lives on the GPU; the CPU view sees -1
+    ids_gpu[0, 0] = -1
     scores_gpu = scores.clone()
     scores_gpu[0, 0] = 1.0
     imm, dfr = cp.select_deferred_experts(ids_gpu, scores_gpu, TOP_K - D)
@@ -259,15 +215,12 @@ def test_compact_selector_matches_upstream() -> None:
     try:
         up.select_deferred_experts(ids_gpu, scores_gpu, TOP_K - D)
     except (RuntimeError, IndexError):
-        pass  # upstream rejects -1: this is why the overlay binds the compact version
+        pass
     else:
         raise AssertionError("upstream select_deferred_experts accepted -1; the compact override may be redundant now")
 
 
-# --- adjacency across layers -------------------------------------------------------------
-
 def test_deferred_lands_in_next_slot_and_next_layer_accumulates() -> None:
-    """L: immediate -> slot L%2 overwrite, deferred -> slot (L+1)%2 overwrite; L+1: immediate -> same slot accumulate."""
     reset()
     bs = 2
     L = 6
@@ -292,7 +245,6 @@ def test_deferred_lands_in_next_slot_and_next_layer_accumulates() -> None:
 
 
 def test_no_deferral_means_next_layer_overwrites() -> None:
-    """If L deferred nothing (D=0), L+1's immediate task must NOT accumulate stale slot contents."""
     reset()
     a, b = make_layer(6, d=0), make_layer(7)
     ids, scores = routing([[0, 1, 2, 3, 4, 5]], [[0.9, 0.8, 0.1, 0.2, 0.3, 0.4]])
@@ -314,7 +266,6 @@ def test_sync_allow_pending_tracks_own_deferral() -> None:
 
 
 def test_submission_order_is_immediate_then_deferred_per_layer() -> None:
-    """The FIFO argument needs: L.imm, L.def, (L+1).imm, (L+1).def ... on ONE queue."""
     reset()
     ids, scores = routing([[0, 1, 2, 3, 4, 5]], [[0.9, 0.8, 0.1, 0.2, 0.3, 0.4]])
     for L in (10, 11, 12):
@@ -322,7 +273,6 @@ def test_submission_order_is_immediate_then_deferred_per_layer() -> None:
     got = [(t.layer, t.kind) for t in INFER.queue]
     want = [(L, k) for L in (10, 11, 12) for k in ("immediate", "deferred")]
     assert got == want, got
-    # and every layer's wrappers share the one CPUInfer (kt caches it class-wide)
     assert all(make_layer(L).cpu_infer is INFER for L in (10, 11))
 
 
@@ -359,17 +309,14 @@ def test_last_layer_deferral_has_no_consumer() -> None:
     are applied instead of dropped. Both halves pinned here."""
     reset()
     ids, scores = routing([[0, 1, 2, 3, 4, 5]], [[0.9, 0.8, 0.1, 0.2, 0.3, 0.4]])
-    # upstream default: D on every layer
     submit(make_layer(39), ids, scores)
     last = tasks(39)
     assert [t.kind for t in last] == ["immediate", "deferred"]
-    submit(make_layer(0), ids, scores)  # next decode step
+    submit(make_layer(0), ids, scores)
     first = tasks(0)
     assert first[0].incremental is False, "layer 0 must not accumulate the previous step's layer-39 leftovers"
     assert first[0].out_ptr == last[1].out_ptr, "...even though it writes the very slot layer 39's deferred task filled"
-    # the consumer that would have read it does not exist:
     assert not any(t.incremental for t in INFER.queue if t.layer != 39 and t.out_ptr == last[1].out_ptr)
-    # overlay policy: D=0 on the last layer
     reset()
     submit(make_layer(39, d=0), ids, scores)
     assert [t.kind for t in tasks(39)] == ["immediate"]

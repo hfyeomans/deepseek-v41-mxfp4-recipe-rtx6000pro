@@ -1,16 +1,5 @@
 #!/usr/bin/env python3
-"""Experiment E1: host DRAM copy bandwidth, standard library only.
-
-Each worker *process* allocates its own src/dst buffers of --size-gib/N and
-copies src to dst with memoryview slice assignment (a memcpy). Processes, not
-threads, because CPython holds the GIL during the copy; a threaded version
-measures one core. All workers start on a shared Barrier so the copies
-overlap. Reports aggregate GB/s (read + write traffic) per worker count.
-
-This is a lower bound versus a tuned STREAM (no non-temporal stores, no
-huge-page control); it is good enough to replace the "estimate" row in
-docs/HARDWARE.md.
-"""
+"""Experiment E1: host DRAM copy bandwidth, standard library only."""
 from __future__ import annotations
 
 import argparse
@@ -58,8 +47,6 @@ def run(workers: int, size: int, reps: int) -> float:
     dts = [q.get() for _ in ps]
     for p in ps:
         p.join()
-    # aggregate: every worker moved 2*per*reps bytes; the run lasts as long as
-    # the slowest worker.
     return 2 * per * workers * reps / max(dts) / 1e9
 
 

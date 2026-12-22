@@ -46,7 +46,6 @@ ABORT_MARK = "non-finite logits"
 
 
 def chat_once(url: str, model: str, prompt: str, max_tokens: int, seed: int, timeout: float = 600.0) -> dict:
-    """One non-streaming chat completion; HTTP errors are returned, not raised."""
     body = {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],

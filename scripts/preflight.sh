@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Fail-closed launch gate. Checks tooling, GPUs, the pinned checkpoint, and
-# runs the memory placement calculator against the actual GPU count and host
-# RAM. Refuses to continue when the model does not fit unless ALLOW_UNQUALIFIED=1
-# (intended only for experiment E5, which documents the failure mode).
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=scripts/load-env.sh
@@ -25,7 +21,6 @@ gpu_gib="$(awk -v m="$min_mib" 'BEGIN {printf "%.3f", m / 1024}')"
 ok "$n_gpus GPUs, smallest ${gpu_gib} GiB"
 
 if [[ "$n_gpus" -gt 1 ]]; then
-  # Fail closed (R18): an nvidia-smi error used to leave the grep empty and print "OK".
   p2p="$(nvidia-smi topo -p2p r -i "$GPU_DEVICES" 2>&1)" || fail "nvidia-smi topo -p2p failed: ${p2p}"
   grep -Eq '\bOK\b' <<<"$p2p" || fail "nvidia-smi topo -p2p reported no OK link: ${p2p}"
   if grep -Eq '\b(NS|CNS|GNS|TNS|DR)\b' <<<"$p2p"; then

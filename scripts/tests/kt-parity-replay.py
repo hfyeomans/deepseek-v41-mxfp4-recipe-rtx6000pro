@@ -44,7 +44,6 @@ DUMP_RE = re.compile(r"dump-rank0-(?P<key>.+)-layer(?P<layer>\d+)-(?P<n>\d+)\.pt
 
 
 def find_pairs(dumps: Path):
-    """-> [(key, n, L, path_prev, path_cur)] for every dump of L whose L-1 twin exists."""
     out = []
     for p in sorted(dumps.glob("dump-rank0-*-layer*-*.pt")):
         m = DUMP_RE.search(p.name)
@@ -62,8 +61,6 @@ def find_pairs(dumps: Path):
 def load(p: Path) -> dict:
     return torch.load(p, map_location="cpu", weights_only=False)
 
-
-# ----------------------------------------------------------------------------- run
 
 def make_wrapper(ktw, KTMoEWrapper, args, layer: int, d: int):
     import types
@@ -104,7 +101,7 @@ def run(args) -> int:
     n_cpu = args.num_experts - args.num_gpu_experts
     gpu_mask = torch.zeros(args.num_experts, dtype=torch.bool)
     gpu_mask[: args.num_gpu_experts] = True
-    from sglang.srt.layers.moe.kt_runtime import KtRuntime  # compact CPU-expert load, as the server does (T3.19c)
+    from sglang.srt.layers.moe.kt_runtime import KtRuntime
 
     runtime = KtRuntime(tp_rank=0)
     wrappers = {}
@@ -173,8 +170,6 @@ def run(args) -> int:
         return 0
     return 0 if report["all_bit_equal"] else 1
 
-
-# --------------------------------------------------------------------------- check
 
 def check(args) -> int:
     out, dumps = Path(args.out), Path(args.dumps)

@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# Print the hardware facts that decide feasibility, in a form safe to paste
-# into public evidence: no GPU UUIDs, PCI bus IDs, serial numbers, hostnames
-# or home paths. Add --json for machine-readable output.
-#
-# DIMM part numbers and configured speed need root (dmidecode). When run
-# without root the script says so instead of guessing.
 set -euo pipefail
 
 json=0

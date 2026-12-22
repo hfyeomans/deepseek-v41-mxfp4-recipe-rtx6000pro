@@ -33,7 +33,6 @@ def make(m, n, k, gen):
 
 
 def reference(a, b, a_s, b_s, m, n, k, chunk=4096):
-    # chunked over N to bound memory (25600x6144 case)
     a32 = a.float()
     a32 = a32 * a_s.repeat_interleave(BLOCK[1], dim=1)
     out = torch.empty(m, n, device="cuda", dtype=torch.float32)

@@ -126,10 +126,6 @@ def main() -> int:
     rows_identical = None
     min_pair_prefix = None
     if args.same_prompt and len(conc) > 1:
-        # Rows admitted at different steps see different batch compositions for
-        # their first tokens, so byte-identity is informative but not required;
-        # the pairwise shared prefix separates drift (hundreds of chars) from
-        # row corruption (a dozen).
         rows_identical = len({c["text"] for c in conc}) == 1
         min_pair_prefix = min(common_prefix_len(a["text"], b["text"])
                               for i, a in enumerate(conc) for b in conc[i + 1:])

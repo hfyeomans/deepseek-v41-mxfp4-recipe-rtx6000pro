@@ -1,19 +1,5 @@
 #!/usr/bin/env python3
-"""Per-thread run-queue wait and preemption during a decode bench, from /proc.
-
-Answers "is the GPU waiting on the CPU tier because the CPU threads are
-descheduled?" without perf/root: /proc/<pid>/task/<tid>/schedstat gives
-(ns on CPU, ns waiting on a run queue, timeslices) per thread and
-/proc/<pid>/task/<tid>/status gives voluntary/nonvoluntary context switches.
-
-  python3 scripts/sched-wait-per-step.py --container dsv41-kt \
-      --url http://127.0.0.1:8000 --model dsv41-flash-hybrid \
-      --concurrency 2 --max-tokens 200 [--output evidence/.../sched-c2.txt]
-
-Snapshots every thread of every process in the container before and after one
-`bench-decode.py` run and prints the deltas per decode step (steps = max_tokens),
-grouped by thread name.
-"""
+"""Per-thread run-queue wait and preemption during a decode bench, from /proc."""
 import argparse
 import collections
 import pathlib
@@ -86,14 +72,13 @@ def main() -> int:
     after = snapshot(pids)
     steps = a.max_tokens
 
-    # per-thread deltas, then aggregate by name group (main scheduler thread kept separate)
     rows = []
     for key, (comm, r1, w1, s1, v1, n1) in after.items():
         if key not in before:
             continue
         _, r0, w0, s0, v0, n0 = before[key]
         d = (r1 - r0, w1 - w0, s1 - s0, v1 - v0, n1 - n0)
-        if d[0] + d[1] < 1_000_000:  # < 1 ms total: idle thread, skip
+        if d[0] + d[1] < 1_000_000:
             continue
         pid, tid = key
         name = "TP main thread" if tid == pid and comm.startswith("sglang::sched") else group_name(comm)

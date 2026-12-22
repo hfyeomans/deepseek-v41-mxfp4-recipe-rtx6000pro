@@ -1,24 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic, GPU-free tests for the SGLang -> kt-kernel boundary contract (T3.16d).
-
-Runs INSIDE the recipe image (needs torch); use scripts/tests/run-kt-contract-tests.sh,
-which mounts the overlay's python/sglang/srt/layers/moe/kt_contract.py. CPU tensors only:
-the checks are metadata-only (shape/dtype/stride/device), so what they decide on CPU is
-what they decide under CUDA-graph capture.
-
-What a wrong implementation would get wrong, and which test catches it:
-  - accepting the qualified layout is not enough: every test below first proves the
-    qualified TP2 / rank-0 / D=4 / 226-of-384 / top_k=6 configuration passes, then
-    flips ONE value across the boundary and requires a KTContractError naming it.
-  - off-by-one on the deferral bound: D == top_k protects zero experts and must be
-    refused while D == top_k - 1 is legal -> test_deferral_bound.
-  - checking rank 0 only: a wrapper on rank 1, or none on rank 0, both must fail
-    -> test_wrapper_exactly_on_rank0.
-  - dtype tolerance: kt's pinned input is bf16 and copy_ would cast fp16 silently
-    -> test_hidden_must_be_bf16; float ids or integer weights -> test_topk_dtypes.
-  - a transposed-then-viewed hidden tensor is the same shape but strided
-    -> test_non_contiguous_refused.
-"""
+"""Deterministic, GPU-free tests for the SGLang -> kt-kernel boundary contract (T3.16d)."""
 from __future__ import annotations
 
 import sys
@@ -77,9 +58,6 @@ def boundary(x, ids, w):
     return lambda: check_moe_boundary(x, ids, w, hidden_size=HIDDEN, top_k=TOP_K, layer_idx=7)
 
 
-# ---- topology -------------------------------------------------------------
-
-
 def test_qualified_topology_passes_on_both_ranks() -> None:
     topo()()
     topo(tp_rank=1, moe_tp_rank=1, has_kt_wrapper=False)()
@@ -111,16 +89,12 @@ def test_all_gpu_layer_must_not_build_hybrid() -> None:
 
 
 def test_b2_knobs_are_gone() -> None:
-    # T3.16j: the B2 direct-UVA path was removed; the contract must not accept its knobs.
     import inspect
 
     from sglang.srt.layers.moe.kt_contract import check_moe_topology
 
     params = inspect.signature(check_moe_topology).parameters
     assert "b2_experts" not in params and "has_streamer" not in params, sorted(params)
-
-
-# ---- boundary -------------------------------------------------------------
 
 
 def test_qualified_tensors_pass_at_every_captured_width() -> None:
@@ -157,7 +131,7 @@ def test_hidden_must_be_bf16() -> None:
 
 
 def test_non_contiguous_refused() -> None:
-    x, ids, w = tensors(HIDDEN)  # square so the transpose keeps the shape
+    x, ids, w = tensors(HIDDEN)
     strided = x.t()
     assert tuple(strided.shape) == (HIDDEN, HIDDEN) and not strided.is_contiguous()
     expect_error(boundary(strided, torch.zeros((HIDDEN, TOP_K), dtype=torch.int32), torch.zeros((HIDDEN, TOP_K))), "hidden_states is not contiguous")

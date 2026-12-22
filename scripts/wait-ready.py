@@ -1,39 +1,5 @@
 #!/usr/bin/env python3
-"""Block until the server answers /v1/models and one tiny completion, or time out.
-
-Weight load for the 475 GiB checkpoint takes many minutes; default timeout is
-one hour. Exit 0 when ready, 1 on timeout.
-
-``--strict`` (E72f) waits for the configured model and includes shard cleanup and
-one verified prime in the readiness deadline. Only the initial probe is retried,
-and only while the launch container is running. Neither step may be skipped.
-
-``--url`` / ``--container`` default to the serve this environment names (``serve_config.py endpoint``:
-port 8000 / dsv41-kt for the hybrid; before 2026-10-11 the defaults mixed the legacy port 8010
-with the hybrid container and matched no deployment, T3.43a / R3). The legacy serve.sh chain
-passes both explicitly (README).
-
-After ready, scans the container log (``--container``; "" to skip)
-for the KV-pool sizer's silent cap: when MAX_TOTAL_TOKENS exceeds what the static
-budget holds, SGLang logs "max_total_tokens=N is larger than the profiled value M"
-once at startup and then returns HTTP 400 for inputs over M. Found on the 512K
-ladder rung (2026-10-08); printed as a WARNING, exit code unchanged.
-
-Also after ready (T3.10, 2026-10-11): ``posix_fadvise(DONTNEED)`` on every checkpoint shard
-except the two Engram shards. Weight load leaves ~73 GiB of shard pages in the page cache that
-nothing reads again (the weights are on the GPUs and in the kt CPU-expert shm), and on a 246 GiB
-host they pin the Engram tables' page cache - the row cache of the E18 ``file`` layout - to about
-10 GiB (`evidence/t310/warmth/`). Dropping them is a no-root advisory call on clean pages; the
-Engram shards then grow to the ~85 GiB the kt experts leave. ``--keep-shard-cache`` skips it.
-
-Then primes the server (T3.47 / E40, 2026-10-11): one synthetic prompt of a full prefill chunk plus
-an odd tail, so the first *user* request does not pay what the server's own warmup (a 256-token
-prompt) never reaches - the first chunk-sized prefill compiles `_hc_mix_reduce_sinkhorn_kernel`
-(14 s), builds the CPU-tier MoE runner and device-loads a dozen Triton kernels: 25 s on a 16K
-prompt instead of 5-7 s (`evidence/t310/default-wait-ready/warmth.txt`). With the launcher's
-KERNEL_CACHE_DIR mount the compile is cached across serves and the prime costs a few seconds;
-without it the prime pays the 20 s so the user does not. ``--no-prime`` skips it.
-"""
+"""Block until the server answers /v1/models and one tiny completion, or time out."""
 from __future__ import annotations
 
 import argparse
@@ -188,7 +154,6 @@ def main() -> int:
 
     deadline = time.monotonic() + args.timeout
     if args.strict:
-        # urllib's socket timeout resets on each read. Bound even a trickling stream.
         previous = signal.signal(signal.SIGALRM, expire)
     try:
         if args.strict:
@@ -240,7 +205,6 @@ def wait(args: argparse.Namespace, cfg: dict, deadline: float) -> int:
         print(f"timeout after {args.timeout:g}s; last error: {last}", file=sys.stderr)
         return 1
 
-    # Keep these one-shot steps outside the retry loop, even if the prime fails.
     remaining(deadline)
     ready = f"ready: model={model} ttft={r.ttft_s:.2f}s reply={r.text.strip()!r}"
     if args.recipe == "tp3":
