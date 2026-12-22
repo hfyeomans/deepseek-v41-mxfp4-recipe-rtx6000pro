@@ -65,7 +65,9 @@ def stage(root: Path, core: Path, flare: Path, trust: Path, seccomp: Path, image
         pins = {name: hashlib.sha256((dest / name).read_bytes()).hexdigest() for name in PINS}
         receipt = dict(image=image, core_id=meta["core"]["core_id"], sha256=pins, companions=files,
                        mtp="adaptive" if meta["speculation"]["widths"] else "off")
-        (dest / "install.json").write_text(json.dumps(receipt, indent=2) + "\n")
+        path = dest / "install.json"
+        path.touch(mode=0o600)
+        path.write_text(json.dumps(receipt, indent=2) + "\n")
         dest.rename(root)
 
 
@@ -75,6 +77,10 @@ def installation(root: Path, *, mtp: str = "off", preview: bool = False) -> dict
         if preview:
             return {"image": "<TP3 image not installed>"}
         raise ValueError(f"missing {path}; install the signed export with scripts/tp3.py first")
+    for entry in (root, path):
+        info = entry.lstat()
+        if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+            raise ValueError(f"{entry} must be owned by you and not writable by group or others")
     record = json.loads(path.read_text())
     if record.get("mtp", "off") != mtp:
         raise ValueError(f"{root} does not match TP3_MTP={mtp}. Select the matching TP3_DIR.")

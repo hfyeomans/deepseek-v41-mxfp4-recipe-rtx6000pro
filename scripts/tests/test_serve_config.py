@@ -187,7 +187,8 @@ def test_explicit_recipe_preview() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         key = Path(tmp) / "key file"
         key.write_text("keep-this-key-out-of-docker\n")
-        env = dict(HOME=tmp, API_KEY_FILE=str(key), PORT="8721", SERVED_MODEL_NAME="local")
+        key.chmod(0o600)
+        env = dict(HOME=tmp, API_KEY_FILE="~/key file", PORT="8721", SERVED_MODEL_NAME="local")
         old = launcher(["--print"], **env)
         for recipe, engine, ids in [("tp2", "sglang", "0,1"), ("tp3", "hyperflare", "0,1,2")]:
             result = launcher([recipe, "--wait", "--print"], **env)
@@ -285,6 +286,12 @@ def test_tp3_install_requires_the_signed_resident_target_and_unchanged_files() -
         tp3.stage(target, src, root / "flare", root / "approved.toml", root / "seccomp.json", "sha256:" + "b" * 64, meta)
         assert (target / "model/weights/layer.safetensors").samefile(data)
         assert tp3.installation(target)["core_id"] == "a" * 64
+        for path, private, unsafe in [(target, 0o700, 0o777), (target / "install.json", 0o600, 0o664)]:
+            assert path.stat().st_mode & 0o777 == private
+            path.chmod(unsafe)
+            bad = launcher(["tp3", "--print"], HOME=tmp)
+            assert bad.returncode == 2 and str(path) in bad.stderr, bad
+            path.chmod(private)
         for path in ("flare", "model/weights/layer.safetensors"):
             file = target / path
             file.rename(file.with_suffix(".old"))
@@ -415,6 +422,8 @@ def test_bind_and_key() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         one = Path(tmp, "one"); one.write_text("sk-test-token\n")
         two = Path(tmp, "two"); two.write_text("sk-a\nsk-b\n")
+        one.chmod(0o600)
+        two.chmod(0o600)
         for path, msg in ((tmp, "not a regular file"), (str(two), "expected exactly one non-empty line, found 2"),
                           (str(Path(tmp, "missing")), "not a regular file")):
             p = launcher([], DRY_RUN="1", API_KEY_FILE=path)
@@ -429,6 +438,19 @@ def test_bind_and_key() -> None:
         assert old.returncode == 2 and "0068" in old.stderr and "0069" in old.stderr, old.stderr
         assert "sk-test-token" not in old.stdout + old.stderr
         assert launcher(["tp2", "--print"], OVERLAY_DIR=tmp).returncode == 0
+
+
+def test_launchers_refuse_shared_key_files() -> None:
+    with tempfile.TemporaryDirectory() as home:
+        key = Path(home) / "key"
+        key.write_text("private-test-value\n")
+        for mode in (0o640, 0o604):
+            key.chmod(mode)
+            for recipe in ("tp2", "tp3"):
+                result = launcher([recipe, "--print"], HOME=home, API_KEY_FILE=str(key))
+                assert result.returncode == 2 and "0600" in result.stderr, result
+                assert "private-test-value" not in result.stdout + result.stderr
+                assert key.stat().st_mode & 0o777 == mode
 
 
 def test_literal_keys_never_reach_launch_output_or_manifests() -> None:

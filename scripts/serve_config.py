@@ -702,10 +702,15 @@ def check_experiments(r: dict[str, str]) -> None:
 
 def check_api_key(r: dict[str, str]) -> None:
     if r["API_KEY_FILE"]:
+        path = os.path.realpath(os.path.expanduser(r["API_KEY_FILE"]))
         try:
-            read_api_key(r["API_KEY_FILE"])
+            read_api_key(path)
+            info = os.stat(path)
+            if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+                raise ValueError("use a private key file owned by the launching user (chmod 0600)")
         except (OSError, ValueError) as e:
             raise ConfigError(f"API_KEY_FILE={r['API_KEY_FILE']}: {e} (T3.43a / R4)") from None
+        r["API_KEY_FILE"] = path
 
 
 def guards(r: dict[str, str]) -> None:

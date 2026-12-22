@@ -27,7 +27,23 @@ scripts/stop.sh
 scripts/serve-hybrid.sh tp2 --wait
 ```
 
-For authenticated launches, export `API_KEY_FILE` pointing at the same single-line bearer file for the server and clients. **Upgrade TP2 to [overlay 0069](../patches/sglang/README.md#apply) and rotate any key used with older builds.** Older SGLang startup logs could contain the key even when mounted from a file. The [switch test](../evidence/e71/README.md#switching-recipes) checks that both engines reject requests without it and keep it out of their logs.
+### Authentication and trust
+
+Loopback is reachable by other local users. TP2 listens on `0.0.0.0:30000` inside Docker. `BIND_ADDRESS` controls the published port, not access from peers on the bridge. Use a key on shared hosts. Keep remote traffic behind HTTPS.
+
+```bash
+unset API_KEY
+export API_KEY_FILE="$HOME/.config/dsv41/api-key"
+mkdir -p "$(dirname "$API_KEY_FILE")"
+(umask 077; set -C; openssl rand -hex 32 > "$API_KEY_FILE")  # first use only
+```
+
+Both launchers mount the file read-only. The launching user must own it, with no group or other access (`chmod 0600`). Keep one token on one line. Clients send it to the URL you specify. A nonempty `API_KEY` overrides the file **for clients only**. Use [overlay 0069](../patches/sglang/README.md#apply) and rotate keys used with older TP2 builds: startup logs could expose them. The [switch test](../evidence/e71/README.md#switching-recipes) checks log hygiene and unauthenticated rejection.
+
+| Recipe | What you must trust |
+|---|---|
+| TP2 | Local image, overlay, checkpoint code and writable kernel cache. The container runs as root with host IPC, default capabilities, `label=disable` and `--trust-remote-code`. |
+| TP3 | Local `flare`, runtime image, publisher approvals and seccomp policy. The installer records your inputs, not a repository allowlist. Keep the install and its parents under your control. The launcher checks ownership and rejects group or other write access to `TP3_DIR` and `install.json`. |
 
 ### Install a local TP3 export once
 

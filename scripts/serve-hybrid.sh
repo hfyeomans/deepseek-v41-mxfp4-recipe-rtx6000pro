@@ -39,7 +39,7 @@ if [[ "$DRY_RUN" == 1 ]]; then exit 0; fi
 
 api_key_mount=()
 if [[ -n "$API_KEY_FILE" ]]; then
-  api_key_mount=(-v "$(realpath -- "$API_KEY_FILE"):/run/secrets/api-key:ro")
+  api_key_mount=(-v "$API_KEY_FILE:/run/secrets/api-key:ro")
 fi
 
 tp2_command() {

@@ -12,10 +12,8 @@
 #   sudo systemctl edit dsv41-flash
 #     [Service]
 #     Environment=CONTEXT_LENGTH=1048576 MAX_RUNNING_REQUESTS=1 MEM_FRACTION_STATIC=0.962
-#     Environment=API_KEY_FILE=/etc/dsv41/api-key BIND_ADDRESS=0.0.0.0
-# wait-ready.py and stop.sh resolve the same environment (serve_config.py endpoint), so the probe
-# and the stop always address the container this unit started. Before 2026-10-11 this unit drove
-# the unqualified legacy serve.sh with a hard-coded probe URL (T3.43a / R2 / R3).
+#     Environment=API_KEY_FILE=/etc/dsv41/api-key
+# The key file must belong to @USER@ with mode 0600. See docs/CONFIG.md#authentication-and-trust.
 [Unit]
 Description=DeepSeek-V4.1-Flash 2-GPU hybrid (SGLang overlay + kt-kernel), see README
 After=docker.service nvidia-persistenced.service

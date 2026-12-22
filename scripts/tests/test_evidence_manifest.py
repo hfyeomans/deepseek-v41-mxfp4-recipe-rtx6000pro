@@ -78,9 +78,10 @@ def test_tp3_manifest_identifies_the_export_not_the_sglang_checkout():
         cfg = em.serve_config.resolve(env, recipe="tp3")
         assert cfg["TP3_DIR"].startswith(home + "/")
         root = pathlib.Path(cfg["TP3_DIR"])
-        root.mkdir(parents=True)
+        root.mkdir(mode=0o700, parents=True)
         pins = dict(core_id="d" * 64, image="sha256:" + "1" * 64, sha256={"flare": "b" * 64})
         (root / "install.json").write_text(json.dumps(pins))
+        (root / "install.json").chmod(0o600)
         m = em.finalize(em.collect(env, container="dsv41-kt", recipe="tp3", collectors=fake_collectors(gpu_state=lambda: cards)))
         assert em.verify(m) and m["errors"] == []
         assert [g["index"] for g in m["gpus"]] == [0, 1, 2]
@@ -94,8 +95,9 @@ def test_tp3_manifest_identifies_the_export_not_the_sglang_checkout():
         assert home not in json.dumps(m)
         assert m["config"]["TP3_MTP"] == "off"
         other = root.with_name("tp3-adaptive")
-        other.mkdir()
+        other.mkdir(mode=0o700)
         (other / "install.json").write_text(json.dumps({**pins, "mtp": "adaptive", "core_id": "e" * 64}))
+        (other / "install.json").chmod(0o600)
         draft = em.collect({**env, "TP3_MTP": "adaptive"}, recipe="tp3", collectors=fake_collectors())
         assert draft["hyperflare"]["core_id"] == "e" * 64 and draft["config"]["TP3_MTP"] == "adaptive"
         assert "drafts=adaptive" in draft["resolved_line"]
