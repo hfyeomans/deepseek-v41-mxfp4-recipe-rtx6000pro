@@ -38,7 +38,6 @@ import mmap
 import os
 import statistics
 import threading
-import struct
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -46,9 +45,8 @@ from pathlib import Path
 import numpy as np
 import torch
 
-FP8_BLOCK = 32
-DIM = 256
-SCALE_COLS = DIM // FP8_BLOCK
+from bench_engram import DIM, SCALE_COLS, MappedTable, locate
+
 PAGE = mmap.PAGESIZE
 NR_process_madvise = 440  # x86_64
 NR_pidfd_open = 434
@@ -62,38 +60,9 @@ class iovec(ctypes.Structure):
     _fields_ = [("iov_base", ctypes.c_void_p), ("iov_len", ctypes.c_size_t)]
 
 
-def locate(snapshot: Path, layer: int) -> dict:
-    idx = json.load((snapshot / "model.safetensors.index.json").open())["weight_map"]
-    w_name = f"layers.{layer}.engram.embed.weight"
-    s_name = f"layers.{layer}.engram.embed.scale"
-    shard = snapshot / idx[w_name]
-    assert idx[s_name] == idx[w_name]
-    with shard.open("rb") as fh:
-        n = struct.unpack("<Q", fh.read(8))[0]
-        header = json.loads(fh.read(n))
-    base = 8 + n
-    w, s = header[w_name], header[s_name]
-    assert w["dtype"] == "F8_E4M3" and s["dtype"] == "F8_E8M0"
-    return {
-        "shard": shard,
-        "rows": w["shape"][0],
-        "w_off": base + w["data_offsets"][0],
-        "w_len": w["data_offsets"][1] - w["data_offsets"][0],
-        "s_off": base + s["data_offsets"][0],
-        "s_len": s["data_offsets"][1] - s["data_offsets"][0],
-    }
-
-
-class FileTable:
+class FileTable(MappedTable):
     def __init__(self, loc: dict):
-        self.loc = loc
-        self.fd = os.open(loc["shard"], os.O_RDONLY)
-        self.mm = mmap.mmap(self.fd, 0, flags=mmap.MAP_SHARED, prot=mmap.PROT_READ)
-        self.mm.madvise(mmap.MADV_RANDOM)
-        raw = torch.frombuffer(self.mm, dtype=torch.uint8)
-        self.base_addr = raw.data_ptr()
-        self.weight = raw[loc["w_off"] : loc["w_off"] + loc["w_len"]].view(torch.float8_e4m3fn).view(loc["rows"], DIM)
-        self.scale = raw[loc["s_off"] : loc["s_off"] + loc["s_len"]].view(torch.float8_e8m0fnu).view(loc["rows"], SCALE_COLS)
+        super().__init__(loc, DIM)
         self.pidfd = _libc.syscall(NR_pidfd_open, os.getpid(), 0)
         if self.pidfd < 0:
             raise OSError(ctypes.get_errno(), "pidfd_open")
@@ -170,7 +139,7 @@ class FileTable:
             torch.index_select(self.weight, 0, ids, out=w)
             torch.index_select(self.scale, 0, ids, out=s)
             return w, s
-        return self.weight.index_select(0, ids), self.scale.index_select(0, ids)
+        return self.gather_torch(ids)
 
 
 def timed(tbl: FileTable, issue, pages: np.ndarray, ids: torch.Tensor) -> tuple[float, float]:

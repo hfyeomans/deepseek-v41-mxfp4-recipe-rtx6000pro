@@ -33,70 +33,25 @@ import argparse
 import json
 import mmap
 import os
-import struct
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import torch
 
-FP8_BLOCK = 32
-DIM = 256
-ROW_BYTES = DIM + DIM // FP8_BLOCK  # 264
+from bench_engram import DIM, FP8_BLOCK, SCALE_COLS, MappedTable, locate
+
+ROW_BYTES = DIM + SCALE_COLS
 
 
-def read_header(path: Path) -> tuple[dict, int]:
-    with path.open("rb") as fh:
-        n = struct.unpack("<Q", fh.read(8))[0]
-        header = json.loads(fh.read(n))
-    return header, 8 + n
-
-
-def locate(snapshot: Path, layer: int) -> dict:
-    idx = json.load((snapshot / "model.safetensors.index.json").open())["weight_map"]
-    w_name = f"layers.{layer}.engram.embed.weight"
-    s_name = f"layers.{layer}.engram.embed.scale"
-    shard = snapshot / idx[w_name]
-    assert idx[s_name] == idx[w_name], "weight and scale must share a shard"
-    header, base = read_header(shard)
-    w, s = header[w_name], header[s_name]
-    assert w["dtype"] == "F8_E4M3" and s["dtype"] == "F8_E8M0", (w["dtype"], s["dtype"])
-    return {
-        "shard": shard,
-        "rows": w["shape"][0],
-        "dim": w["shape"][1],
-        "w_off": base + w["data_offsets"][0],
-        "w_len": w["data_offsets"][1] - w["data_offsets"][0],
-        "s_off": base + s["data_offsets"][0],
-        "s_len": s["data_offsets"][1] - s["data_offsets"][0],
-    }
-
-
-class FileTable:
-    """The `file` layout: read-only MAP_SHARED mmap of the shard, two views."""
-
+class FileTable(MappedTable):
     def __init__(self, loc: dict):
-        self.loc = loc
-        self.fd = os.open(loc["shard"], os.O_RDONLY)
-        self.mm = mmap.mmap(self.fd, 0, flags=mmap.MAP_SHARED, prot=mmap.PROT_READ)
-        # MADV_RANDOM: a 48-row lookup must not drag readahead windows in.
-        self.mm.madvise(mmap.MADV_RANDOM)
-        raw = torch.frombuffer(self.mm, dtype=torch.uint8)
-        self.weight = raw[loc["w_off"] : loc["w_off"] + loc["w_len"]].view(
-            torch.float8_e4m3fn
-        ).view(loc["rows"], loc["dim"])
-        self.scale = raw[loc["s_off"] : loc["s_off"] + loc["s_len"]].view(
-            torch.float8_e8m0fnu
-        ).view(loc["rows"], loc["dim"] // FP8_BLOCK)
-
-    # --- gather strategies -------------------------------------------------
-    def gather_torch(self, ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        return self.weight.index_select(0, ids), self.scale.index_select(0, ids)
+        super().__init__(loc, loc["dim"])
 
     def gather_preadv(self, ids: torch.Tensor, threads: int) -> tuple[torch.Tensor, torch.Tensor]:
         n = ids.numel()
         w_out = torch.empty(n, DIM, dtype=torch.uint8)
-        s_out = torch.empty(n, DIM // FP8_BLOCK, dtype=torch.uint8)
+        s_out = torch.empty(n, SCALE_COLS, dtype=torch.uint8)
         w_np, s_np = w_out.numpy(), s_out.numpy()
         idl = ids.tolist()
         w_off, s_off = self.loc["w_off"], self.loc["s_off"]
@@ -105,7 +60,7 @@ class FileTable:
             for j in range(lo, hi):
                 r = idl[j]
                 os.preadv(self.fd, [memoryview(w_np[j])], w_off + r * DIM)
-                os.preadv(self.fd, [memoryview(s_np[j])], s_off + r * (DIM // FP8_BLOCK))
+                os.preadv(self.fd, [memoryview(s_np[j])], s_off + r * SCALE_COLS)
 
         step = (n + threads - 1) // threads
         with ThreadPoolExecutor(threads) as ex:
@@ -127,9 +82,9 @@ class FileTable:
                 a0 = w_off + r * DIM
                 a = a0 // page * page
                 self.mm.madvise(mmap.MADV_WILLNEED, a, (a0 + DIM - 1) // page * page - a + page)
-                b0 = s_off + r * (DIM // FP8_BLOCK)
+                b0 = s_off + r * SCALE_COLS
                 b = b0 // page * page
-                self.mm.madvise(mmap.MADV_WILLNEED, b, (b0 + DIM // FP8_BLOCK - 1) // page * page - b + page)
+                self.mm.madvise(mmap.MADV_WILLNEED, b, (b0 + SCALE_COLS - 1) // page * page - b + page)
 
         n = len(idl)
         step = (n + threads - 1) // threads

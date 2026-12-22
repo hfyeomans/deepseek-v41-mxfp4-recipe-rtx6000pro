@@ -35,7 +35,6 @@ from __future__ import annotations
 import argparse
 import json
 import random
-import struct
 import sys
 import time
 from pathlib import Path
@@ -44,6 +43,7 @@ import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bench_engram import read_header
 from bench_prompts import DISTINCT_FIXTURES, FIXTURE, build_needle_prompt, prefill_prompt, stress_prompt
 
 PAGE = 4096
@@ -131,10 +131,7 @@ class Hasher:
         index = json.loads((model_dir / "model.safetensors.index.json").read_text())["weight_map"]
         for lid in self.layer_ids:
             shard = index[f"layers.{lid}.engram.embed.weight"]
-            with open(model_dir / shard, "rb") as fh:
-                hn = struct.unpack("<Q", fh.read(8))[0]
-                header = json.loads(fh.read(hn))
-            base = 8 + hn
+            header, base = read_header(model_dir / shard)
             self.w_off.append(base + header[f"layers.{lid}.engram.embed.weight"]["data_offsets"][0])
             self.s_off.append(base + header[f"layers.{lid}.engram.embed.scale"]["data_offsets"][0])
             self.shards.append(shard)
