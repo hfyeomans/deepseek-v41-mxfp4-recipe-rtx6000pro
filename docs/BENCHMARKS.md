@@ -1,18 +1,14 @@
 # Benchmarks
 
-Local observations for immutable profiles on this host. Nothing here is a universal performance claim. Power condition for every GPU measurement on this machine: RTX PRO 6000 Blackwell **Max-Q at 300 W** (325 W maximum). Numbers from 600 W cards or other hosts are cited as references, never mixed into these tables.
+[TP2 default](#flash-1214-on-two-gpus) · [TP2 contexts](#qualified-contexts) · [TP3 comparison](#flash-1214-on-three-gpus) · [Method](#standard-method-unless-noted) · [December trials](#december-trials) · [Earlier measurements](#earlier-measurements)
 
-## Standard method unless noted
+These results apply to this host. Both Flash-1214 recipes use RTX PRO 6000 Blackwell Max-Q cards at **300 W each**. Earlier runs used caps from 250 to 325 W. Other hosts and 600 W cards are references only.
 
-- Decode: [`scripts/bench-decode.py`](../scripts/bench-decode.py). Fixed code-review fixtures, temperature 0.2, fixed seed, thinking off, forced output length (`min_tokens` = `max_tokens`, `ignore_eos`). The script's own defaults are 256 tokens, 2 warmups, 5 runs; the headline table and `release-smoke.sh` run 512 tokens, 1 warmup, 6 runs at C1 and 3 at C4, and the generated caption reads those counts from the stamped JSONs (R28: until 2026-10-11 this bullet and the caption said 5 runs / 2 warmups / 256 tokens for numbers measured at 6+3 / 1 / 512). Each sequence is timed from its own first streamed token to its last; aggregate = sum of per-sequence rates; TTFT excluded and reported separately. `wall tok/s` = total completion tokens ÷ batch wall time (TTFT included) — the honest aggregate when the server queues requests. Speculative acceptance = Prometheus counter delta per run. **Every concurrency figure (C2+) is measured with `--distinct-prompts`** (standing since E26 Part B, 2026-09-23; made explicit 2026-10-08 after T3.32 — TensorFold issue #479 found same-prompt concurrency overstated MoE expert batching 2–3×). `--same-prompt` is used only for the C2–C4 consistency gate and is labelled wherever its tok/s is shown (E23 R3 "full expert reuse").
-- Power: `nvidia-smi --query-gpu=power.draw,clocks.current.sm,… -lms 500` sampled alongside a benchmark, summarised by [`scripts/summarize-power.py`](../scripts/summarize-power.py) as the busy-median (utilization > 50 %). [`scripts/bench-power-sweep.sh`](../scripts/bench-power-sweep.sh) repeats C1 decode and 32K prefill per power cap (root required).
-- Prefill: [`scripts/bench-prefill.py`](../scripts/bench-prefill.py). Unique seeded prompts per run (prefix cache cannot hit), one output token, 3 runs. Effective prefill = server `prompt_tokens` ÷ client TTFT; TTFT includes tokenization and the one-token handoff. Since T3.19f a prefill number used as a comparator is reported as a **cold / warm pair**: `--warm-pass` repeats every size with fresh seeds (seed+500 — the same seeds would hit the radix cache) and records the Engram shards' page-cache residency (`fincore`) before each pass; the T3.19d comparators drifted 1,471–1,504 vs 1,820 tok/s at 16K on unrecorded cache state.
-- Functional: [`scripts/verify.py`](../scripts/verify.py). Alias and context ceiling (`/v1/models` must report `max_model_len`; a missing value fails since T3.43b), `17*19=323` with thinking off, thinking toggle, tool call, N-needle exact retrieval with `finish_reason=stop` required. The needle prompt targets 97.5 % of `--context` and the check fails unless the server's `prompt_tokens` is ≥ 95 % of it; needle rows recorded before 2026-10-11 reached only ~84.5 % of their stated context (55,206 / 65,536, 221,756 / 262,144, 887,387 / 1,048,576 — the filler assumed 1.3 tokens per word, the tokenizer gives 1.10) and are labelled by their `prompt_tokens`, not by the flag.
-- Stamped launcher reports in `evidence/` carry `evidence.manifest_hash` and sit beside the `manifest.json` of the serve that produced them (T3.19f, 2026-10-08). `ci.sh` checks the stamp and scans for identifiers. The direct [Hyperflare runs](../evidence/e71/qualified-checks.jsonl) identify their core, executable and settings separately.
+**C1, C2 and C4** mean one, two and four concurrent clients. **Wall tok/s** counts all output tokens over the whole batch, including queues and time to first token (TTFT). Summed decode rates exclude each client's TTFT. Use wall rates to compare throughput.
 
 ## Flash-1214 on three GPUs
 
-The [target-only TP3 build](../evidence/e71/README.md) uses hybrid Engram, four slots and no drafts. These two runs use the same benchmark settings as the [TP2 freeze](../evidence/e72/README.md#tp2-freeze). The ratios compare complete recipes, not the benefit of one more card alone.
+The [target-only TP3 build](../evidence/e71/README.md) keeps all 15,360 routed experts on GPU, one Engram table in RAM and one on NVMe. It uses four slots and no drafts. The [matched run](../evidence/e71/qualified-matched.jsonl) and [TP2 freeze](../evidence/e72/README.md#tp2-freeze) used short code prompts, 512 forced output tokens per client at temperature 0.2, and fresh prefill at zero. The ratios compare complete recipes, not the effect of one more GPU alone.
 
 | Metric | TP2 | TP3 | TP3 / TP2 |
 |---|---:|---:|---:|
@@ -24,7 +20,9 @@ The [target-only TP3 build](../evidence/e71/README.md) uses hybrid Engram, four 
 | Fresh 16K TTFT | 3.567 s | 0.670 s | 0.19× |
 | Fresh 32K TTFT | 6.956 s | 1.268 s | 0.18× |
 
-[TP3 at zero temperature](../evidence/e71/README.md#repeat-the-same-work-before-comparing-different-histories) passed 160/164 HumanEval, 151/164 strict HumanEval+ and 1,277/1,319 GSM8K twice. A cached conversation can take a different arithmetic path than a fresh prompt. The quality checks distinguish that from changing a verdict when replaying the same work.
+In a [separate capacity test](../evidence/e71/README.md#four-slots-served-the-full-load), four clients each sent 261,120 tokens and generated 1,024. All four streamed together for 10.25 / 10.34 s. The last client waited 40.45 / 40.35 s for text.
+
+[At zero temperature](../evidence/e71/README.md#repeat-the-same-work-before-comparing-different-histories) TP3 passed 160/164 HumanEval, 151/164 strict HumanEval+ and 1,277/1,319 GSM8K twice. Replaying the same work tests repeatability. Generating a history and prefilling the same tokens can take different arithmetic paths.
 
 ### Reasoning and the answer share the output limit
 
@@ -42,81 +40,7 @@ On [four coding tasks](../evidence/e65/README.md) run once solo and once concurr
 | Median coding TTFT, ms | 115 / 115 | 115 / 115 | 319 / 208 |
 | HumanEval / strict HumanEval+, each out of 328 | 317 / 302 | 316 / 301 | 320 / 303 |
 
-The predictor accepts temperatures 0.2–1. It verified about 2.5 drafts per request round solo, but only 0.06–0.07 with four fixed streams. In the coding queue, clients replaced completed programs immediately. The model accepted about 90% of proposals there. The [paired grades](../evidence/e64/strict.jsonl) show no clear accuracy gain.
-
-### Earlier TP3 builds and ablations
-
-**[E64: keep 3,840 for shared service](../evidence/e64/prefill.md).** At 7,680, solo 64K–128K prefill rose 8.2–9.0%. A 64K request joining three streams let the group finish 168 ms sooner on average but delayed all 18 active requests. Offering both graph sizes did not protect them.
-
-**[E64: four coding agents](../evidence/e64/coding.md).** The initial 5.94% / 6.67% gain in correct programs/hour at 7,680 depended on one program. With 96 different targets, both settings passed the same 92 and the gain fell to 2.95% / 2.73%. [Aligned 3,840](../evidence/e64/alignment.md) cut the first interruption by 470 ms but increased the median early gap on four 16K streams.
-
-**[E64: prompt packing stays off](../evidence/e64/packed.md).** With drafts off, packing reduced the time until all four clients saw text from 250 / 255 to 143 / 143 ms for simultaneous 128-token prompts after warmup. At 129 tokens it lost all 14 pairs. It also delayed the first burst after startup by 26–27%.
-
-**[E69, December 20: two Hyperflare starts without drafts](../evidence/e69/README.md#tp3-baseline-without-drafts).** All 15,360 routed experts occupied GPU memory. Engram used NVMe and a shared 32 GiB RAM cache. Each run served four simultaneous 262,144-token requests with host KV disabled. This required [extra GPU cache space for snapshots](../evidence/e69/README.md#four-full-contexts-need-more-than-four-windows-of-cache).
-
-| Test | First start | Restart |
-|---|---:|---:|
-| C1 / C2 / C4 wall tok/s | 161.97 / 265.01 / 394.19 | 162.28 / 264.91 / 394.40 |
-| 16K input tok/s · TTFT | 23,131 · 0.694 s | 23,146 · 0.694 s |
-| 32K input tok/s · TTFT | 25,617 · 1.250 s | 25,650 · 1.249 s |
-| 64K input tok/s · TTFT | 26,548 · 2.406 s | 26,670 · 2.395 s |
-| 128K input tok/s · TTFT | 26,876 · 4.748 s | 26,927 · 4.739 s |
-
-Decode used short code prompts and 512 output tokens per client. Prefill used fresh prompts after stress. The full-window test measured overlap separately. Unlike [qualified TP2](#flash-1214-on-two-gpus), this core used temperature 1. It changed requests for 0 and 0.2 to 1 and [missed the score threshold on one start](../evidence/e69/README.md#sampling-and-scores-still-need-work). Keep these numbers separate from the qualified table.
-
-**[E69a.1, four coding clients](../evidence/e69/README.md#e69a1-four-coding-clients-at-temperature-1).** At temperature 1 on both engines, each recipe passed 158/164 HumanEval tasks in both orders. TP3 took 82.32 / 80.22 s to generate all answers versus 292.48 / 302.78 s for TP2. Median first tokens took 85 / 85 ms versus 478 / 494 ms. No TP3 coding stream paused for over 500 ms, compared with 55 / 65 affected requests on TP2. Different tasks failed and [TP3 scores still varied](../evidence/e69/README.md#fixed-input-scores-still-vary). TP2 remains the default.
-
-**[E69a, score stability](../evidence/e69/README.md#fixed-order-expert-sums-stabilize-short-prompts-only).** A separate export honored temperatures 0.2–1.0. Adding expert outputs in a fixed order made the 128-token test repeat exactly, but longer texts still diverged after position 512. Both variants streamed four full windows. In one pair, fixed order used 1,174 MiB more per card and delivered 393.85 vs 405.86 wall tok/s at C4. Keep ordinary sums. The [experimental HTTP build](../evidence/e69/admission.jsonl) rejected unsupported values before scheduling. Neither build can decode greedily.
-
-**[E69a, attention ties](../evidence/e69/README.md#the-tie-fix-stopped-working-by-520-input-tokens).** With fixed sums, breaking ties by position eliminated rank disagreements on the 515-token probe (8/10 → 0/10). Exact prefix pairs on matching graphs rose from 76/212 to 97/212. Only 1/20 pairs matched at 520 tokens and none of 48 full-document pairs did. This tests repeatability. It does not show worse answers.
-
-**[E69, chunk size](../evidence/e69/README.md#larger-chunks-help-long-prompts-but-delay-four-16k-clients).** In both orders, 7,680 improved 64K–128K prefill by about 8%. But the last of four 16K clients got its first token in 2.77 s instead of 2.54 s. At four full windows the largest gap between updates grew from 185 to 315 ms. All four starts passed capacity. Keep 3,840 for the mixed workload.
-
-**[E70, DSpark on one export](../evidence/e70/README.md#adaptive-verification-protected-four-streams-by-backing-off).** At temperature 1 with 3,840-token chunks, adaptive MTP-5 reached 222–236 tok/s solo and 403–405 at C4, versus 162 and 395 with drafts off. Fresh 16K / 32K prefill held at 23.1K / 25.7K input tok/s and 0.70 / 1.24–1.25 s TTFT. Fixed verification fell to 323–328 tok/s at C4. All six starts passed exact 262K × 4.
-
-On [four workers replacing finished programs](../evidence/e70/README.md#adaptive-finished-more-programs-but-delayed-their-first-tokens), adaptive raised correct programs/hour from 6,359 / 6,542 to 8,017 / 8,372. Both modes passed 317/328 across two seeds. Median first-token wait rose from 119 ms to 335 / 341 ms and the worst update gap reached 421 / 314 ms. Keep drafts off for the mixed workload. Revisit adaptive for throughput.
-
-**[E70, Engram placement](../evidence/e70/README.md#one-resident-table-hid-nearly-all-the-wait).** With drafts off on the same predictor export, one table in RAM and one on NVMe cut fresh 16K / 32K TTFT from 0.700 / 1.233–1.237 s to **0.622–0.623 / 1.154–1.156 s**. Input rates reached 25.8K / 27.7K tok/s. Four 16K clients all started in 2.44 s instead of 2.62 s. C4 decode stayed at 393–394 wall tok/s. Hybrid added eight seconds to startup and 80 GiB to the working set. All eight starts passed 262K × 4. Score variation still blocks qualification.
-
-**[E72, TP3 startup](../evidence/e72/tp3.md).** With hybrid Engram and no predictor weights, 16 verification workers cut launch to first correct answer from 107.69 to 96.46 s on code and 107.63 to 96.40 s on prose. All 460.5 GiB still passed verification. A long warmup saved 34 ms on code and nothing on prose at a cost of 400–498 ms. Skip it on TP3 only.
-
-**[E71, first combined run](../evidence/e71/README.md).** With one Engram table in RAM, 16 verification workers and no drafts, C1/C2/C4 reached **162.83 / 265.61 / 394.84 wall tok/s** at temperature 1. Fresh 16K / 32K prompts reached **25,065 / 26,853 input tok/s** in **0.640 / 1.192 s**. All four full contexts streamed together for 9.22 s. Closing one stream freed a slot within 22.3 ms in both trials. This is not a qualified row: zero temperature was unavailable and the same short prompt changed its highest-ranked token before sampling.
-
-**[E71, decode versus wall time](../evidence/e71/decode.jsonl).** Excluding each client's first-token wait, summed decode reached **167.07 / 274.03 / 412.42 tok/s** on the same 512-token batches. The three GPUs used **5.02 / 3.18 / 2.21 J per output token**. Four full windows reached 417.14 summed decode tok/s but only 85.04 wall tok/s: ingesting 1,044,480 tokens kept the last client waiting 38.62 s of the 48.17 s batch.
-
-**[E71, packet versus text](../evidence/e71/README.md#the-first-packet-carries-http-headers).** On a separate start of the same build the first HTTP response packet arrived in **5.336 / 9.589 ms** at 16K / 32K on loopback. First text took **0.622 / 1.155 s**, or **25,846 / 27,700 input tok/s**. The [probe](../scripts/bench-tp3-stream.py) separates kernel receive time, the first client read, the first stream event and the first nonempty text. All 52 measured requests started with an empty event. Compare TTFT on matched traffic, not the header time or a different sweep.
-
-**[E71, two restarts](../evidence/e71/README.md#two-restarts-completed-388-requests-at-temperature-1).** The same candidate completed 388/388 requests at temperature 1. Four coding clients passed 157/164 and 161/164 HumanEval tasks, or **7,004 / 7,151 correct programs per generation hour** including failed attempts. Median coding TTFT was 84 ms both times. The longest coding gaps were 209 / 211 ms. Compared with the original TP3 runs the pass rate changed by +0.61 percentage points (paired 95% interval −0.61 to +1.83). No clear quality gain or loss.
-
-**[E69a.3, separate greedy export](../evidence/e69/README.md#one-coding-result-changed-under-the-same-settings).** At temperature 0 and seed 0, four coding clients passed **160/164 and 159/164** tasks at 355.79 / 356.56 wall tok/s with 85 ms median TTFT. The patch picked the highest score on 8,192/8,192 checks. The rankings still varied: 29 extracted programs changed, including one pass that became a failure. Both coding passes used one launch. Do not transfer the E71 capacity or throughput results to this build.
-
-**[E69a.3, same three GPUs, different kernels](../evidence/e69/README.md#short-decode-stabilized-without-changing-tp3).** Separate kernels reduced the number of changed programs from 29 to seven. Both paths passed 319/328, including one task that changed verdict. Pooled throughput fell from 356.17 to 304.01 wall tok/s and from 6,926 to 5,859 correct programs/hour (−15.4%). Keeping just the feed-forward network fused also stabilized one short prompt, but all three paths changed the first token on the same 12,288-token prompt. No speed claim for the feed-forward-only test.
-
-**[E69a.3, ordered attention](../evidence/e69/README.md#a-stable-first-token-does-not-guarantee-stable-code).** With the same prefill schedule, 216/216 prefix pairs and 48/48 document pairs repeated their scores. In ordinary greedy generation, 25/25 nonempty pairs repeated the first token and score, but only 15/25 repeated the full answer. Changing schedules also changed two of 17 first tokens before decode. These comparisons reuse requests. [Regrading 2,296 saved programs twice](../evidence/e69/README.md#random-test-inputs-did-not-explain-the-coding-failure) changed no verdicts.
-
-**[E69a.3, Engram rounding](../evidence/e69/README.md#rounding-once-did-not-stabilize-the-first-token).** The [isolated 512-row sum](../evidence/e69/README.md#one-pass-preserves-precision-without-an-fp32-buffer) took 15.06–15.15 µs versus 25.97–29.47 µs for two BF16 adds. On the server, 48 one-token requests launched no decode graphs. All 15 nonempty pairs on matching schedules repeated the top four scores, but four of 21 pairs on different schedules changed the winner. Those flips came from two prompts. Stop here. No new end-to-end speed or HumanEval claim.
-
-**[E69a.3, offline prefill](../evidence/e69/README.md#a-few-changed-cache-entries-reached-hundreds-of-queries).** Matching the arithmetic across two graph sizes cut first-layer expert-set disagreements from 267 to zero on 19,342 rows. Separately, fixed-order cache projections cut attention-output differences from 861 to zero on 3,054 query rows. The layer 2 value projection took 95.38 vs 68.51 µs at 3,072 rows. Neither test measures a served answer or total TTFT.
-
-**[E69a.3, first token offline](../evidence/e69/README.md#fixed-arithmetic-repeated-the-first-token-offline).** With identical incoming cache, fixed arithmetic reduced first-token disagreements from 2/7 to 0/7 on one document and six variants. On [seven more inputs](../evidence/e69/README.md#three-graph-sizes-agreed-on-seven-more-inputs), three graph sizes disagreed on one winner before the change and none after. Each path predicted the source token on 4/7 inputs. [Moving the chunk boundary](../evidence/e69/split.jsonl) left all 904,960 scores identical across the two fixed paths.
-
-**[E69a.3, live prefill](../evidence/e69/README.md#live-prefill-repeated-the-first-token).** In 150 requests with no decode launches, all ten previously conflicting schedules agreed on each prompt's first token. The top four scores matched on 287/287 nonempty cross-schedule pairs. Splitting a 520-token scoring request still moved 7/519 probabilities by up to 1.62 percentage points.
-
-**[E69a.3, ordered decode](../evidence/e69/README.md#ordered-decode-still-changed-the-function-signature).** All 123 requests completed. At temperature and seed zero, the sampler picked the unique highest reported score on 1,620/1,620 tokens after warmup. Ten identical solo coding requests still produced seven different 64-token continuations, including two function signatures after the same 13 tokens. This stopped the trial before timed benchmarks, HumanEval or E71 qualification.
-
-**[E69a.3, synchronized projections](../evidence/e69/README.md#short-code-repeated-while-seven-documents-still-diverged).** The next 123-request test reduced those seven continuations to one, with identical scores in all ten attempts. True greedy picked the unique maximum on **1,640/1,640** tokens. Seven of 16 document prompts still changed answer. On a matching schedule, one continuation stopped after 12 tokens and another reached the 32-token limit. This build has no timed throughput, HumanEval or full-context result.
-
-**[E69a.3, long-document decode](../evidence/e69/README.md#decode-chose-different-positions-from-the-same-cache).** Twelve matched requests had identical cache contents entering decode. Layer 2 chose different subsets of 27 equally scored positions for 25 slots. Breaking ties by logical position reduced selection mismatches from **26,613 to zero in 36,288 offline checks** at batch widths 1, 2 and 4. The saved split tie cost an extra 4.51–4.76 µs per single-row selector call. [Applying the same rule to intermediate trims](../evidence/e69/README.md#every-trim-must-use-the-same-tie-order) passed another 6,720 checks. All 36 nonempty live document pairs matched on that export.
-
-## Driver 620 control (1017, TP2)
-
-[E50, December 15](../evidence/e50/README.md) reproduced the 262K × 4 result with GPU 2 excluded. C1/C2/C4 wall throughput was **58.61 / 82.93 / 118.05 tok/s**. Fresh 16K/32K prompts took **3.77 / 7.27 s** to first token. Stress left only **96 / 101 MiB free**. Older stress logs subtracted used from total, which includes driver-reserved memory. Compare peak used to peak used, not those historical estimates to `memory.free`.
-
-Those numbers come from launch B alone. It correctly rejected missing facts in 38/40 short and 35/40 long prompts. [Launch C](../evidence/e50/README.md#launch-c-exclude-from-promotion) passed the application checks but failed host health during stress. Exclude it from the 1214 comparison.
-
-## 1214 migration trial (driver 620, TP2)
-
-[Two clean launches per checkpoint](../evidence/e52/README.md) put 1214 within 3% of 1017 on 262K × 4 wall decode and fresh-prompt TTFT. C1/C4 wall went from 58.78/118.42 to 59.26/119.45 tok/s. HumanEval went from 158 to 160 of 164 at both loads. The 64K × 4 run had roughly half the Engram residency on 1214 and slower prefill. Keep that comparison separate from the default and the generated headline.
+The predictor accepts temperatures 0.2–1. It verified about 2.5 drafts per round solo but only 0.06–0.07 with four fixed streams. When workers immediately replaced completed programs, the model accepted about 90% of proposals. The [paired grades](../evidence/e64/strict.jsonl) show no clear accuracy gain.
 
 <a id="headline--qualified-rungs-of-the-v41-flash-hybrid-generated-2026-10-10"></a>
 
@@ -124,127 +48,11 @@ Those numbers come from launch B alone. It correctly rejected missing facts in 3
 
 ## Flash-1214 on two GPUs
 
-**[TP2 freeze, December 20, 2026](../evidence/e72/README.md#tp2-freeze).** The [default profile](CONFIG.md#choose-a-tp2-profile) uses SGLang + KT, 219 GPU / 165 CPU experts per layer, drafts off and the checkpoint Engram reader. The launcher with no overrides delivered **58.59 / 83.34 / 117.17 wall tok/s** at C1/C2/C4. At 16K / 32K it processed **4,489 / 4,602 prompt tok/s** in **3.57 / 6.96 s** to first token. [The generated table](#qualified-contexts) uses this launch and the three context overrides on the same overlay through patch 0067.
+The [December 20, 2026 freeze](../evidence/e72/README.md#tp2-freeze) used the [default profile](CONFIG.md#choose-a-tp2-profile): SGLang + KT, 262K × 4, 219 GPU / 165 CPU experts per layer, drafts off, serial loading and the checkpoint Engram reader. Without overrides it delivered **58.59 / 83.34 / 117.17 wall tok/s** at C1/C2/C4. Fresh 16K / 32K prompts reached **4,489 / 4,602 input tok/s** in **3.57 / 6.96 s** to first token.
 
-The [first checkpoint launch](../evidence/e72/README.md#t77-qualify-both-engram-readers) with serial loading set explicitly delivered 57.83 / 83.51 / 113.51 wall tok/s. Serial loading saved 59–75 s **at startup** in paired trials with packed Engram. We found [no repeatable streaming penalty](../evidence/e72/README.md#did-faster-startup-hurt-streaming) and claim no decode gain. Both readers passed at 262K × 4. The [E61f profile comparison](../evidence/e61/README.md#e61f-independent-coding-agents-at-262k--4) used packed Engram throughout.
+Both [Engram readers](../evidence/e72/README.md#t77-qualify-both-engram-readers) passed at 262K × 4. The first checkpoint launch with serial loading explicitly set reached 57.83 / 83.51 / 113.51 wall tok/s. With packed Engram, serial loading saved 59–75 s **at startup** with [no repeatable streaming penalty](../evidence/e72/README.md#did-faster-startup-hurt-streaming) or proven decode gain. The [E61f profile comparison](../evidence/e61/README.md#e61f-independent-coding-agents-at-262k--4) used packed Engram throughout.
 
-Decode uses short code prompts. Prefill uses fresh prompts **after** stress. Stress and retrieval measure long-context capacity separately. See [context overrides](CONFIG.md#settings-you-can-change) for 64K × 4, 512K × 1 or 1M × 1.
-
-### How we chose the settings
-
-In [two E54 cold-start pairs](../evidence/e54/README.md#fresh-prompts-benefit-even-with-the-prefix-cache-flushed), full-page Engram prefetch improved fresh 32K throughput by 29–32% on the standard fixture and 19–22% on repository text. [E55's scale-locking trial](../evidence/e55/README.md) saved 0.51–0.54 s on the first 16K prompt after priming but did not consistently improve 32K repository throughput. The [8 GiB row cache](../evidence/e55/README.md#the-8-gib-cache-slowed-fresh-prompts) slowed 23 of 24 fresh prompts and saved about 1% on repeats.
-
-[Prefetch at admission](../evidence/e55/admission.md) cut median paired TTFT 2–4% behind four decodes and increased it 4–5% on an idle server. The queued measurement includes waiting for a slot. Peer outputs varied between runs, including within the control.
-
-[Releasing ordinary shards during load](../evidence/e55/restart.md) left the same 1,856 of 9,351,637 seeded Engram pages resident at readiness in all four launches. Fresh prefill changed by less than 0.3% in each pair. Keep the normal cleanup.
-
-[After verified eviction](../evidence/e55/eviction.md), the 8 GiB row cache cut edit TTFT by 11–13% but increased original-prompt TTFT by 6%. The two requests together saved about 3% after eviction and took about 3% longer with warm files. The cache stays off.
-
-[Packed Engram rows](../evidence/e55/storage.md) cut cold repository TTFT by 9.2% and 9.5% in two launch pairs. At 16K the candidate reached 4,324–4,334 tok/s in 3.60–3.61 s and at 32K it reached 4,441–4,444 tok/s in 7.02–7.03 s. Direct reads came close on cold requests but slowed every warm edit. Decode showed no consistent gain. These are screen results with verified eviction, separate from the qualified numbers below.
-
-[Patch 0064 qualified packed rows as an option](../evidence/e55/repeat/README.md). In two more pairs, packed won 48/48 matched requests and reduced cold repository TTFT by 11.82% and 9.09%. On the clean post-stress fixture, 16K reached **4,545 tok/s in 3.54 s** and 32K **4,615 tok/s in 6.94 s**. Wall throughput was 59.35 / 82.47 / 119.13 tok/s at C1/C2/C4. A separate C2 repeat lost 3.63% in throughput and added 3.18% to p95 gaps. Keep the original reader as the no-build default below.
-
-[Adaptive prefetch with packed rows](../evidence/e55/adaptive/README.md) cut queued TTFT by 1.34% and 1.30%, below the 5% target. Behind four fixed replay streams, fresh 32K prompts took 9.58–9.63 s (3,204–3,221 tok/s) with ordinary lookahead and 9.46–9.47 s (3,257–3,263 tok/s) with the first chunk fetched early. With one or three streams, 32K arrivals exposed a roughly 5.27 s pause in both arms. These are mixed-load diagnostics, separate from qualification.
-
-[E56 routing replay](../evidence/e56/README.md) held the GPU budget at 219 experts per layer. On 24 unseen code reviews, el8, balanced and blend assigned **12.44%, 6.30% and 7.72%** of decode routes to CPU. On eight math tasks with thinking enabled, the shares were **10.94%, 21.23% and 11.43%**. Only el8 served requests in E56.
-
-[E57 served all three maps](../evidence/e57/README.md). Balanced gained 24.0% / 24.7% and blend 17.9% / 23.2% at C4 on fixed-length code. On HumanEval, el8 generated the suite in **279 s** versus 403 s for balanced and 304 s for blend. Both candidates exceeded the corpus loss limit. Keep el8.
-
-[E58 live placement](../evidence/e58/README.md#automatic-placement-under-load) reached **176.44 / 169.62 tok/s** at C4 versus 127.22 / 127.98 on packed el8 and 134.15 / 138.33 with tracking alone. C4 inherited 471 swaps from C1. At C1 it reached **61.43 / 60.90 tok/s** versus 60.15 / 60.45 on el8 and still used CPU for 10.44% of selections. Both final maps passed the corpus limits and rolled back exactly. These fixed-length runs do not measure completed tasks. Keep el8.
-
-[Starting each width from el8](../evidence/e58/README.md#starting-from-el8) narrowed the C4 gain to **11.0% / 5.4%**. Neither C1 policy improved throughput consistently. A separate [1,024-row C4 test](../evidence/e58/README.md#count-the-tokens-that-reached-the-router) reached 161.57 / 163.88 tok/s vs 126.78 / 138.24 for tracking alone. Both frozen maps exceeded the loss limits (+0.002138 nats/token, cluster z −2.38). No promotion.
-
-[E58d frozen placement](../evidence/e58/README.md#four-pairs-improved-completed-work-but-changed-which-problems-passed) improved HumanEval passes per generation hour **5.1% / 9.4%** with four pairs per layer, versus **−4.7% / +8.6%** with two. This secondary score restores test helpers. Both limits missed the corpus checks in the reverse order. The task clock excludes learning and rollback. Keep el8.
-
-[E58e–h automatic placement](../evidence/e58/README.md#automatic-placement-won-at-four-streams-and-carried-over-to-one) improved correct programs per generation hour **24.75% / 20.46%**, including learning and rollback. Both arms passed 161/164 with helpers. Four-stream wall throughput increased 19.39% / 12.21%, but the following single stream slowed 2.35% / 3.49%. CPU routes exceeded 8% and post-code loss rose 0.002432 nats/token. No launcher change.
-
-[E58j earlier placement](../evidence/e58/README.md#earlier-placement-cut-cpu-traffic-in-both-live-comparisons) cut C4 CPU routes from **8.28% to 7.69%** and **8.18% to 7.62%** versus the previous adaptive controller. Four-stream throughput changed +12.66% / −4.92%. Keep static `el8`.
-
-[T7.4f recovery](../evidence/e58/README.md#idle-time-hides-transfers-but-cannot-recover-a-lost-prefix) used frozen maps. Immediately after four streams, a short request waited **814 / 828 ms** for its first token vs 214 / 233 ms on `el8`. Two idle seconds closed that gap for fresh prompts. A repeated prompt still took **2,241 / 2,251 ms** vs 507 / 508 ms. Both launches failed first-response identity despite exact final scores.
-
-[T7.4f with one live learning window](../evidence/e58/README.md#keeping-clean-pages-helps-repeats-but-misses-queued-work) preserved cache pages created before the first swap. **12/16** returns matched the control, compared with **0/16** after clearing those pages. After a 250 ms gap, a repeated queued prompt took 1,114 / 1,112 ms vs 507 / 493 ms with a shared prefix and 2,351 / 2,166 ms vs 465 / 464 ms without one. Keep static `el8`.
-
-[T7.4f frozen-map timing](../evidence/e58/README.md#placement-saves-real-cpu-wait-but-cannot-repay-an-immediate-return) saved **7.13 / 6.36 ms of CPU wait per C4 step**. Reversing the maps took 580 / 606 ms. All 32 generated texts differed. This is one instrumented launch, not a throughput or quality comparison.
-
-[E59 paired callbacks](../evidence/e59/README.md#skipping-empty-jobs-did-not-beat-pairing-consistently) delivered **140.32 / 138.52 tok/s** at four streams versus 133.50 / 127.41 stock on 448-token mixed requests. C4 p95 gaps fell about 10% in both orders. Skipping empty jobs added no repeatable benefit. Neither the separate timeline nor the fixed-route C4 replay showed shorter steps with pairing alone.
-
-[E59 fixed-route replay](../evidence/e59/README.md#ordered-unpacking-cut-four-stream-replay-time-by-11) found one 16-worker pool faster than two eight-worker pools. Ordered MXFP4 unpacking reduced four-stream CPU-path time **10.80% / 11.72%** with the original callbacks. Single-stream time rose 0.16% / 1.20%. These isolated CUDA graph timings do not measure server throughput.
-
-[E59d live TP2](../evidence/e59/README.md#live-throughput-missed-the-repeatability-target) changed C1 wall by **−0.81% / −1.41%** and C4 wall by **+0.37% / +7.56%**. Keep the original kernel. C4 median TTFT fell 628 → 571 ms and 649 → 548 ms on 32–57-token prompts. This is a lead for short requests only.
-
-[E60a scheduling](../evidence/e60/README.md) cut the median longest pause for three streaming agents during a 32K arrival from **5.28 to 1.92 s** in both orders. But decoding after each prefill increased p95 gaps from 24 to 65–67 ms. A single midpoint decode cut the longest pause to **3.66 / 3.53 s** but increased total time in gaps over one second from 6.98 s to 7.22 / 7.09 s. Keep the interval at zero.
-
-[E60b ordered CPU unpacking](../evidence/e60/README.md#e60b-separate-kernel-time-from-admission-order) reduced short C4 median TTFT **660 → 553 ms / 623 → 519 ms**. All 32 matched batches finished 16-token replies faster. With 256 outputs, C4 wall changed +3.78% / −6.33% and p95 gaps −2.70% / +7.24%. Keep the original kernel for decode.
-
-[E60b prefill only](../evidence/e60/README.md#e60b-follow-up-keep-the-original-decode-path) lowered short C4 median TTFT **665 → 539 ms / 672 → 558 ms**. [Against the shipped image](../evidence/e60/README.md#e60b-qualification-against-the-shipped-image) it repeated the gain on fresh prompts: **646 → 522 ms / 638 → 540 ms**. All four launches produced the same 164 programs, but correct programs per hour changed −3.11% / +2.77%. Token gaps missed the p95 limit in both orders. Keep the shipped kernel.
-
-[E60c paired callbacks](../evidence/e60/README.md#e60c-change-only-the-callback) used the same image in both arms. Four-stream throughput including first tokens rose **123.83 → 133.77 / 130.92 → 135.47 tok/s**. Only the first pair cleared 5%. Solo throughput fell 0.86% / 2.50%. [Fixing the first request](../evidence/e60/README.md#e60c-follow-up-fix-the-first-request) reproduced every answer but changed four-stream throughput by +9.62% / −4.25%. Keep the two original callbacks.
-
-[E60d crossover](../evidence/e60/README.md#e60d-gpu-prefill-won-from-640-rows) compared the same inputs at GPU prefill cutoffs of 1,024 and 256. At **640 actual rows**, GPU prefill cut solo TTFT by **25.06% / 26.29%** and C4 follower TTFT by **11.75% / 16.74%**. At 1,023 rows it saved 1.28–1.31 s solo. At 256 rows it cost about 0.53 s solo.
-
-[E60d direct comparison](../evidence/e60/README.md#e60d-confirmation-keep-1024) lowered the cutoff to 640. At that boundary, solo TTFT fell **21.05% / 21.41%** and C4 follower TTFT fell **13.03% / 10.66%** on new synthetic prompts. An 8,192 + 1,023 token arrival cut the longest pause in an active reply from about 2.83 s to 1.56 s. Mean loss improved on the affected windows, but clustered z reached +2.073 against a ±2 limit. Both orders missed p95 limits. Keep 1,024.
-
-[E60d streamed code and prose](../evidence/e60/README.md#e60d-natural-prompts-896-starts-faster-but-misses-pacing) at 896–1,023 rows: moving the cutoff to 896 cut solo TTFT **21–22% on code and 32–33% on prose**. Three followers at C4 saved **16–17% and 23–25%**, respectively. The affected-window quality check passed. At exactly 896 rows, solo prose p95 gaps rose from 18–19 to 25 ms in both orders. Keep 1,024. The 16-token test did not measure completed tasks/hour.
-
-[TK.3b precision replay](../evidence/e60/README.md#tk3b-keep-mxfp8-activations) kept MXFP4 weights and switched only the GPU expert activations from MXFP8 to MXFP4. Median layer error against BF16 rose from **3.22% to 16.51% at C1** and **3.26% to 16.86% at C4**. Keep MXFP8. These are relative output errors, not accuracy or speed changes.
-
-[E60d FP8 dispatch](../evidence/e60/README.md#e60d-faster-fp8-kernels-lost-throughput-at-four-streams) saved about 1.18 ms of dense work per solo step on GPU 0. Solo wall throughput rose **4.19% / 4.59%**, but four-stream throughput fell **12.56% / 11.30%**. Four-stream p95 gaps rose about 15%. Keep GEMM.
-
-[E60d CPU weight reuse](../evidence/e60/README.md#e60d-cpu-reuse-starts-sooner-but-misses-pacing) cut C4 time on fixed routes by 15–17% versus stock. On live requests, C4 TTFT improved **8.46% / 11.75%** but wall throughput changed **−0.94% / +5.08%**. C2 p95 gaps grew **9.42% / 11.37%**. Keep the shipped kernel.
-
-**December 19, packed Engram at 262K × 4.** Each row compares a separate candidate with stock. These are experimental results. The headline above uses checkpoint shards.
-
-| Change | Benefit | What still matters |
-|---|---|---|
-| [E60f · CPU unpacking during prefill](../evidence/e60/README.md#e60f-faster-refills-without-changing-the-programs) | Short C4 first-token time fell **8.3–18.8%** in four pairs. HumanEval correct/hour changed **+5.8% / +14.2% / +13.4% / −3.9%** on identical programs, 160/164 passed. | [Hold](../evidence/e60/README.md#the-fourth-pair-started-sooner-and-finished-later). In pair 4, pauses over 500 ms fell 61 → 26, but sustained C4 wall throughput fell 114.57 → 100.69 tok/s at 512 outputs. Only 56/164 requests finished sooner. |
-| [E60e · Stream at 896 rows](../evidence/e60/README.md#the-896-cutoff-saved-a-third-of-a-second-before-all-four-started) | At 896–1,023 rows, solo TTFT fell 20.2% / 19.9%, follower TTFT 17.5% / 18.5%. At 256 outputs, all four started **328 / 332 ms sooner**. | The batch finished **343 ms later / 393 ms sooner**. All 540 natural answers passed. At 512 outputs the unchanged control gained more in one order. Keep 1,024. |
-| [E60g · Decode between four chunks with one peer](../evidence/e60/README.md#e60g-one-peer-gets-more-frequent-updates) | At 32K the peer's longest gap fell from **5.28 to 1.73 s** in both orders. A real departure also helped the survivor. | Two long pauses became four. The new caller waited about 50–60 ms longer. All 12 disconnects stayed pending through prefill. |
-
-**How much can the same recipe vary?** [Stock alone](../evidence/e60/README.md#slow-periods-occur-on-both-images) delivered 2,060 correct programs/hour on steady runs vs 1,890 on alternating runs. In a separate [four-stream replay](../evidence/e60/README.md#e60f3-identical-replies-slowed-during-compaction), 224 replies matched. During heavy Linux memory compaction, intervals between updates rose from about 30.5 to 34.5 ms (+12.3–13.0%). A [two-rank trace](../evidence/e60/README.md#e60f4-gpu-0-waited-longer-for-cpu-experts) attributed 3.57 of 3.82 extra ms to waiting for CPU experts. The [cleanup test](../evidence/e60/README.md#e60f3-delayed-cleanup-stopped-during-prime) stopped before timing. No correction applies to earlier benchmarks.
-
-[E72a · Startup through first use](../evidence/e72/README.md#startup-and-early-serving-are-separate-decisions). With cold ordinary shards and 9.33 GiB of packed Engram cached, serial loading reached the first correct answer in **156.0 vs 215.4 s** for stock and **151.4 vs 226.7 s** in reverse order. Both kept 32 load workers per rank. Serial finished nine four-stream batches 58.2 and 69.0 s sooner from launch. Replay alone ran 0.16% and 3.06% slower. Median gaps within the same compaction state differed by less than 0.4%. Count the startup saving only.
-
-[E72b · Run:ai on local NVMe](../evidence/e72/README.md#runai-reached-the-first-answer-slightly-sooner-at-a-higher-io-cost). Streaming 46 shards while mapping the two Engram shards saved another **2.0 and 4.8 s** to first answer vs native serial, but required **24% and 21% more NVMe reads**. After nine four-stream batches, the lead shrank to 3.2 and 1.2 s. Keep native serial.
-
-[E72c · CPU expert cleanup](../evidence/e72/README.md#e72c-release-each-layer-without-scanning-the-python-heap). Releasing each layer's file handles without forcing a full Python heap scan cut **147.4 → 137.4 s** to first answer. In reverse order, the candidate took 137.0 s. The control took 194.9 s, including a 51.9 s wait for pending jobs **before** cleanup. All 144 replies and all weight digests matched.
-
-[E72c · Loading overlap](../evidence/e72/README.md#e72c-overlapping-cpu-and-gpu-loading-increased-memory-pressure). Building shared CPU experts while both GPUs loaded saved **23.7 and 9.7 s** to first answer. Full memory stalls grew by 1.3 and 1.6 s. In reverse order, the lead shrank to 2.0 s after replay. Keep the stages sequential.
-
-[E72d · Tuning cache](../evidence/e72/README.md#e72d-every-tactic-hit-but-tuning-saved-less-than-half-a-second). Both ranks reused 18/18 tactics with the combined cache. The tuning stage saved **0.20–0.45 s**. Differences of 35–49 s in weight loading came before tuning. Keep SGLang's cache checks.
-
-[E72e · First request](../evidence/e72/README.md#e72e-priming-halves-the-first-user-wait-but-costs-time-at-startup). The synthetic prime cut first-token time on unseen code / prose from **6.82 / 6.44 s to 3.43 / 3.21 s**. It took about 8 s before readiness, so launch through first token after cleanup cost 4.51 / 4.80 s more than skipping the prime. Keep it for persistent serving.
-
-[E72f · Restart](../evidence/e72/README.md#e72f-one-command-through-readiness). With packed Engram, `serve-hybrid.sh --wait` took **137.82 → 176.19 → 135.36 s** for `qualified` → `adaptive` → `qualified`. The next correct answer completed at 138.26 → 176.79 → 135.81 s from launch. Each launch primed once. None met the 120 s target.
-
-[E61 DSpark K=2](../evidence/e61/README.md) at 64K × 4, 208 GPU experts and 4,096-token chunks: solo mixed wall throughput rose **59.43 → 76.60 / 57.78 → 73.72 tok/s**. The same 16 programs passed sooner in both orders. Visible p95 gaps more than doubled, and four-stream wall throughput fell **108.73 → 79.77 tok/s** in one follow-up pair. Reject fixed K=2 for shared use.
-
-[E61a natural stops](../evidence/e61/README.md#e61a-faster-coding-despite-fewer-updates) on 16 more programs, two launch orders: **+44.3% correct programs/hour solo, +20.4% with staggered arrivals**. All passed. K=2 delivered about three tokens per update. Solo p95 rose from 17 to 37 ms, but every program finished sooner. Both modes paused over half a second on all eight leaders as others joined. All four streamed together for only 29–31% of wave time. This does not overturn the fixed-length result.
-
-[E61b, all five draft depths](../evidence/e61/README.md#e61b-why-four-streams-change-the-result), both orders at 64K × 4: K=3 and K=4 raised solo correct programs/hour **1,267 → 1,918 / 1,919**. K=5 led the refilled queue **2,155 → 2,582**, but 31/64 replies paused over 500 ms vs none off. On four fixed-length streams K=5 fell **110.96 → 62.88 wall tok/s**. Drafts off won fixed C2 and C4 at every depth in both orders.
-
-[E61c, same 16 new programs](../evidence/e61/README.md#e61c-coding-wins-without-refill): K=5 raised correct programs/hour **22.4% in groups of four and 15.3% with immediate refill**. All passed in both orders. With refill, median completion fell from 8.38 to 7.18 s, but first-token time rose from 642 to 888 ms and pauses over half a second rose from 33 to 49. No change to the shared default.
-
-[E61c, full HumanEval at 64K × 4](../evidence/e61/README.md#e61c-full-coding-and-responsiveness): correct programs/hour rose **9.7% / 0.6%** with K=5. Across both passes, off → K=5: 318 → 321 correct of 328, median first token 494 → 770 ms, replies with pauses over 500 ms 130 → 251. Both modes passed all tool pairs. The eight reasoning replies took 191 → 211 / 199 → 259 s.
-
-[E61c, 48 mixed requests](../evidence/e61/README.md#e61c-the-crossover-depends-on-concurrency): K=5 gained **29.8% / 25.8% solo** but lost **14.0% / 23.6% at four clients** against matched 64K controls. Separately, the qualified packed 262K × 4 recipe with drafts off delivered 114.71 wall tok/s across all waves and 140.70 at C4. Fresh 16K / 32K TTFT was 3.603 / 6.990 s (4,426 / 4,567 prompt tok/s).
-
-[E61c, why the results differ](../evidence/e61/README.md#e61c-verification-dominates-at-four-clients): at four active clients K=5 kept **2.65 tokens per client per step on fixed traffic vs 5.27 on code**. The built-in MTP took 2.51 / 2.59 ms to propose, the target 134.85 / 138.92 ms to check. In a separate fixed C4 trace, required CPU expert jobs overlapped 84.05 of 84.50 ms of GPU idle time at the handoff. The result copies took 0.24 ms.
-
-[E61d, adaptive verification at 64K × 4](../evidence/e61/README.md#e61d-mixed-throughput-and-pauses): checking fewer drafts cut GPU idle time at the CPU handoff from 8.87 to 4.53 ms per committed token versus fixed K=5 in the C4 trace. Against drafts off, mixed throughput rose **6.3% / 20.5%** and GPU energy per token fell 17.8% / 23.9%. C4 alone changed −5.0% / +15.9%. Both controls had zero gaps over 250 ms, versus 12 / 6 with adaptive verification.
-
-[E61d, four workers refilling independently](../evidence/e61/README.md#e61d-every-program-started-later-and-finished-sooner): all 16 correct programs received their first token later but finished sooner. Median completion fell from 8.46 to 6.79 s. The queue finished in 30.13 instead of 36.98 s (**+22.7% correct/hour**). One pair at 64K × 4, 208 GPU experts in both arms.
-
-[E61e, four simultaneous starts at 262K × 4](../evidence/e61/README.md#e61e-faster-starts-despite-a-wider-finish-spread): on adaptive K=5, one extra scheduler turn cut time until all four received a token **893 → 604 ms / 969 → 603 ms**. Pauses over 250 ms fell from 25 to zero across 12 bursts. The change never triggered on individual refills. It remains outside the launcher.
-
-[E61e, finished rows only](../evidence/e61/README.md#e61e-a-finished-row-guard-helped-starts-but-lost-throughput): the last first token improved **850 → 611 ms / 838 → 671 ms**. Four-client burst throughput fell **2.9% / 7.1%** and individual refills did not improve. Keep the existing scheduler.
-
-[E61f, staggered agents at 262K × 4](../evidence/e61/README.md#e61f-independent-coding-agents-at-262k--4): adaptive verification delivered **680 vs 521** correct programs/hour solo, **982 vs 952** with four agents. Four-agent gains were +0.47% / +5.98% against off and −4.85% / −0.72% against fixed K=5. Sustained C4 fell from **119.59 / 105.16 to 84.62 / 96.43** wall tok/s. Fresh 32K prompts waited an extra 473 / 507 ms for a first token. Keep `adaptive` opt-in.
-
-[E68 Hyperflare TP2 offload](../evidence/e68/README.md) at **temperature 1 only**: fresh 32K TTFT fell from 7.03 to 3.43 s and 7.16 to 3.59 s. Solo wall throughput rose 77% / 61%. At four clients, throughput rose 7.6% / 8.8% but the last client waited 17% / 12% longer to start. The export silently changed all 32 requests at temperature 0 or 0.2 to 1. Keep SGLang + KT for the qualified ladder below.
-
-[E68a.1, four clients replacing finished requests](../evidence/e68/README.md#e68a1-four-clients-replacing-finished-tasks): at temperature 1, Hyperflare delivered **15.0% / 34.9% more correct programs/hour**. One Hyperflare response per run paused over half a second, versus 55 / 63 on KT. KT passed 161 / 158 of 164 tasks and Hyperflare 156 / 160. The quality ranking reversed with seed and launch order. This does not qualify greedy decoding.
-
-[E68a.2, separate Hyperflare export](../evidence/e68/README.md#e68a2-positive-temperatures-work-zero-still-samples): **temperature 0.2 worked**. One launch, three fresh batches per measurement: 98.38 / 123.20 wall tok/s at C1 / C4, 16K / 32K first token in 1.837 / 3.558 s (8,701 / 8,971 prompt tok/s). Median last start at C4: 1.038 s. The server still silently changed zero to 0.2. It had 262K KV tokens **total**, not per client. Keep this separate from the qualified ladder.
+The [table](#qualified-contexts) covers that no-override launch and three [context overrides](CONFIG.md#settings-you-can-change) on the same overlay through patch 0067. Decode uses short prompts. Prefill uses fresh prompts **after** stress. Only stress and retrieval test long-context capacity. Default stress left [78 / 143 MiB free](../evidence/e72/README.md#tp2-freeze); keep both cards exclusive.
 
 ### Qualified contexts
 
@@ -266,45 +74,233 @@ Generated by `python3 scripts/benchmarks_headline.py write` from the stamped JSO
 
 <!-- /generated: benchmarks_headline -->
 
+## Standard method unless noted
+
+- [Decode](../scripts/bench-decode.py): fixed code reviews, fixed seed, temperature 0.2, thinking off, `min_tokens=max_tokens`, `ignore_eos`. Time each stream from first token to last. Speculative acceptance comes from Prometheus counter deltas. **R28 correction (October 11):** 256 tokens, two warmups and five runs were script defaults, not the headline protocol. The caption now reads `release-smoke.sh` counts from the reports.
+- Use `--distinct-prompts` at C2+ (since E26 Part B). Repeating a prompt can overstate MoE batching 2–3× (T3.32, TensorFold #479). `--same-prompt` tests consistency; E23 R3 labels its rate separately.
+- [Prefill](../scripts/bench-prefill.py): server `prompt_tokens` ÷ client TTFT, including tokenization and one output token. Three unique seeded prompts per size. For cold/warm pairs, `--warm-pass` adds 500 to the seeds to avoid radix hits and records Engram page residency with `fincore` before each pass. Without that record, T3.19d saw 1,471–1,504 vs 1,820 tok/s at 16K.
+- [Verification](../scripts/verify.py): alias, `/v1/models` ceiling (`max_model_len` required since T3.43b), `17*19=323` without thinking, thinking toggle, tool call and exact needles with `finish_reason=stop`. The prompt targets 97.5% of context and must reach 95%. **Before October 11**, filler assumed 1.3 tokens/word instead of 1.10. Use actual prompt counts: 55,206/65,536, 221,756/262,144 and 887,387/1,048,576 (~84.5%).
+- [Power](../scripts/summarize-power.py): `nvidia-smi` every 500 ms, median while utilization exceeds 50%. [Cap sweeps](../scripts/bench-power-sweep.sh) repeat C1 and 32K prefill as root.
+- Since T3.19f (October 8), `ci.sh` checks launcher reports' `evidence.manifest_hash` against each run's `manifest.json` and scans for identifiers. Direct [Hyperflare runs](../evidence/e71/qualified-checks.jsonl) record the core, executable and settings separately.
+
+## December trials
+
+These tests explain the settings, not additional headline runs. Compare within a row: a pair of deltas gives the two launch orders. Faster first text, steady output and more correct programs per hour can favor different settings.
+
+[TP2 startup](#tp2-startup) · [Engram](#tp2-engram) · [Placement](#tp2-expert-placement) · [Scheduling](#tp2-kernels-and-scheduling) · [Drafts](#tp2-drafts) · [Hyperflare TP2](#hyperflare-tp2) · [TP3 experiments](#earlier-tp3-builds-and-ablations)
+
+### Driver 620 control (1017, TP2)
+
+[E50 launch B, December 15](../evidence/e50/README.md): 262K × 4, GPU 2 excluded. C1/C2/C4 wall 58.61 / 82.93 / 118.05 tok/s; fresh 16K/32K TTFT 3.77 / 7.27 s. Missing facts correctly rejected: 38/40 short, 35/40 long. Stress left 96 / 101 MiB free. Older logs used total minus used, including driver reservations. Compare peak used across versions, not those estimates to `memory.free`.
+
+**Excluded:** [Launch C](../evidence/e50/README.md#launch-c-exclude-from-promotion) passed application checks but failed host health during stress.
+
+### 1214 migration trial (driver 620, TP2)
+
+[Two clean starts per checkpoint](../evidence/e52/README.md): 1017 → 1214 changed 262K × 4 wall decode and fresh TTFT by under 3%. C1/C4 wall rose from 58.78/118.42 to 59.26/119.45 tok/s; HumanEval from 158 to 160 of 164 at both loads. The separate 64K × 4 run had roughly half the Engram residency on 1214 and slower prefill.
+
+### How we chose the settings
+
+#### TP2 startup
+
+| Trial | Measured effect | Decision or limit |
+|---|---|---|
+| [E72a serial loading](../evidence/e72/README.md#startup-and-early-serving-are-separate-decisions) | Stock → serial, first correct answer: 215.4 → 156.0 s and 226.7 → 151.4 s. Nine C4 batches finished 58.2 / 69.0 s sooner from launch. | Cold ordinary shards, 9.33 GiB packed Engram cached, 32 workers/rank. Replay alone slowed 0.16% / 3.06%; median gap differences <0.4% within a compaction state. |
+| [E72b Run:ai](../evidence/e72/README.md#runai-reached-the-first-answer-slightly-sooner-at-a-higher-io-cost) | Streaming 46 shards, mapping two: 2.0 / 4.8 s faster than native serial, 3.2 / 1.2 s ahead after nine batches. | 24% / 21% more local NVMe reads. Keep native serial. |
+| [E72c release handles per layer](../evidence/e72/README.md#e72c-release-each-layer-without-scanning-the-python-heap) | Skipping full heap scans cut 147.4 → 137.4 s; all 144 replies and weight digests matched. | Reverse: 194.9 → 137.0 s, but control waited 51.9 s for jobs **before** cleanup. |
+| [E72c overlap CPU/GPU loading](../evidence/e72/README.md#e72c-overlapping-cpu-and-gpu-loading-increased-memory-pressure) | First answer 23.7 / 9.7 s sooner; full memory stalls +1.3 / +1.6 s. | Reverse lead after replay: 2.0 s. Keep sequential loading. |
+| [E72d combined tuning cache](../evidence/e72/README.md#e72d-every-tactic-hit-but-tuning-saved-less-than-half-a-second) | 18/18 tactics reused on each rank, saving 0.20–0.45 s. | Weight loading varied 35–49 s before tuning. Keep cache checks. |
+| [E72e synthetic prime](../evidence/e72/README.md#e72e-priming-halves-the-first-user-wait-but-costs-time-at-startup) | Unseen code/prose TTFT 6.82/6.44 → 3.43/3.21 s. | ~8 s before readiness; launch to first text +4.51 / +4.80 s. Keep for persistent serving. |
+| [E72f packed restarts](../evidence/e72/README.md#e72f-one-command-through-readiness) | `qualified` → `adaptive` → `qualified`, one prime each: `serve-hybrid.sh --wait` 137.82 → 176.19 → 135.36 s. | First correct answer at 138.26 → 176.79 → 135.81 s. None met 120 s. |
+
+#### TP2 Engram
+
+| Trial | Measured result and caveat |
+|---|---|
+| [E54 full-page prefetch](../evidence/e54/README.md#fresh-prompts-benefit-even-with-the-prefix-cache-flushed) | Two cold-start pairs: fresh 32K throughput +29–32% on the fixture, +19–22% on repository text. |
+| [E55 scale locking](../evidence/e55/README.md) | First 16K after priming saved 0.51–0.54 s. No consistent 32K repository gain. |
+| [8 GiB row cache](../evidence/e55/README.md#the-8-gib-cache-slowed-fresh-prompts) | Slower on 23/24 fresh prompts, ~1% faster on repeats. [After verified eviction](../evidence/e55/eviction.md): edit TTFT −11–13%, original +6%, combined ~3% faster cold but ~3% slower warm. Off. |
+| [Admission prefetch](../evidence/e55/admission.md) | Median TTFT −2–4% behind four decodes (includes slot wait), +4–5% idle. Peer outputs varied even in controls. |
+| [Early shard release](../evidence/e55/restart.md) | All four launches retained 1,856 of 9,351,637 seeded Engram pages at readiness. Fresh prefill changed <0.3% per pair. |
+| [Packed rows, eviction screen](../evidence/e55/storage.md) | Cold repository TTFT −9.2% / −9.5%. 16K: 4,324–4,334 tok/s in 3.60–3.61 s; 32K: 4,441–4,444 in 7.02–7.03 s. Direct reads nearly tied cold but slowed every warm edit. No consistent decode gain. |
+| [Packed option, patch 0064](../evidence/e55/repeat/README.md) | Won 48/48 requests; cold TTFT −11.82% / −9.09%. Post-stress 16K/32K: 4,545/4,615 tok/s in 3.54/6.94 s; C1/C2/C4 wall 59.35/82.47/119.13. Separate C2 repeat: throughput −3.63%, p95 gap +3.18%. |
+| [Adaptive packed prefetch](../evidence/e55/adaptive/README.md) | Fresh 32K behind four streams: 9.58–9.63 → 9.46–9.47 s (3,204–3,221 → 3,257–3,263 tok/s). Savings 1.34% / 1.30% missed 5%. One or three peers paused ~5.27 s either way. |
+
+#### TP2 expert placement
+
+The static `el8` map kept 219 experts per layer on GPU. Fixed-length gains did not reliably transfer to completed tasks, score checks or the next solo request.
+
+| Trial | Measured result | Limit |
+|---|---|---|
+| [E56 routing replay](../evidence/e56/README.md) | CPU routes for el8 / balanced / blend: 12.44% / 6.30% / 7.72% on 24 unseen reviews; 10.94% / 21.23% / 11.43% on eight math tasks with thinking. | Only el8 served requests. |
+| [E57 online](../evidence/e57/README.md) | Fixed C4 code: balanced +24.0% / +24.7%, blend +17.9% / +23.2%. | HumanEval generation: el8 279 s, balanced 403 s, blend 304 s. Both alternatives failed corpus loss. |
+| [E58 live swaps](../evidence/e58/README.md#automatic-placement-under-load) | C4 tok/s: 176.44/169.62 vs packed el8 127.22/127.98 and tracking 134.15/138.33. C1 61.43/60.90 vs 60.15/60.45, 10.44% CPU. Both maps passed loss and rolled back exactly. | C4 inherited 471 C1 swaps. [Resetting to el8](../evidence/e58/README.md#starting-from-el8) left +11.0% / +5.4% at C4, no consistent C1 gain. |
+| [1,024-row C4](../evidence/e58/README.md#count-the-tokens-that-reached-the-router) | 161.57/163.88 tok/s vs tracking 126.78/138.24. | Frozen maps failed loss (+0.002138 nats/token, cluster z −2.38). |
+| [E58d frozen maps](../evidence/e58/README.md#four-pairs-improved-completed-work-but-changed-which-problems-passed) | HumanEval passes/hour with helpers restored: four pairs/layer +5.1% / +9.4%; two −4.7% / +8.6%. | Excludes learning and rollback. Both failed corpus checks in reverse order. |
+| [E58e–h automatic](../evidence/e58/README.md#automatic-placement-won-at-four-streams-and-carried-over-to-one) | Including learning and rollback: correct/hour +24.75% / +20.46%, both 161/164 with helpers. C4 wall +19.39% / +12.21%. | Next solo −2.35% / −3.49%, CPU routes >8%, post-code loss +0.002432 nats/token. |
+| [E58j earlier swaps](../evidence/e58/README.md#earlier-placement-cut-cpu-traffic-in-both-live-comparisons) | C4 CPU routes 8.28% → 7.69% and 8.18% → 7.62%. | Throughput +12.66% / −4.92% vs previous controller. |
+
+T7.4f measured recovery after four streams:
+
+- [Frozen maps](../evidence/e58/README.md#idle-time-hides-transfers-but-cannot-recover-a-lost-prefix): immediate TTFT 814/828 vs 214/233 ms on el8. Two idle seconds helped fresh prompts, not repeats (2,241/2,251 vs 507/508 ms). Both launches failed first-response identity despite matching final scores.
+- [One learning window](../evidence/e58/README.md#keeping-clean-pages-helps-repeats-but-misses-queued-work): preserving pre-swap pages restored 12/16 matches vs 0/16. Queued repeats after 250 ms: 1,114/1,112 vs 507/493 ms with shared prefix, 2,351/2,166 vs 465/464 ms without.
+- [One instrumented launch](../evidence/e58/README.md#placement-saves-real-cpu-wait-but-cannot-repay-an-immediate-return): C4 CPU wait −7.13/6.36 ms per step, rollback 580/606 ms. All 32 texts differed. Timing only.
+
+#### TP2 kernels and scheduling
+
+These candidates did not replace the original callbacks, kernels, 1,024-row GPU prefill cutoff or zero interleave interval. A shorter wait for first text sometimes came at the cost of longer gaps between updates.
+
+| Test | Benefit | Countercheck |
+|---|---|---|
+| [E59 paired callbacks](../evidence/e59/README.md#skipping-empty-jobs-did-not-beat-pairing-consistently) | Mixed 448-token C4: 133.50/127.41 → 140.32/138.52 tok/s, p95 gaps ~10% shorter. | Skipping empty jobs added no consistent gain; timeline and fixed-route replay showed no shorter steps from pairing alone. |
+| [E59 graph replay](../evidence/e59/README.md#ordered-unpacking-cut-four-stream-replay-time-by-11) | One 16-worker pool beat two of eight. Ordered MXFP4 unpacking with original callbacks cut C4 CPU time 10.80% / 11.72%. | C1 +0.16% / +1.20% time. Isolated fixed routes, not server throughput. |
+| [E59d live](../evidence/e59/README.md#live-throughput-missed-the-repeatability-target) | Short C4 median TTFT 628 → 571 / 649 → 548 ms (32–57 tokens). | Wall rates: C1 −0.81% / −1.41%, C4 +0.37% / +7.56%. |
+| [E60a 32K arrival, three peers](../evidence/e60/README.md) | Decoding after each chunk cut median longest pause 5.28 → 1.92 s twice; midpoint only to 3.66/3.53 s. | Every chunk: p95 gap 24 → 65–67 ms. Midpoint: time in >1 s gaps 6.98 → 7.22/7.09 s. |
+| [E60b ordered CPU unpacking](../evidence/e60/README.md#e60b-separate-kernel-time-from-admission-order) | C4 TTFT 660 → 553 / 623 → 519 ms; 32/32 batches of 16-token replies finished faster. | At 256 outputs, wall +3.78% / −6.33%, p95 gap −2.70% / +7.24%. |
+| [E60b prefill only](../evidence/e60/README.md#e60b-follow-up-keep-the-original-decode-path) | C4 TTFT 665 → 539 / 672 → 558 ms; [vs shipped](../evidence/e60/README.md#e60b-qualification-against-the-shipped-image) 646 → 522 / 638 → 540 ms fresh. | Same 164 programs on four launches, correct/hour −3.11% / +2.77%, both p95 checks failed. |
+| [E60c paired callbacks](../evidence/e60/README.md#e60c-change-only-the-callback) | Same image, C4 wall 123.83 → 133.77 / 130.92 → 135.47 tok/s. Only one pair cleared 5%. | Solo −0.86% / −2.50%. [Same first request](../evidence/e60/README.md#e60c-follow-up-fix-the-first-request): answers matched, C4 +9.62% / −4.25%. |
+| [E60d cutoff 1,024 vs 256](../evidence/e60/README.md#e60d-gpu-prefill-won-from-640-rows) | At 640 actual rows, GPU saved 25.06% / 26.29% solo TTFT, 11.75% / 16.74% for C4 followers. | Solo at 1,023 rows saved 1.28–1.31 s; 256 cost ~0.53 s. |
+| [E60d cutoff 640](../evidence/e60/README.md#e60d-confirmation-keep-1024) | At 640 synthetic rows, solo saved 21.05% / 21.41%, followers 13.03% / 10.66%. An 8,192 + 1,023 arrival cut longest pause 2.83 → 1.56 s. | Mean loss improved but cluster z +2.073 exceeded ±2. Both p95 checks failed. |
+| [E60d cutoff 896](../evidence/e60/README.md#e60d-natural-prompts-896-starts-faster-but-misses-pacing) | At 896–1,023 rows, code/prose TTFT fell 21–22%/32–33% solo, 16–17%/23–25% for three followers. Quality passed. | At 896, solo prose p95 gaps 18–19 → 25 ms twice. Only 16 output tokens. |
+| [TK.3b precision replay](../evidence/e60/README.md#tk3b-keep-mxfp8-activations) | MXFP4 weights, MXFP8 → MXFP4 activations: median relative layer error vs BF16 3.22% → 16.51% C1, 3.26% → 16.86% C4. | Not accuracy or speed. Keep MXFP8. |
+| [E60d FP8 dispatch](../evidence/e60/README.md#e60d-faster-fp8-kernels-lost-throughput-at-four-streams) | GPU 0 dense work −1.18 ms/solo step; wall +4.19% / +4.59%. | C4 −12.56% / −11.30%, p95 gaps ~15% longer. |
+| [E60d CPU reuse](../evidence/e60/README.md#e60d-cpu-reuse-starts-sooner-but-misses-pacing) | C4 fixed-route time −15–17%, live TTFT −8.46% / −11.75%. | Wall −0.94% / +5.08%, C2 p95 gaps +9.42% / +11.37%. |
+
+December 19 follow-ups, each against stock with **packed Engram, 262K × 4**:
+
+| Trial | Result | Limit |
+|---|---|---|
+| [E60e cutoff 896](../evidence/e60/README.md#the-896-cutoff-saved-a-third-of-a-second-before-all-four-started) | At 896–1,023 rows, TTFT fell 20.2%/19.9% solo, 17.5%/18.5% for followers. All 540 natural answers passed. | At 256 outputs all four started 328/332 ms sooner but finished 343 ms later / 393 ms sooner. Control gained more at 512 in one order. |
+| [E60f prefill unpacking](../evidence/e60/README.md#e60f-faster-refills-without-changing-the-programs) | Short C4 TTFT −8.3–18.8%. Identical programs, 160/164 passed; correct/hour +5.8% / +14.2% / +13.4% / −3.9%. | [Pair 4](../evidence/e60/README.md#the-fourth-pair-started-sooner-and-finished-later): >500 ms pauses 61 → 26, sustained C4 wall 114.57 → 100.69 tok/s at 512 outputs. Only 56/164 finished sooner. |
+| [E60g interleave, one peer](../evidence/e60/README.md#e60g-one-peer-gets-more-frequent-updates) | Four chunks at 32K: longest gap 5.28 → 1.73 s twice. A departure also helped the survivor. | Two long pauses became four, caller TTFT +50–60 ms. All 12 disconnects waited through prefill. |
+
+[Stock](../evidence/e60/README.md#slow-periods-occur-on-both-images) delivered 2,060 correct/hour steady vs 1,890 alternating. In [224 identical replies](../evidence/e60/README.md#e60f3-identical-replies-slowed-during-compaction), heavy Linux memory compaction coincided with update gaps of 34.5 vs 30.5 ms (+12.3–13.0%). A [two-rank trace](../evidence/e60/README.md#e60f4-gpu-0-waited-longer-for-cpu-experts) attributed 3.57 of 3.82 extra ms to CPU expert wait. [Cleanup](../evidence/e60/README.md#e60f3-delayed-cleanup-stopped-during-prime) stopped before timing. No retroactive adjustment.
+
+#### TP2 drafts
+
+At 64K × 4, correct programs/hour and fixed-length throughput gave different answers. **Refill** means replacing each completed request immediately. Compare adaptive and fixed K=5 separately.
+
+| Trial | Completed work or throughput | Responsiveness and controls |
+|---|---|---|
+| [E61 DSpark K=2](../evidence/e61/README.md) | 208 GPU experts, chunk 4,096. Mixed solo wall 59.43 → 76.60 / 57.78 → 73.72 tok/s. Same 16 programs passed sooner twice. | p95 gaps more than doubled. One C4 follow-up: 108.73 → 79.77 wall tok/s. |
+| [E61a natural stops](../evidence/e61/README.md#e61a-faster-coding-despite-fewer-updates) | K=2, 16 more passes: correct/hour +44.3% solo, +20.4% staggered. Every solo program finished sooner. | ~3 tokens/update; solo p95 17 → 37 ms. Both modes paused >500 ms on all eight leaders. Four active together only 29–31% of wave time. |
+| [E61b five depths](../evidence/e61/README.md#e61b-why-four-streams-change-the-result) | Solo correct/hour 1,267 → 1,918/1,919 at K=3/4. Refill 2,155 → 2,582 at K=5. | At K=5, 31/64 paused >500 ms vs none off. Fixed C4 wall 110.96 → 62.88. Off won fixed C2 and C4 at every depth in both orders. |
+| [E61c 16 new programs](../evidence/e61/README.md#e61c-coding-wins-without-refill) | K=5 correct/hour +22.4% in groups of four, +15.3% with refill. All passed in both orders. | Refill median completion 8.38 → 7.18 s, TTFT 642 → 888 ms, >500 ms pauses 33 → 49. |
+| [E61c HumanEval](../evidence/e61/README.md#e61c-full-coding-and-responsiveness) | K=5 correct/hour +9.7% / +0.6%, 318 → 321 of 328. All tool pairs passed. | Median TTFT 494 → 770 ms; replies with >500 ms pauses 130 → 251. Eight reasoning replies: 191 → 211 / 199 → 259 s. |
+| [E61c 48 mixed requests](../evidence/e61/README.md#e61c-the-crossover-depends-on-concurrency) | K=5 vs matched 64K controls: solo +29.8% / +25.8%, C4 −14.0% / −23.6%. | Separate packed **262K × 4**, off: 114.71 wall across waves, 140.70 C4; fresh 16K/32K 4,426/4,567 tok/s in 3.603/6.990 s. |
+| [E61c C4 trace](../evidence/e61/README.md#e61c-verification-dominates-at-four-clients) | K=5 kept 2.65 tokens/client/step fixed vs 5.27 on code. Propose 2.51/2.59 ms, verify 134.85/138.92 ms. | Separate fixed C4 trace: CPU jobs overlapped 84.05 of 84.50 ms GPU idle at handoff; copies 0.24 ms. |
+| [E61d adaptive](../evidence/e61/README.md#e61d-mixed-throughput-and-pauses) | C4 handoff idle 8.87 → 4.53 ms/committed token vs K=5. Against off: mixed throughput +6.3% / +20.5%, GPU energy/token −17.8% / −23.9%. | C4 −5.0% / +15.9%; 12/6 gaps >250 ms vs zero in both controls. |
+| [E61d four refilling workers](../evidence/e61/README.md#e61d-every-program-started-later-and-finished-sooner) | All 16 correct programs started later but finished sooner. Median 8.46 → 6.79 s, queue 36.98 → 30.13 s (+22.7% correct/hour). | One pair, 208 GPU experts each. |
+
+At **262K × 4**, [E61f staggered agents](../evidence/e61/README.md#e61f-independent-coding-agents-at-262k--4) with adaptive verification delivered 680 vs 521 correct/hour solo, 982 vs 952 with four agents (+0.47% / +5.98% vs off, −4.85% / −0.72% vs fixed K=5). Sustained C4 fell 119.59/105.16 → 84.62/96.43 wall tok/s. Fresh 32K TTFT rose 473/507 ms. `adaptive` remains opt-in.
+
+Two E61e scheduler changes stayed out. [One extra turn](../evidence/e61/README.md#e61e-faster-starts-despite-a-wider-finish-spread) on adaptive K=5 cut last TTFT at simultaneous C4 starts 893 → 604 / 969 → 603 ms and >250 ms pauses 25 → 0 over 12 bursts. It never triggered on individual refills. [Finished rows only](../evidence/e61/README.md#e61e-a-finished-row-guard-helped-starts-but-lost-throughput) cut last TTFT 850 → 611 / 838 → 671 ms but lost 2.9% / 7.1% burst throughput without helping refills.
+
+#### Hyperflare TP2
+
+**Not qualified for greedy decoding.** [E68](../evidence/e68/README.md) changed all 32 requests for 0 or 0.2 to temperature 1. At 1, fresh 32K TTFT fell 7.03 → 3.43 / 7.16 → 3.59 s. Solo wall rose 77% / 61%, C4 7.6% / 8.8%, but last C4 start took 17% / 12% longer.
+
+- [E68a.1, four refilling clients](../evidence/e68/README.md#e68a1-four-clients-replacing-finished-tasks): at 1, correct/hour +15.0% / +34.9%; one reply per run paused >500 ms vs KT's 55/63. Passes out of 164: Hyperflare 156/160, KT 161/158. The ranking reversed with seed and order.
+- [E68a.2, separate export](../evidence/e68/README.md#e68a2-positive-temperatures-work-zero-still-samples): 0.2 worked but zero became 0.2. One launch, three fresh batches per test, 262K KV **total**. C1/C4 wall 98.38/123.20 tok/s, median last C4 start 1.038 s; 16K/32K 8,701/8,971 input tok/s in 1.837/3.558 s.
+
+### Earlier TP3 builds and ablations
+
+#### TP3 chunk size and packing
+
+| Test | Why shared service kept 3,840 and packing off |
+|---|---|
+| [E64 7,680](../evidence/e64/prefill.md) | Solo 64K–128K prefill +8.2–9.0%. Joining three streams with 64K finished the group 168 ms sooner on average but delayed all 18 active requests, even with both graph sizes available. |
+| [E64 four coding agents](../evidence/e64/coding.md) | At 7,680, +5.94% / +6.67% correct/hour depended on one program. On 96 other targets both passed the same 92: +2.95% / +2.73%. [Aligned 3,840](../evidence/e64/alignment.md) shortened the first interruption 470 ms but raised the median early gap at four 16K streams. |
+| [E64 packing, drafts off](../evidence/e64/packed.md) | Warm simultaneous 128-token prompts: all four saw text in 143/143 vs 250/255 ms. Packing lost all 14 pairs at 129 tokens and delayed the first burst after startup 26–27%. |
+| [E69 7,680](../evidence/e69/README.md#larger-chunks-help-long-prompts-but-delay-four-16k-clients) | 64K–128K prefill ~8% faster twice. Last of four 16K clients started in 2.77 vs 2.54 s. Worst full-window gap 185 → 315 ms. All four starts passed capacity. |
+
+#### TP3 candidates at temperature 1
+
+**Not the qualified comparison.** [E69, December 20](../evidence/e69/README.md#tp3-baseline-without-drafts) substituted 1 for 0 and 0.2 and [missed the score threshold once](../evidence/e69/README.md#sampling-and-scores-still-need-work). Both starts used 15,360 GPU experts, no drafts, NVMe Engram with a shared 32 GiB RAM cache. Four full 262,144-token windows without host KV required [extra GPU snapshot space](../evidence/e69/README.md#four-full-contexts-need-more-than-four-windows-of-cache). Short code decode (512 outputs/client) and fresh post-stress prefill were separate tests.
+
+| E69 | First start | Restart |
+|---|---:|---:|
+| C1 / C2 / C4 wall tok/s | 161.97 / 265.01 / 394.19 | 162.28 / 264.91 / 394.40 |
+| 16K input tok/s · TTFT | 23,131 · 0.694 s | 23,146 · 0.694 s |
+| 32K input tok/s · TTFT | 25,617 · 1.250 s | 25,650 · 1.249 s |
+| 64K input tok/s · TTFT | 26,548 · 2.406 s | 26,670 · 2.395 s |
+| 128K input tok/s · TTFT | 26,876 · 4.748 s | 26,927 · 4.739 s |
+
+[E69a.1, four coding clients](../evidence/e69/README.md#e69a1-four-coding-clients-at-temperature-1): both recipes passed 158/164 HumanEval twice, with different failures and [varying TP3 scores](../evidence/e69/README.md#fixed-input-scores-still-vary). TP3 vs TP2: 82.32/80.22 vs 292.48/302.78 s total, median TTFT 85/85 vs 478/494 ms, requests with >500 ms pauses 0/0 vs 55/65.
+
+| Build and test | Measurement | Caveat |
+|---|---|---|
+| [E70 MTP-5, 3,840](../evidence/e70/README.md#adaptive-verification-protected-four-streams-by-backing-off) | Off → adaptive: solo 162 → 222–236 tok/s, C4 395 → 403–405; fixed verification 323–328 C4. All six starts passed exact 262K × 4. | Fresh 16K/32K held at 23.1K/25.7K input tok/s, TTFT 0.70/1.24–1.25 s. |
+| [E70 four refilling workers](../evidence/e70/README.md#adaptive-finished-more-programs-but-delayed-their-first-tokens) | Adaptive raised correct/hour 6,359/6,542 → 8,017/8,372. Both 317/328 over two seeds. | Median TTFT 119 → 335/341 ms, worst gap 421/314 ms. |
+| [E70 hybrid Engram](../evidence/e70/README.md#one-resident-table-hid-nearly-all-the-wait) | Same predictor export, drafts off. One table in RAM: 16K/32K TTFT 0.700/1.233–1.237 → 0.622–0.623/1.154–1.156 s (25.8K/27.7K tok/s). All four 16K starts 2.62 → 2.44 s; C4 wall 393–394. | +8 s startup, +80 GiB working set. All eight passed 262K × 4, scores still varied. |
+| [E72 startup](../evidence/e72/tp3.md) | Hybrid without predictor, 16 workers verified all 460.5 GiB. First correct answer 107.69 → 96.46 s code, 107.63 → 96.40 s prose. | Long warmup cost 400–498 ms to save 34 ms on code, zero on prose. Skip on TP3 only. |
+| [E71 first combined run](../evidence/e71/README.md) | Hybrid, 16 workers, no drafts. C1/C2/C4 wall 162.83/265.61/394.84 tok/s. Fresh 16K/32K 25,065/26,853 tok/s in 0.640/1.192 s. Full windows overlapped 9.22 s; slot freed within 22.3 ms twice. | No zero temperature; same short prompt changed winner before sampling. |
+| [E71 decode vs wall](../evidence/e71/decode.jsonl) | Same 512-token batches: summed 167.07/274.03/412.42 tok/s, 5.02/3.18/2.21 GPU J/output token. | Four full windows: 417.14 summed vs 85.04 wall. Ingesting 1,044,480 tokens took 38.62 s to last start in a 48.17 s batch. |
+| [E71 loopback](../evidence/e71/README.md#the-first-packet-carries-http-headers) | Separate start: 16K/32K headers at 5.336/9.589 ms, text at 0.622/1.155 s (25,846/27,700 tok/s). | [Probe](../scripts/bench-tp3-stream.py) separates kernel receive, client read, first event and text. All 52 first events were empty. |
+| [E71 two restarts](../evidence/e71/README.md#two-restarts-completed-388-requests-at-temperature-1) | 388/388 requests. C4 HumanEval 157/164 and 161/164, 7,004/7,151 correct/hour including failures. Median TTFT 84 ms twice; longest gaps 209/211 ms. | vs original TP3: +0.61 percentage points (paired 95% interval −0.61 to +1.83), no clear change. |
+
+#### TP3 repeatability tests
+
+These experiments isolated changing scores. A repeated first token does not guarantee the same program, and a score change does not establish worse answers. Do not transfer E71 timings or capacity between builds.
+
+| Test | What repeated and what still changed |
+|---|---|
+| [E69a fixed-order sums](../evidence/e69/README.md#fixed-order-expert-sums-stabilize-short-prompts-only) | Separate export honored 0.2–1.0; [HTTP build](../evidence/e69/admission.jsonl) rejected unsupported values early. Neither supported greedy. Fixed sums repeated 128 tokens but diverged past 512. Both streamed four full windows; one pair cost +1,174 MiB/card and 393.85 vs 405.86 C4 wall tok/s. |
+| [E69a position ties](../evidence/e69/README.md#the-tie-fix-stopped-working-by-520-input-tokens) | With fixed sums, 515-token rank disagreements 8/10 → 0/10, exact matching-graph prefix pairs 76/212 → 97/212. At 520 tokens only 1/20 matched, full documents 0/48. |
+| [E69a.3 greedy export](../evidence/e69/README.md#one-coding-result-changed-under-the-same-settings) | One launch, temperature/seed 0: C4 160/164 and 159/164, 355.79/356.56 wall tok/s, 85 ms median TTFT. Picked 8,192/8,192 maxima but 29 programs changed, one pass became a failure. |
+| [Separate kernels](../evidence/e69/README.md#short-decode-stabilized-without-changing-tp3) | Changes 29 → 7. Both 319/328 with one verdict flip. Wall 356.17 → 304.01, correct/hour 6,926 → 5,859 (−15.4%). Fusing only feed-forward also stabilized short code (untimed). All three changed the first token at 12,288 inputs. |
+| [Ordered attention](../evidence/e69/README.md#a-stable-first-token-does-not-guarantee-stable-code) | Same schedule: scores matched on 216/216 prefix and 48/48 document pairs. Greedy: 25/25 nonempty pairs matched first token and score, 15/25 full answer. Different schedules flipped 2/17 first tokens. Requests reused. [Two regrades of 2,296 programs](../evidence/e69/README.md#random-test-inputs-did-not-explain-the-coding-failure): zero flips. |
+| [Engram rounding](../evidence/e69/README.md#rounding-once-did-not-stabilize-the-first-token) | [512-row sum](../evidence/e69/README.md#one-pass-preserves-precision-without-an-fp32-buffer) 15.06–15.15 µs vs two BF16 adds 25.97–29.47. In 48 one-token requests without decode, same-schedule top four matched 15/15; different schedules flipped 4/21 winners on two prompts. No end-to-end timing. |
+| [Offline prefill](../evidence/e69/README.md#a-few-changed-cache-entries-reached-hundreds-of-queries) | Matching arithmetic across two graphs cut layer-one expert disagreements 267 → 0 on 19,342 rows. Fixed cache projections cut attention differences 861 → 0 on 3,054 queries. Layer-two value projection 95.38 vs 68.51 µs at 3,072 rows, not TTFT. |
+| [Offline first token](../evidence/e69/README.md#fixed-arithmetic-repeated-the-first-token-offline) | Same incoming cache: disagreements 2/7 → 0/7 on a document and six variants. [Seven more inputs, three graphs](../evidence/e69/README.md#three-graph-sizes-agreed-on-seven-more-inputs): 1/7 → 0/7; both predicted 4/7 source tokens. [Chunk split](../evidence/e69/split.jsonl): all 904,960 scores matched. |
+| [Live prefill](../evidence/e69/README.md#live-prefill-repeated-the-first-token) | 150 requests, no decode: all ten schedules matched first tokens, top four scores matched 287/287 nonempty pairs. Splitting 520 tokens moved 7/519 probabilities by up to 1.62 points. |
+| [Ordered decode](../evidence/e69/README.md#ordered-decode-still-changed-the-function-signature) | 123/123 completed. Temperature/seed zero, 1,620/1,620 maxima after warmup. Ten identical solo requests produced seven 64-token continuations, two signatures after the same 13 tokens. Stopped before timing or grading. |
+| [Synchronized projections](../evidence/e69/README.md#short-code-repeated-while-seven-documents-still-diverged) | Next 123 requests: 1,640/1,640 maxima, all ten code attempts matched. Still 7/16 document answers changed, including 12 vs 32 tokens on matching schedules. No throughput, grading or full-window test. |
+| [Long documents](../evidence/e69/README.md#decode-chose-different-positions-from-the-same-cache) | Twelve identical incoming caches; layer two chose 25 of 27 tied positions differently. Logical order cut mismatches 26,613 → 0 in 36,288 offline checks (widths 1/2/4), +4.51–4.76 µs/single-row selector. [Ordered intermediate trims](../evidence/e69/README.md#every-trim-must-use-the-same-tie-order) passed 6,720 more checks and 36/36 nonempty live pairs. |
+
+## Earlier measurements
+
+September–October 2026, **not current defaults**. Use the [qualified contexts](#qualified-contexts) for Flash-1214. The tables below retain older hardware, engine and memory limits so the experiments can be compared on their own terms.
+
+[TP2 layout](#deployment-snapshot-t330-2026-10-10) · [V4-Flash baseline](#e8-baseline-deepseek-v4-flash-0731-nvfp4-tp2-2--rtx-pro-6000-max-q) · [Bug C erratum](#bug-c) · [Context tests](#context-tests) · [Quality checks](#quality-checks)
+
 ## Deployment snapshot (T3.30, 2026-10-10)
 
-Where the 475 GiB checkpoint lives at the shipped default (262K × 4 since 2026-10-11; 64K × 4 when the snapshot was taken; the rungs change only the KV pool). Byte figures come from `scripts/checkpoint-budget.py` ([FEASIBILITY §1](FEASIBILITY.md), `evidence/budget-*.json`); the per-rank numbers are SGLang's own log lines in `evidence/t329/262k-4slot-682fc6a0/launch-container.txt` and the 1M run; the host figures are the serve manifests (`box.meminfo`, `box.engram_residency`).
+The 475 GiB checkpoint used two 96 GiB cards. At the time, 64K × 4 was standard; 262K × 4 became the default October 11. [Shard sizes](FEASIBILITY.md), [hardware](HARDWARE.md), [host memory and Engram residency](../evidence/t329/262k-4slot-682fc6a0/manifest.json) and [SGLang's allocation log](../evidence/t329/262k-4slot-682fc6a0/launch-container.txt) distinguish model bytes from runtime allocations.
 
-| Tier | What | Size | Format | Where | Evidence |
-|---|---|---|---|---|---|
-| GPU (both cards, TP2) | attention (CSA2 + lightning indexer), shared expert, dense projections, Engram projections / router / norms | ≈ 0.6 GiB routed-side glue + the dense stack; **86.3 GB per rank at "Load weight end"** (all GPU-resident weights incl. the GPU experts below) | FP8 e4m3 dense | each rank holds its TP half | `launch-container.txt` line 301 (`mem usage=86.30 GB`) |
-| GPU (both cards) | **219 of 384 routed experts per layer** × 40 layers = 8,760 experts, chosen per layer by `config/expert-map-el8-mix-219.json` (T3.8b hot map) | 17.9 MiB per expert → 3.83 GiB per layer → **≈ 153 GiB** across both cards (≈ 76.6 GiB per rank; the rank split is by expert, not by row) | **MXFP4** (e2m1 + UE8M0 block scales), native SM120 `cutlass_fused_moe` | split over the two ranks | `scripts/checkpoint-budget.py` (avg routed expert 17.9 MiB; 6.72 GiB per layer of 384) |
-| CPU / DRAM | **165 of 384 routed experts per layer** = 6,600 experts, computed by kt-kernel (16 threads, `KT_CPUINFER=16`, D=4 deferral) | 2.89 GiB per layer → **≈ 115 GiB** host DRAM, memfd-backed shared arenas (patch 0003) so both ranks map one copy | MXFP4, kt-kernel AVX2/AVX-512 MXFP4 path | host DRAM (246.8 GiB installed, DDR5-6400, FCLK 2100) | `evidence/t329/262k-4slot-682fc6a0/manifest.json` `box.meminfo`; [HARDWARE](HARDWARE.md) |
-| NVMe (page cache) | **Engram tables** (layers 1 and 14): shards `model-00047` and `model-00048-of-00048.safetensors`, 94.6 GiB each | **188.83 GiB** (183.1 FP8 + 5.7 scales) | FP8 e4m3 + UE8M0 scales, read in place via `mmap` + page cache (`ENGRAM_FILE_PREFETCH=ahead`, `ENGRAM_CHUNK_AHEAD=1`, 16 reader threads) | Samsung 9100 PRO; 0.1 % resident before a serve (manifest), rows pulled on demand | manifest `box.engram_residency`; T3.20 (c) in the T3.19/T3.20 ROADMAP entries |
-| GPU | **KV cache** (FP8 e4m3 MLA latent, 1,630 B per full-attention token per rank; SWA layers 21–39 keep a fixed 128-token window) | 64K × 4: pool 278,528 tokens ≈ **0.45 GB per rank** (+ SWA pool); 262K × 4 and 1M × 1: pool 1,064,960 tokens ≈ **1.74 GB per rank** + 0.41–0.56 GB SWA pool; `MAX_TOTAL_TOKENS = slots × context + 16,384` | FP8 | both ranks (TP halves) | `DSV4 memory calculation: bytes_per_full_token=1630.00`, `DSV4 pool sizes: full=1064960` (262K × 4 and 1M × 1 launch logs); `serve_config.py` `MAX_TOTAL_TOKENS` |
-| GPU | prefill transients: streamed-prefill CPU-tier staging **1.50 GiB per rank**, FlashInfer workspace ≈ 1 GiB, `cutlass_fused_moe` workspace (E34d-v) | after capture **5.38 / 5.30 GB free** per rank at 262K × 4 (nvidia-smi 94,118 / 94,187 MiB used); min free under 4 × 253K stress 2,533 / 2,468 MiB at 64K × 4, 547 / 574 MiB at 1M × 1 | — | both ranks | `serve-log-excerpt.txt` (64K × 4), `launch-container.txt` line 322 (262K × 4), `stress-kv.json` |
+| Tier | Contents | Footprint |
+|---|---|---|
+| TP2 GPU weights | CSA2 and lightning indexer, shared expert, dense FP8 e4m3 stack, Engram projections, router and norms (~0.6 GiB routing overhead) | 86.30 GB/rank at load **including** routed GPU experts |
+| GPU experts | 219/384 per layer × 40 = 8,760, `expert-map-el8-mix-219.json`; native SM120 `cutlass_fused_moe`, MXFP4 e2m1 + UE8M0 | 17.9 MiB/expert, 3.83 of 6.72 GiB/layer, ~153 GiB total (~76.6/rank) |
+| CPU experts | 165/layer = 6,600, kt-kernel AVX2/AVX-512 MXFP4, 16 threads, D=4; patch 0003 shares one copy between ranks | 2.89 GiB/layer, ~115 GiB weights in 136 GiB memfd arenas. Host 246.8 GiB DDR5-6400, FCLK 2100 |
+| NVMe Engram | Layers 1 and 14, shards 47–48 (~94.6 GiB each), Samsung 9100 PRO, `mmap`, 16 readers, `ENGRAM_FILE_PREFETCH=ahead`, `ENGRAM_CHUNK_AHEAD=1` | 188.83 GiB (183.1 FP8 + 5.7 UE8M0 scales), 0.1% resident before launch |
+| GPU KV | FP8 MLA, 1,630 B/full token/rank; `MAX_TOTAL_TOKENS = slots × context + 16,384`. SWA layers 21–39 keep 128 tokens. | 64K × 4: 278,528 tokens, 0.45 GB/rank. 262K × 4 or 1M × 1: 1,064,960, 1.74 GB/rank plus 0.41–0.56 GB SWA |
+| GPU prefill | 1.50 GiB streamed staging and ~1 GiB FlashInfer workspace per rank | At 262K × 4: 5.38/5.30 GB free **after pool allocation**, 3.29/3.22 GB at decode capture end. Prefill transients set the limit. |
 
-Reading: the two 96 GiB cards are full of weights (86.3 GB per rank before the KV pool), which is why every context rung costs almost nothing in KV (1.7 GB per rank for a 1,064,960-token pool) and why the ladder is bounded by prefill transients, not by KV. The CPU tier is 42 % of the routed experts by count but, after the T3.8b hot map, only ≈ 15 % of the routed traffic at decode. Engram is the only tier that touches the disk at runtime; the first 16K prefill after a serve runs at 600–640 tok/s while its rows are faulted in (T3.39 window 1, `evidence/t339/`). ~~After which the pages stay in the 94 GB page cache~~ **Corrected 2026-10-11 (T3.10 / E40): the first request's extra ~19 s was the serving-time Triton compile of the first chunk-sized prefill, not Engram, and the page cache the Engram rows got after a serve was only ~10 GiB** — weight load leaves ~73 GiB of non-Engram shard pages that nothing reads again, and with the 136 GiB kt expert shm they pinned the Engram tables to ~10 GiB with evictions during the first smoke (`loaded −91,241 pages` on a 32K prompt). Since `wait-ready.py` drops those pages (`posix_fadvise(DONTNEED)`, no root) the Engram tables grow monotonically (27 GiB after two warm runs, 80 GiB after a 4 × 260K stress, no evictions), prefill 16K reads 4,248 instead of 3,311 and the stress 257 s instead of 320 s on the same shape (`evidence/t310/`). A cold-Engram request (rows not yet resident) still costs +1.7–3.1 s per request (+24–66 % of the warm TTFT at 16K–32K), which the chunk-ahead prefetch cannot hide for the first chunk; the headline prefill is measured warm.
+**[T3.10/E40 correction, October 11](../evidence/t310/README.md):** Triton compilation on the first large prefill, not Engram, explained most of the extra ~19 s. Unused shards occupied ~73 GiB, leaving ~10 GiB for Engram, not 94 GB (32K evicted 91,241 pages). `wait-ready.py` dropped them with unprivileged `posix_fadvise(DONTNEED)`. Residency reached 27 GiB after two warm runs and 80 GiB after 4 × 260K stress without eviction. 16K rose 3,311 → 4,248 tok/s, stress fell 320 → 257 s. Cold first-chunk reads still added 1.7–3.1 s (24–66% of warm TTFT at 16K–32K).
 
 ### Headline progression over the project
 
-Each column is one serve; the evidence directory holds the stamped JSON. C1 / C4 are median per-sequence / wall tok/s (512 forced tokens, distinct prompts); prefill is median tok/s with the client TTFT in brackets. GPU power under hybrid load was only sampled on the early serves until T3.35's keyed 262K × 4 serve (last column): decode draws 185–218 W per card at 2,280–2,325 MHz, prefill 180–196 W at 2,160–2,200 MHz with a handful of 500 ms samples at the 325 W cap and no thermal throttling; max 83 °C at C1.
+Selected TP2 runs, not a controlled comparison. Rates in tok/s. E19/E21 used 256 outputs; the later qualification runs used 512. FCLK/MCLK rose from 2000/3200 to 2100/3200 at [BIOS slot 3](../evidence/bios-trials/2026-09-23-boot12-slot3-2nd-cold-boot/).
 
-| | E19 first serve (2026-09-22) | E21 D=4 (2026-09-23) | E28 + BIOS slot 3 (2026-09-23) | E34b–d tiling, chunk 8192 (2026-10-08) | `1eeb48cd` (2026-10-09) | `9d481b0b` T3.8b map + T3.20 (c) (2026-10-10) | **`124ca1de` 64K × 4 default, window 2 (2026-10-10)** | `682fc6a0` 262K × 4 (2026-10-10) |
-|---|---|---|---|---|---|---|---|---|
-| Experts GPU / CPU per layer | 208 / 176 | 208 / 176 | 226 / 158 | 226 / 158 | 219 / 165 (checkpoint order) | 219 / 165 (hot map) | **219 / 165 (hot map)** | 219 / 165 (hot map) |
-| Prefill chunk | 4096 | 4096 | 4096 | 8192 | 8192 | 8192 | **8192** | 8192 (+ idea-8 lever) |
-| C1 tok/s (summed / wall) | 14.0 / — | 38.5 / — | 42.0–42.6 / 37.2–40.1 | 41.4 / 39.5 | 41.6 / 39.7 | 58.0 / 56.2 | **57.6 / 55.8** | 57.9 / 56.1 |
-| C4 wall tok/s | (artifact) | — | 56–57 | 54.2 | 54.0 | 118.8 | **116.2** (121.0 aggregate) | 118.0 (123.1 aggregate) |
-| Prefill 16K tok/s (TTFT) | 216 | 837 (E22) | 845 → 1,048 (E34b) | 1,438 → 1,512 | 1,887 | 2,195 (7.3 s) | **2,934 cold (5.5 s) / 3,264 warm (4.9 s)** | 3,191 (5.0 s) |
-| Prefill 32K tok/s (TTFT) | — | — | — | — | 1,901 | 2,499 | **3,532 cold (9.1 s) / 3,508 warm** | 3,115 (10.3 s) |
-| Context × slots qualified | 32K × 4 (pool 15× oversized) | 32K × 4 | 32K × 4 (E27 soak) | 64K × 4; 512K × 1 | 64K × 4; 262K × 4 (chunk 4096); 1M × 1 | 64K × 4 on the map | **64K × 4 (launcher default)** | 262K × 4 at chunk 8192 (guard opened); 512K × 1 and 1M × 1 single-slot |
-| GPU power / temperature under load | C1 144 / 159 W, C4 172 / 189 W; 67–73 °C (300 W cap) | ≤ 129 / 148 W (E23 R1) | 325 W cap (T2.9 policy) | 325 W cap | 325 W cap | 325 W cap | **325 W cap, not sampled** | **busy-median C1 205 / 218 W (max 83 °C), C4 185 / 198 W (79 °C), prefill 16K 180 / 188 W, 32K 188 / 196 W (80 °C); 0 thermal-throttle samples, 2–5 power-cap samples per card during prefill** (`evidence/t335/smoke-262k/power-summary.json`, same serve shape, 2026-10-10) |
-| FCLK / MCLK | 2000 / 3200 | 2000 / 3200 | **2100 / 3200** (slot 3) | 2100 / 3200 | 2100 / 3200 | 2100 / 3200 | **2100 / 3200** | 2100 / 3200 |
-| Evidence | `evidence/e19-dsv41-first-serve/` | `evidence/e21-kt-fixed-floor/`, `evidence/e23-spec-decode/r3/` | `evidence/t36g-placement/`, `evidence/bios-trials/2026-09-23-boot12-slot3-2nd-cold-boot/` | `evidence/e34-indexer-memory/b/`, `d/` | `evidence/e34-indexer-memory/d-v-ii/` | `evidence/t38b/`, `evidence/t320-engram-prefetch/chunk-ahead/on/` | **`evidence/t339/window2/qual/`** | `evidence/t329/262k-4slot-682fc6a0/` |
+| Run | GPU/CPU, chunk | Context × slots | C1 summed / wall | C4 wall | Prefill 16K / 32K |
+|---|---|---|---|---|---|
+| [E19](../evidence/e19-dsv41-first-serve/), Sep 22 | 208/176, 4096 | 32K × 4, pool 15× oversized | 14.0 / — | [invalid](#bug-c) | 216 / — |
+| [E21](../evidence/e21-kt-fixed-floor/) D=4 | 208/176, 4096 | 32K × 4 | 38.5 / — | invalid | 837 (E22) / — |
+| [E28](../evidence/t36g-placement/) + slot 3, Sep 23 | 226/158, 4096 | 32K × 4 | 42.0–42.6 / 37.2–40.1 | 56–57 | 860 (E27 soak) / 845 (E28) |
+| [E34b tiling](../evidence/e34-indexer-memory/b/), Oct 8 | 226/158, 4096 | 64K × 4 | 42.14 / 40.20 | — | 1,048 / 1,042 |
+| [E34d-ii](../evidence/e34-indexer-memory/d-ii/), Oct 8 | 219/165, 8192 | 64K × 4 | 41.39 / 39.45 | 54.16 | 1,438 / 1,526 |
+| [1eeb48cd](../evidence/e34-indexer-memory/d-v-ii/), Oct 9 | 219/165, 8192 | 64K × 4 | 41.61 / 39.69 | 54.03 | 1,887 / 1,901 |
+| [el8 map](../evidence/t38b/qual-el8-mix/), Oct 10 | 219/165, 8192 | 64K × 4 | 57.97 / 56.2 | 118.8 | 2,013 / 2,270 |
+| [9d481b0b](../evidence/t320-engram-prefetch/chunk-ahead/on/), Oct 10 | el8, 8192 | 64K × 4 | 57.89 / 56.08 | 117.57 | 2,195 / 2,499 |
+| [124ca1de](../evidence/t339/window2/qual/), Oct 10 | el8, 8192 | 64K × 4 | 57.61 / 55.79 | 116.18 | 2,934 / 3,532 |
+| [682fc6a0](../evidence/t329/262k-4slot-682fc6a0/), Oct 10 | el8, 8192 | 262K × 4 | 57.86 / 56.07 | 118.05 | 3,191 / 3,115 |
 
-Single-slot long-context rungs on the same default (T3.29, `evidence/t329/`): 512K × 1 — 508,445-token prompt TTFT 369 s, needles 6/6 at 443,617 tokens, C1 41.6 / 39.7, min free 1,091 / 1,016 MiB; 1M × 1 — 1,019,251-token prompt TTFT 803–810 s, needles 6/6 at 887,387 tokens, C1 41.3 / 39.4, min free 547 / 574 MiB (both need `MEM_FRACTION_STATIC=0.962`).
-
-What moved each number: E21's D=4 deferral let the GPUs run ahead of the CPU tier (C1 14 → 38); the BIOS slot-3 profile (FCLK 2100) and the 226-expert placement bought the next 10 %; E34b's indexer tiling and chunk 8192 roughly doubled prefill; T3.20 (c)'s Engram ahead-prefetch and chunk-ahead gather took 16K prefill from 1,887 to 2,195; T3.8b's per-layer hot-expert map cut the CPU-tier route share from 42 % to 15 % and lifted C1 to 58 and C4 to 119; T3.39's three transient removals and the layer-wise prefill restructure took 16K prefill to 2,934–3,264.
+[T3.35 power trace](../evidence/t335/smoke-262k/power-summary.json), separate 262K × 4 launch at 325 W: busy medians C1 205/218 W (max 83 °C), C4 185/198 W (79 °C), 2,280–2,325 MHz. Prefill 16K 180/188 W, 32K 188/196 W (80 °C), 2,160–2,200 MHz. No thermal throttling, 2–5 cap samples/card in prefill. `124ca1de` had the same cap but no power samples.
 
 ## Scoreboard — GLM-5.3-Flash vs DSV4-Flash on this box (as of 2026-09-21)
 
-Best measured runs with one harness (`scripts/bench-decode.py`, `bench-prefill.py`, `verify.py`), 2 × RTX PRO 6000 Max-Q, 300 W unless stated. Medians are what to plan on; "best run" is the ceiling seen. Neither column measures answer quality beyond synthetic retrieval.
+Older two-card recipes, 300 W unless noted. Medians and best runs differ. Speculative acceptance depends on the prompt. Retrieval alone does not measure answer quality.
 
 | Metric | GLM-5.3-Flash (EXL3 4-bit, DFlash K5) | DSV4-Flash (NVFP4, DSpark K5) | Winner |
 |---|---|---|---|
@@ -313,20 +309,14 @@ Best measured runs with one harness (`scripts/bench-decode.py`, `bench-prefill.p
 | C16 batched decode, wall, median | 589 (300 W) / **642 (325 W)** | **1,213** (1M profile) / 1,258 (262K profile) | DSV4 ~2× |
 | C16 batched decode, best single run | 642 wall | **1,338 wall** | DSV4 |
 | C16 sustained, 15 runs at 325 W | 607 | not run | — |
-| Prefill 32K | 4,462 (E14) / 4,429 (325 W) | **8,582 best run**; 8,256–8,376 medians | DSV4 1.9× |
+| Prefill 32K | 4,462 (E14) / 4,429 (325 W) | 8,582 best in first T2.9 sweep; rerun medians 8,256 / 8,360 | DSV4 1.9× |
 | Prefill 1M | **3.8K tok/s, 261 s** (flat curve) | 1.9K tok/s, 504 s | GLM 2× |
-| Needles at 262K / 1M | 6/6 | pass | tie |
+| Needles (actual tokens, E14) | 6/6 at 251,490 | 6/6 at ~222K | tie |
 | Usable concurrent sequences | ≈ 20 (Mamba state ≈ 4.9 % of KV pool each) | 16 slots sharing 1.18M KV tokens | shape-dependent |
 | Weights per card / free for KV | **64.7 GiB / 16.2 GiB** | 83.2 GiB / 5.7 GiB | GLM |
 | Effect of 325 W cap | **+9 % C16, +5 % prefill** | 0 % / +1 % | — |
 | tok/s per W, C16 decode | 0.98 | **2.02** | DSV4 2× |
 | Modalities | text + images (16 per prompt) | text | GLM |
-
-**Verdict:** DSV4-Flash wins throughput about 2× across decode and short prefill and 2× on efficiency; GLM wins long-context prefill (cold 1M prompt in 261 s vs 504 s), VRAM headroom and vision. DSV4-Flash's decode lead is partly DSpark's higher acceptance, which is content-dependent. Both recipes now carry their measured best profiles (GLM: 16 slots, capture derived; DSV4: 16 slots, util 0.9651, capture 96) and the 325 W cap decision is in HARDWARE.md.
-
-**Where V4.1-Flash stands (2026-10-10; the generated headline table above is the single-serve record, this paragraph the narrative):** launcher default 219 GPU / 165 CPU experts placed by the el8 mix map (`KT_EXPERT_MAP`, T3.8b), `CHUNKED_PREFILL_SIZE=8192`, 64K × 4 slots, D=4, spec off, (262K × 4 qualified as a per-rung override on `682fc6a0`, 2026-10-10: 4 × 253K stress 350 s, C1 / C4 unchanged, ≈ 0.1–0.2 GB trough — T3.29 paragraph below), overlay ~~`c777da2d`~~ ~~`9d481b0b`~~ `124ca1de`: **C1 58.0 median / 56.2 wall tok/s, C4 123.9 / 118.8 wall, prefill ~~2,013 / 2,270 tok/s at 16K / 32K cold (TTFT 8.0 / 14.1 s)~~ ~~2,195 / 2,499 tok/s at 16K / 32K cold, 2,345 / 2,612 warm (TTFT 7.3 / 12.8 s) since T3.20 (c), overlay `9d481b0b`~~ **2,934 / 3,532 tok/s at 16K / 32K cold, 3,264 / 3,508 warm (TTFT 5.5 / 9.1 s) since T3.39 window 2 (shared weight arenas, no host export), overlay `124ca1de`**, needles 6/6 at 55K tokens, 4 × 62K stress ~~109 s~~ ~~104 s~~ 80.5 s** (`evidence/t38b/qual-el8-mix/`, `evidence/t339/window2/qual/`). ~~(2026-10-08): C1 41.3 median / 39.4 wall tok/s, C4 56.3 / 54.2 wall, prefill 1,504 tok/s at 16K (TTFT 10.7 s), needles 6/6 at 55K tokens~~ on checkpoint-order placement; quality gate is the pooled 65,653-token corpus (T3.28 section). Chunk 16384 measured +22 % prefill at −4.4 % decode (E34d-iv) and was not taken. Earlier standing lines are kept below for the record.
-
-**Where V4.1-Flash stands (2026-09-22):** the 2-GPU sglang-kt hybrid decodes at 38.5 tok/s C1 / 147 tok/s C4 and prefills at 216 tok/s — 3.4× below GLM's C1 and 18× below its prefill. See the E19–E21 section below.
 
 ## Checkpoint budget (measured from shard headers, P0)
 
@@ -340,11 +330,11 @@ Source: [`evidence/budget-*.json`](../evidence/) via [`scripts/checkpoint-budget
 
 ## Placement verdict (derived, P0)
 
-Source: [`scripts/feasibility-calc.py`](../scripts/feasibility-calc.py); table reproduced in [FEASIBILITY.md §3](FEASIBILITY.md). 2 × RTX PRO 6000 with Engram in host DRAM: **−112.1 GiB** VRAM margin. Does not fit.
+With only Engram in host DRAM, the original [calculator](../scripts/feasibility-calc.py) put the two-card VRAM shortfall at **112.1 GiB**. See [sizing assumptions](FEASIBILITY.md).
 
 ## E1–E4 host microbenchmarks
 
-E1 and E3 were run on this host while the GLM container was serving (GPU-free; CPU mostly idle). E2 and E4 need the GPUs. Raw JSON: [`evidence/e1-dram-bandwidth.json`](../evidence/e1-dram-bandwidth.json), [`evidence/e3-engram-gather-dram.json`](../evidence/e3-engram-gather-dram.json), [`evidence/e3-engram-gather-nvme0.json`](../evidence/e3-engram-gather-nvme0.json), [`evidence/e3-engram-gather-nvme1.json`](../evidence/e3-engram-gather-nvme1.json).
+[E1](../evidence/e1-dram-bandwidth.json) and E3 ([DRAM](../evidence/e3-engram-gather-dram.json), [9100 PRO](../evidence/e3-engram-gather-nvme0.json), [T705](../evidence/e3-engram-gather-nvme1.json)) ran alongside GLM with a mostly idle CPU. [E2/E4](../evidence/e2-e4-gpu-pcie-bandwidth.json) used both GPUs.
 
 | Experiment | Metric | Hypothesis | Measured |
 |---|---|---:|---:|
@@ -364,24 +354,34 @@ E1 and E3 were run on this host while the GLM container was serving (GPU-free; C
 | E25 write / write-nt / copy / copy-nt / triad, 16 threads split | GB/s (bytes moved) | — | 77.8 / 96.8 / 115.1 / 136.4 / 121.7 (each exactly 2× the one-CCD figure) |
 | E25 kt-shaped expert reads (random 21.8 MiB chunks, barrier per 1 / 3 / 100 chunks), 16 threads | GB/s | ≈ E17's 127 | 121.0 / 120.2 / 124.8 (2 MiB pages); 4 KiB pages within 1 %; 32 SMT threads **91.8** |
 | E25 CPU read + GPU0 / GPU1 / both H2D at once | GB/s | additive (E4b) | 122.0 + 57.0; 124.8 + 56.9; **121.2 + 57.0 + 57.0 = 235** (CPU −3 %) |
-| E6 stage 0 CPU expert GEMV, 101 experts/token, bf16, 16 threads | ms/token; GB/s | ≤ 13 ms (≤ DRAM time) | **76.1 ms** (7.15 GiB bf16) = **93.9 GB/s** → ≈20 ms at MXFP4 bytes |
-| Hybrid decode ceiling, 2 GPUs, CPU compute (`feasibility-calc.py --layout hybrid-cpu`; 1000 / (5 ms + 1.75 GiB ÷ DRAM GB/s)) | tok/s | 56 @146; 89 @300 | **50 @125** (E1b); 40 @94 (E6 s0 sustained) |
-| PCIe-streaming fallback ceiling, 2 GPUs (1000 / (5 ms + 1.75 GiB ÷ E4 aggregate)) | tok/s | ~42 @100 GiB/s | **46 @114 GB/s** |
-| **Split ceiling** (Option B2: CPU compute + PCIe streaming, E4b additive) | tok/s | — | **78 @125+114; 71 @94+114** |
-| E13 s1 MXFP4 grouped GEMM decode, gate/up 6×[1×4608×5120] | µs; weight GB/s | ≥ 1.3× Marlin | **53.8 µs; 1,397 GB/s** (93 % of E2) — Marlin pending (K5) |
+| E6 stage 0 CPU expert GEMV, 101 experts/token, bf16, 16 threads | ms/token; GB/s | ≤ 13 ms | **76.1 ms** (7.15 GiB bf16), **93.9 GB/s** |
+| E13 s1 MXFP4 grouped GEMM decode, gate/up 6×[1×4608×5120] | µs; weight GB/s | ≥ 1.3× Marlin | **53.8 µs; 1,397 GB/s** (93 % of E2), no Marlin control here |
 | E13 s1 decode, down 6×[1×5120×2304] | µs; weight GB/s | — | **39.6 µs; 949 GB/s** |
 | E13 s1 prefill, gate/up 384×[64×4608×5120] | ms; TFLOPS | — | **3.46 ms; 335 TFLOPS** |
 | E13 s1 dense proxy, gate/up 6×[4096×4608×5120] | TFLOPS | ~2,000 dense spec (600 W card) | **1,060** at 300 W |
 
-How to read E1 and E3:
+**Harness limits.** E1 used `memoryview` copies in separate processes on 4 KiB pages, without non-temporal stores. The initial threaded result (flat 61 GB/s) measured the GIL. E3's Python DRAM rate is a lower bound. At 48 rows/token, a 64K prompt implies ~0.98 s of lookups (not the earlier 0.75 s) vs ~7.7 s on the 9100 PRO, or 66K vs 8.4K token-equivalents/s. Both drives missed 1 ms: each worker read 48 rows **serially** (~40–46 µs each, QD 16 overall). A parallel 40–60 µs/token was conjecture. The 9100 PRO's 2.2M IOPS spec assumes QD ≥ 256.
 
-- E1 is a Python `memoryview` memcpy in N processes (threads measured one core: the first version of the script held the GIL and reported a flat 61 GB/s at every thread count; that number is not in the table). 146 GB/s is 36 % of the 409.6 GB/s theoretical for 8 × DDR5-6400 and below the 250–320 GB/s hypothesis. It is a lower bound (no non-temporal stores, no hugepages, 4 KiB-page-faulted buffers); a STREAM run inside a container is the follow-up if the number ever matters. It now matters: the 2-GPU three-tier layout is DRAM-bandwidth-bound (FEASIBILITY.md §3a), so E1b replaces this lower bound with a C/torch read benchmark before the hybrid ceiling is quoted as final.
-- E3 DRAM: 3.15 M whole rows/s from Python (GIL-bound, so a lower bound on a native gather; the earlier 4.15 M figure read 2 bytes per row, R20) is 66K decode-token-equivalents per second and puts a 64K-token prefill's 3.1 M Engram lookups at ~1 s. Even this unoptimised path is two orders of magnitude faster than decode needs. **Engram-in-DRAM is not a bottleneck on this host.**
-- E3 NVMe: the harness does the 48 reads of one token *serially* on one thread, so the 1.90 ms p50 is 48 × ≈ 40 µs, i.e. the drive's unloaded 4 KiB O_DIRECT latency at queue depth 16. The `< 1 ms` pass criterion is therefore about the harness, not the drive: a native path issuing the 48 reads concurrently would see ≈ 40–60 µs per token. Throughput of 403K IOPS at QD 16 is consistent with the 2.2 M IOPS spec at QD ≥ 256. **Engram-from-NVMe is viable for decode on either drive** (8.4K token-equivalents/s on the 9100 PRO), and costs ≈ 7.7 s of lookups per 64K-token prefill versus 0.75 s from DRAM. That gap is why the 4-GPU profile puts Engram in DRAM, which this host can do and the 128 GB reference could not.
+**Projections, not served rates.** Scaling [E6](../evidence/e6-stage0-cpu-expert-gemv.json) to MXFP4 bytes gave ~20 ms. The original TP2 model charged 5 ms plus a 1.75 GiB transfer per step. CPU ceilings at 94 / 125 / 146 / 300 GB/s were 40 / 50 / 56 / 89 tok/s. PCIe alone gave ~42 at 100 GiB/s or 46 at 114 GB/s. Adding CPU reads at 94 or 125 GB/s to PCIe gave 71 or 78 tok/s (B2, later rejected in E30).
+
+### E25: CPU and memory bandwidth
+
+The Python client uses threads for HTTP streams. The expert engine uses native workers. [Torch reads](../evidence/e1b-dram-read-bandwidth.json), copies and GEMV measured different limits.
+
+| Threads on the 9955WX (16 cores / 32 SMT, 2 CCDs) | DRAM read (torch f32 sum) | memcpy-style copy (N processes) | bf16 expert GEMV effective |
+|---:|---:|---:|---:|
+| 1 | — | 60 GB/s | — |
+| 8 | 67 GB/s | 117 GB/s | — |
+| 16 | **125 GB/s** | 140 GB/s | **94 GB/s** (76 ms/token) |
+| 32 (SMT) | 118 GB/s | 146 GB/s | 78 GB/s (91 ms/token, p90 146) |
+
+[September 22 C/OpenMP suite](../plan/EXPERIMENTS.md): 8 GiB buffers, pinned workers, 2.8–5.2 GHz, 87–144 W socket, Tctl ≤57 °C. [One CCD](../evidence/e25-dram-revalidation/suite-cpu.json) read 39.9/62.1/62.8/63.1 GB/s at 1/2/4/8 threads. Split across both, 2/4/8/16/32 threads reached 105.9/125.2/124.5/125.0/118.6. E17 cold experts reached 127 (T=1, 1.08 ms/layer). [Concurrent DMA](../evidence/e25-dram-revalidation/suite-gpu-dma.json) raised total reads to ≥235 GB/s, consistent with [E4b](../evidence/e4b-dram-contention-cpu-vs-dma.json). Theoretical DDR5-6400: 409.6 GB/s, not a measured ceiling.
+
+[BIOS trials](BIOS-OPTIMIZATION-GUIDE.md): FCLK 2100 was unstable on Auto (boots 4–5). DDR5-6600 at FCLK 2000 gained nothing (6). At 2100 with VDDG 1050 mV / VSOC 1.20 V (7), per-CCD read reached 66.4, socket read 132.0, non-temporal write/copy 102.5/140.4 GB/s, C1 37.19 wall (+3.1%), zero MCE. VDDG 950 mV / VSOC 1.05 V (8–9) kept the speed at ~7 W extra idle. At 2200 neither voltage booted past GRUB.
 
 ## E8 baseline: DeepSeek-V4-Flash-0731 NVFP4, TP2, 2 × RTX PRO 6000 Max-Q
 
-Measured 2026-09-21 with this harness against the sibling deployment (`dsv4-nvfp4`: vLLM, `nvidia/DeepSeek-V4-Flash-0731-NVFP4`, TP2, `max_model_len` 1,000,000, `gpu_memory_utilization` 0.96, `max_num_seqs` **2**, DSpark K5, CUDA graphs on). Host otherwise idle (GLM container stopped). JSON in `evidence/baseline-v4-flash/`.
+[September 21](../evidence/baseline-v4-flash/), host otherwise idle: vLLM `nvidia/DeepSeek-V4-Flash-0731-NVFP4`, utilization 0.96, **two slots**, DSpark K5, CUDA graphs. The middle column reports the sibling recipe's own numbers.
 
 | Metric | Sibling recipe | This harness |
 |---|---:|---:|
@@ -398,17 +398,11 @@ Measured 2026-09-21 with this harness against the sibling deployment (`dsv4-nvfp
 | GPU power, C1 decode | — | **242 / 249 W** busy-median per card, SM 2,272 / 2,310 MHz — below the 300 W cap |
 | GPU power, 32K prefill | — | **300 / 300 W** (cap), SM 1,950 / 1,942 MHz — power-throttled |
 
-Readout:
-
-- **DSpark is worth 2.4–2.7× on this baseline, and its absence removes the noise.** Without speculation the single stream is 89 tok/s regardless of fixture or output length (11.2 ms per forward step, ±0.2 %), 4.8 % under the sibling's 93.66. Everything above 89 in the DSpark rows is acceptance, which is why those rows scatter 171–239. Energy follows: 0.20 tok/s/W without DSpark vs 0.46 with — speculation more than doubles decode efficiency because the verify step costs 15.3 ms (E12) for 2.5–3 accepted tokens instead of 11.2 ms for one.
-- **The 5 % hypothesis failed on decode.** C1 with the 256-token fixture is 6–15 % under the sibling's 200.6; with 512 tokens it brackets it (207–239). The spread tracks DSpark acceptance (40 → 63 %), which depends on the content the fixture makes the model write, not on the GPUs. Comparisons between engines must therefore hold the fixture *and* output length fixed, and report acceptance next to tok/s. The 512-token row is the one to carry forward.
-- **Prefill is length-dependent, not "~2K tok/s".** The sibling's 1,944 tok/s is a 1M-token number, reproduced here at 1,898 (−2 %); short prompts run 3–4× faster. The 1M run is also the only *sustained* load in the set: 8 minutes at the 300 W cap took the cards to 88 °C and SM clocks 6 % below the 32K-prefill figure (1.87 vs 1.98 GHz), so short prefill benches overstate long-context throughput by roughly that much on top of the length curve. The curve 7.8K (32K) → 6.2K (128K) → 5.2K (222K) → 3.2K (512K) → 1.9K (1M) is the attention/indexer cost growing with context; it is the baseline any V4.1 engine's CSA2 path is compared against.
-- **`bench-decode.py` now reports `wall tok/s`** (total completion tokens ÷ batch wall time, TTFT included) beside the summed per-sequence rate. Use the wall figure whenever concurrency exceeds the server's `max_num_seqs`.
-- **Power:** decode already sits at 242–249 W per card with the cap at 300 W, so a 250 W cap (the driver's `power.min_limit` on these cards — 225 W is not settable) should cost decode almost nothing; prefill runs into the cap and drops SM clocks ~15 %. Measured in E8b below.
+The 256-token DSpark run missed the ±5% reproduction target by running 6–15% slower. Hold prompt **and output length** fixed: acceptance ranged from 40 to 63%. Without drafts, C1 took 11.2 ms/step (±0.2%, 4.8% below the sibling's rate). At 512 outputs DSpark gave ~2.3–2.7× the solo rate. Verification took 15.3 ms for 2.5–3 accepted tokens (E12). Only the 1M prefill sustained the cap for eight minutes, with clocks ~6% below short prefill.
 
 ### E8b power sweep: tok/s per watt at 325 / 300 / 275 / 250 W
 
-`sudo bash scripts/bench-power-sweep.sh --url http://127.0.0.1:8000 --model dsv4-nvfp4 --caps 325,300,275,250` (owner ran it; `nvidia-smi -pl` needs root). Same C1 512-token decode fixture and 32K prefill as E8, 3 runs per cap, nvidia-smi sampled at 500 ms; "busy" = median over samples with utilization > 50 %. Caps run in the order listed, so the 325 W rows are on cold cards (44 °C) and the 250 W rows on warm ones (74 °C). Evidence: [`evidence/e8b-power-sweep/`](../evidence/e8b-power-sweep/) (`summary.json`, per-cap `decode-c1-*w.json`, `prefill-32k-*w.json`, `power-*.csv`).
+[Three runs per cap](../evidence/e8b-power-sweep/), E8 C1 with 512 outputs and 32K prefill. Caps ran in descending order from cold cards (44 °C) to warm (74 °C). The driver minimum was 250 W, not 225 W.
 
 | Cap | Decode tok/s (acceptance) | Decode busy W, both cards | SM MHz | tok/s/W | Prefill 32K tok/s | Prefill busy W | SM MHz | tok/s/W |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -417,53 +411,38 @@ Readout:
 | 275 W | 226.3 (54.5 %) | 489 (241 / 248) | 2,265 / 2,302 | 0.463 | 7,991 | 550 (275 / 275) | 1,867 / 1,845 | 14.52 |
 | 250 W | 226.3 (54.1 %) | 496 (246 / 251) | 2,257 / 2,265 | 0.456 | 7,482 | 500 (250 / 250) | 1,740 / 1,702 | **14.96** |
 
-Readout:
+Against 300 W, 250 W cost 11% prefill for 17% less power. C1 showed no clear cap effect as decode temperatures rose from 44 to 70 °C. The apparent 4% prefill gain at 325 W shrank to 1.3% in the T2.9 rerun. **Power estimates only:** two cards at 325 W plus CPU ~1,100 W; four at 250 W on a 1,500 W PSU were not tested.
 
-- **Decode does not see the cap.** 216–229 tok/s at every setting, SM clocks 2.26–2.31 GHz throughout, and the cards never reach even 250 W (the 300 W row's 216 is its lower DSpark acceptance, 51 % vs 54–56 %). The ±20 W spread in decode draw follows card temperature over the sweep (228 W at 44 °C first, 251 W at 70 °C last), not the cap — leakage current rises with temperature. Capping four cards at 250 W costs decode nothing.
-- **Prefill is exactly cap-bound.** Each row sits at its cap to within 0.5 W, and throughput follows SM clock almost linearly: 7,482 → 7,991 → 8,428 → 8,770 tok/s for 1.72 → 1.86 → 1.98 → 2.09 GHz. 250 W costs **11 % of prefill for 17 % less power**; 325 W buys **+4 % for +8 %**. Efficiency improves monotonically as the cap drops (13.6 → 15.0 tok/s/W), so on a power budget the right move is more cards at a lower cap, not fewer cards at 325 W.
-- **Decision for T4.0 (four cards on the 1,500 W PSU):** the 250 W cap is confirmed as a cheap option — 0 % decode, −11 % prefill — matching the E8 prediction (0 / ~15 %). 325 W is a legitimate 2-GPU setting when prefill latency matters (2 × 325 W + CPU ≈ 1,100 W fits the PSU).
-- **Method lesson:** the first run's 275/250 W prefill rows were prefix-cache hits (32K tokens in 0.14 s, "223K tok/s") because every cap used the same seeded prompt; the script now seeds `777 + cap`, and `summarize-power.py` flags prefill runs with TTFT < 1 s as suspect. Also, a sampler leaked from a run that died before the server was up kept writing into the next run's CSV for 1.7 hours; the sampler is now killed from the EXIT trap and the summarizer drops non-sample lines.
+**Invalid first pass:** reusing the prompt at 275/250 W hit the prefix cache (32K in 0.14 s, “223K tok/s”). The fix varied seeds by cap (`777 + cap`) and flagged TTFT < 1 s. A failed launch also left a sampler writing into the next CSV for 1.7 hours. The EXIT trap now stops it and the summarizer drops non-sample lines.
 
 ## E14 — same box, three models: GLM-5.3-Flash (reference) vs V4-Flash vs V4.1-Flash
 
-Measured 2026-09-21 with this harness, same fixtures, same 512-token output, same seeds policy (fresh per model), both GPUs at the 300 W default cap, host otherwise idle. GLM column: the owner's recipe as configured (`~/dev/src/glm-5.3-flash-2x-rtx-pro-6000-blackwell`, EXL3 K3 ≈3.5 bpw target + DFlash2 K5 bf16 draft, tpurtell v0.6 runtime, TP2 + EP2 + DCP2, B12X sparse MLA, fp8 KV, `max_num_seqs` 16, 1,048,576 ctx). V4-Flash column: the sibling vLLM NVFP4 TP2 deployment (E8). V4.1 column: empty until E6 s2 serves. JSON: [`evidence/e14-glm53/`](../evidence/e14-glm53/), [`evidence/baseline-v4-flash/`](../evidence/baseline-v4-flash/).
+On September 21 [GLM](../evidence/e14-glm53/) and [V4-Flash](../evidence/baseline-v4-flash/) used the same text, 512 output tokens, fresh seeds and 300 W unless noted. Both used CUDA graphs, but **16 vs 2 slots** (capture 96 vs 16). E15 repeats V4 at 16 slots. GLM used tpurtell v0.6, TP2 + EP2 + DCP2, EXL3 K3 (~3.5 bpw), DFlash2 K5 bf16, B12X sparse MLA and FP8 KV.
 
-| Metric | GLM-5.3-Flash EXL3 + DFlash2 | DeepSeek-V4-Flash NVFP4 + DSpark | V4.1-Flash |
-|---|---:|---:|---:|
-| Weights on disk | 128 GiB target + 2.2 GiB draft | ≈164 GB | 475 GiB (bf16/FP8) |
-| VRAM after load, per card | 92.4 GiB (`gpu_memory_utilization` 0.95) | ≈94 GiB by config (0.96; not captured) | — |
-| KV pool / context ceiling | 2,963,974 tokens (2.8 × 1M requests) / 1,048,576 | `max_num_seqs` 2 / 1,000,000 | — |
-| Tokenizer, same fixture text | +16 % tokens vs V4 (38,169 for the 32K target) | 32,004 for the 32K target | — |
-| C1 decode, speculation on, 512 tok | **132.5 tok/s** (DFlash acceptance 40 %; 135 at 256 tok, 42 %) | **207–239 tok/s** (DSpark 51–63 %); 228 on relaunch | 2-GPU hybrid, E23: DSpark K=2 **36.1 wall** / 38.9 summed (accept 0.67), K=5 30.1 / 32.1 (accept 0.38) — **speculation loses on the CPU-bound hybrid**, default off |
-| C1 decode, speculation off | not run (recipe requires the draft; see below) | **89 tok/s** | 2-GPU hybrid, E23 R0: **36.0 wall** / 38.7 summed (E21 default D=4, 325 W) |
-| Decode C2 / C4 / C8 / C16, wall-clock | 193 / 288 / 424 / **569 tok/s** (summed 203 / 306 / 462 / 629) | 300 / 301 / 277 / — (`max_num_seqs` 2 queues the rest) | — |
-| GPU draw during C1 decode (sweep, 300 W cap) | 256 / 259 W per card, SM 2,197 / 2,242 MHz | 233–250 W per card, SM 2,265–2,310 MHz | — |
-| GPU draw during C2→C16 decode | **300 / 300 W — pinned at the cap**, SM 1.89–1.91 GHz (580-sample median) | not pinned (C2 summed 300 tok/s at ~250 W) | — |
-| Power sweep, C1 decode 300 → 250 W | 119.0 → 126.9 tok/s (acceptance 34 → 40 %; clocks −5 %; pinned at 250 W) | 216 → 226 tok/s (cap-insensitive, 228–251 W uncapped) | — |
-| Power sweep, 32K prefill 300 → 250 W | 4,462 → 3,943 tok/s (**−11.6 %**), 1.98 → 1.76 GHz; tok/s/W 7.5 → 7.9 | 8,428 → 7,482 (−11.2 %); tok/s/W 14.0 → 15.0 | — |
-| tok/s per W, C1 decode | 0.23 at 300 W, 0.25 at 250 W | 0.46 (0.20 without DSpark) | — |
-| Prefill 32K / 128K / 512K target (actual GLM tokens 38K / 153K / 610K) | 4,213 / 4,184 / 4,005 tok/s — **flat** | 7,810 / 6,157 / 3,237 tok/s — length curve | — |
-| ~1M prefill | **1,001,032 tok in 261.4 s = 3,829 tok/s** | 972,187 tok in 512.2 s = 1,898 tok/s | — |
-| Prefill draw / clocks / peak temp | 300 W, 1.85–1.90 GHz, 89 °C | 300 W, 1.82–1.98 GHz, 88 °C | — |
-| 6-needle retrieval, ~256K | **6/6** at 251,490 tok, TTFT 59.7 s | 6/6 at 222K, TTFT 42.4 s | — |
-| Tool call / arithmetic / ceiling probes | pass / pass / pass | pass / pass / pass | — |
-| Licence | DFlash2 draft **CC BY-NC-ND 4.0** (research only) | MIT model, Apache-2 engine | MIT |
+| Metric | GLM-5.3-Flash | V4-Flash NVFP4 + DSpark |
+|---|---|---|
+| Disk / VRAM per card | 128 GiB target + 2.2 GiB draft / 92.4 GiB (0.95) | ~164 GB / ~94 GiB estimated (0.96) |
+| KV pool / context | 2,963,974 / 1,048,576 | ~1M / 1,000,000 |
+| Tokens for “32K” | 38,169 | 32,004 |
+| C1 tok/s (acceptance) | 132.5 (40%); 135 at 256 tokens (42%) | 207–239 (51–63%); 228 on relaunch, 89 without DSpark |
+| C2/C4/C8/C16 wall tok/s | 193 / 288 / 424 / 569 (summed 203 / 306 / 462 / 629) | 300 / 301 / 277 / — |
+| C1 draw and SM MHz | 256/259 W, 2,197/2,242 | 233–250 W, 2,265–2,310 |
+| Batched decode | 300 W/card, 1.89–1.91 GHz (580 samples) | ~250 W at C2 |
+| C1 at 300 → 250 W | 119.0 → 126.9 tok/s, acceptance 34 → 40%, clocks −5%, 0.23 → 0.25 tok/s/W | 216 → 226 tok/s, ~0.46 tok/s/W (0.20 without DSpark) |
+| 32K at 300 → 250 W | 4,462 → 3,943 tok/s (−11.6%), 1.98 → 1.76 GHz, 7.5 → 7.9 tok/s/W | 8,428 → 7,482 (−11.2%), 14.0 → 15.0 tok/s/W |
+| Prefill 32K/128K/512K tok/s | 4,213 / 4,184 / 4,005 (38K/153K/610K actual) | 7,810 / 6,157 / 3,237 |
+| ~1M prefill | 1,001,032 in 261.4 s (3,829 tok/s) | 972,187 in 512.2 s (1,898 tok/s) |
+| Prefill draw, clocks, peak | 300 W, 1.85–1.90 GHz, 89 °C | 300 W, 1.82–1.98 GHz, 88 °C |
+| Six needles | 6/6 at 251,490, TTFT 59.7 s | 6/6 at ~222K, TTFT 42.4 s |
+| Licence | DFlash2 draft **CC BY-NC-ND 4.0** | MIT model, Apache-2 engine |
 
-Readout:
+**Power correction:** 297 W covered GLM C1–C16, not C1. The [isolated sweep](../evidence/e14-glm53/power-sweep/summary.json) found 256–259 W. GLM required `DFLASH_TOKENS=1..5`; its separate 179.5 tok/s at 65% acceptance used another prompt. Both passed tool, arithmetic and ceiling probes. GLM's thinking check failed because its template expects `enable_thinking`, not V4's argument.
 
-- **Single-stream: V4-Flash by 1.6–1.8×.** 207–239 vs 119–132 tok/s. Two causes, both measurable: DSpark accepts 51–63 % of its 5 drafted tokens against DFlash's 34–40 % *on our fixture* (the GLM README's 179.5 tok/s at 65 % used its own code-agent fixture — same lesson as E8: speculative tok/s is a property of the prompt as much as the engine), and GLM's decode step does more SM work per byte: EXL3 trellis weights are decoded on the SMs before each GEMM, so C1 draws 256–259 W (V4-Flash: 233–250) and **any concurrency pins both cards at 300 W** at 1.9 GHz, where V4-Flash never reaches the cap. The 250 W sweep confirms the split: GLM C1 decode is pinned at 250 W with clocks −5 % yet tok/s is unchanged within acceptance noise (34 % → 40 % swung it +7 %), and prefill loses 11.6 % — the same −11 % as V4-Flash. **T4.0 (250 W cap) holds for GLM too**: 0 % C1 decode, −12 % prefill, +8 % tok/s/W.
-- *Correction (2026-09-21, after the sweep):* the first draft of this section said "297 W at C1". That figure was the sampler median across the whole C1→C16 run; the sweep isolates C1 and gives 256–259 W. GLM is cap-bound under concurrency, ~10 % hotter than V4-Flash at C1, not cap-bound at C1.
-- **Throughput and long context: GLM by 2×.** 569 tok/s wall-clock at C16 against V4-Flash's 300 ceiling, because GLM runs 16 scheduler slots to V4-Flash's 2 (a config choice on the V4 side, T2.4). Prefill is flat at ~4.1K tok/s from 38K to 610K tokens and 3.8K at 1M, where V4-Flash's dense-attention curve falls from 7.8K to 1.9K; the crossover is ≈400K tokens. GLM's B12X sparse MLA is what a V4.1 CSA2 engine has to beat: **the V4.1 prefill target on 2 GPUs is ≥ 3.8K tok/s at 1M.**
-- **Same thermal ceiling.** Both models push the cards to 87–89 °C during sustained prefill at 300 W with clocks 1.85–1.90 GHz; the chassis, not the model, sets that.
-- **What is missing from the GLM column:** speculation-off C1 (the recipe validates `DFLASH_TOKENS` 1..5 and always passes `--speculative-config`; a hand-launched container without it would give the bandwidth floor) and a like-for-like `max_num_seqs` on the V4 side. The 250 W sweep is done ([`evidence/e14-glm53/power-sweep/summary.json`](../evidence/e14-glm53/power-sweep/summary.json)). The harness's thinking-toggle probe fails on GLM only because it sends V4's template kwarg; GLM's template uses `enable_thinking`.
-- **Both recipes run decode under CUDA graphs** (GLM `--max-cudagraph-capture-size 96` = 16 seqs × 6 tokens per speculative step; V4-Flash `MAX_CUDAGRAPH_CAPTURE_SIZE=16`), so neither column pays kernel-launch overhead; the E12 census counted several hundred launches per V4-Flash decode step (236 for the FP8 block-scaled GEMM alone) in a 11–15 ms step. E15 measures what eager mode costs on this box, because the V4.1 engines (SGLang `dev-dsv41` capture crash on SM120 per vLLM #56700; sglang-kt's CPU expert call) may force it.
-- **For the recipe's goal:** the box's best daily driver today is GLM for multi-user/long-context work and V4-Flash for single-stream latency. V4.1-Flash on 2 GPUs has to reach ≥ 130 tok/s C1 and ≥ 3.8K tok/s at 1M to displace either — and the hybrid ceiling from FEASIBILITY (50–78 tok/s decode) says it will *not* win single-stream on 2 cards; its case is quality and context, which is why the 3-/4-GPU columns matter.
+**V4.1-Flash (475 GiB, MIT) came later**, at 325 W. E23's 32K hybrid measured 36.0 C1 wall tok/s without drafts, 36.1 with K2 and 30.1 with K5. These are not part of the 300 W comparison.
 
 ## E15 + T2.4 slice — V4-Flash at 16 slots, and what eager mode costs (2026-09-21)
 
-Same sibling deployment relaunched three times via `RECIPE_ENV_FILE`, host otherwise idle, 300 W cap, 512-token outputs, `bench-decode.py` 5 runs / 2 warmups (eager+no-DSpark: 3 / 1). JSON in [`evidence/e15-t24-v4-flash/`](../evidence/e15-t24-v4-flash/).
-
-**Launch finding first.** `MAX_NUM_SEQS=16` at `MAX_MODEL_LEN=1000000` refused to start: weights take **83.22 GiB per card**, leaving **5.7 GiB of KV per card** at 0.96 utilisation, and one 1M request needs 5.73 GiB (the 16-slot profile reserves more activation memory, which tipped it under). The sibling's `max_num_seqs 2` is therefore a KV-budget consequence of the 1M profile, not a scheduler preference — the pool is ≈1M tokens total. Relaunched at `MAX_MODEL_LEN=262144`: KV pool 690,615 tokens, 2.63 concurrent 262K requests, capture size 96 (= 16 seqs × 6 tokens, the same ratio as the GLM recipe). GLM's 2.96M-token pool exists because its weights are 64 GiB per card.
+[E15](../evidence/e15-t24-v4-flash/) used 300 W, 512 tokens, five runs after two warmups (eager without DSpark: three after one). At 0.96 utilization, 16 slots failed to start at 1M: 83.22 GiB of weights per card left 5.7 GiB for KV, short of 5.73. At 262,144, the 690,615-token pool held 2.63 full requests.
 
 | V4-Flash NVFP4 TP2, 262K, 16 slots | C1 | C2 | C4 | C8 | C16 | Power (C1→C16 run) |
 |---|---:|---:|---:|---:|---:|---|
@@ -475,19 +454,11 @@ Same sibling deployment relaunched three times via `RECIPE_ENV_FILE`, host other
 | Reference: graphs, 2 slots, 1M (E8) | 207–239 | 300 | 301 | 277 | — | 233–250 W at C1 |
 | Reference: graphs, no DSpark, 2 slots (E8) | 89 | 161 | — | — | — | 216–225 W |
 
-DSpark per-position acceptance from vLLM's `SpecDecoding metrics` (C16 run): **0.85, 0.71, 0.58, 0.48, 0.40**; mean acceptance length ≈ 4.0 tokens per step; accepted 990 tok/s of 1,610 drafted.
+With DSpark, eager lost 4.4× at C1 and 2× at C16 despite 51–60% acceptance. Without drafts C1 took 63 vs 11.2 ms/step, including the loss of compilation. At C16 the graphed K5 run accepted 990 of 1,610 drafted tok/s (~4 tokens/step including the target). Acceptance by position: 0.85 / 0.71 / 0.58 / 0.48 / 0.40.
 
-Readout:
+**E10 projection, not a V4.1 measurement:** a 15–20 ms hybrid step and ~4 accepted tokens per verification suggested >50 C1 tok/s. The [September DSpark trial](#e23-dspark-missed-the-solo-target-september-2223) fell short.
 
-- **T2.4: the E14 "GLM wins throughput" was the 1M KV budget, not the engine.** At 262K with 16 slots V4-Flash reaches 1,258 tok/s wall at C16, **2.2× GLM's 569** on the same fixture. V4-Flash now leads every decode row; GLM keeps only long-context prefill (3.8K vs 1.9K tok/s at 1M) and the 1M-with-concurrency use case. The cost is the context ceiling: 262K per request instead of 1M. A `V4-Flash-262K-16slot` profile is the box's best multi-user configuration today.
-- **E15: eager mode costs 4.4× at C1 and 2× at C16; without speculation 5.6×.** 15.9 tok/s without DSpark is 63 ms per step against 11.2 ms graphed — ≈52 ms of per-step CPU overhead (Python dispatch over thousands of ops plus lost torch.compile fusion; kernel-launch gaps alone would be ~5 ms). The power trace shows it: 142–155 W median with the SMs at 2.3 GHz and nothing to do. **Any V4.1 engine that cannot capture or compile its GPU step is not viable on this box**; the Google-doc recommendation of `--enforce-eager` would cost 4×. For the E6 hybrid design this settles the CPU-expert call pattern: it must live inside a captured graph (host-function node or KTransformers' cpuinfer submit-and-sync), or the GPU portion must at least stay compiled.
-- **Speculation amortises a CPU-bound step 3×** (49.5 vs 15.9 tok/s eager). That is a direct preview of E10: the hybrid step will be CPU/DRAM-bound at 15–20 ms, and DSpark's ~4 accepted tokens per verify are how it gets back above 50 tok/s. Acceptance held at 51–60 % in eager mode — the draft's quality does not depend on the step time.
-- **K=5 does not hinder V4-Flash.** Position 5 still lands 40 % of the time and verification is nearly free on a bandwidth-bound step, so the fifth token adds ≈0.4 tokens per step for a few hundred microseconds of draft work. A longer draft would likely still pay; a shorter one would lose. K is fixed by the DSpark checkpoint anyway (sibling `.env` note).
-- **At concurrency every model is power-bound.** V4-Flash pinned both cards at 300 W from ~C8 (292–296 W median over the C1→C16 run), like GLM from C2. The 250 W cap decision (T4.0) trades a few percent at C8+ for the PSU margin; the C1 case stays free.
-
-### T2.4 result: the 1M / 16-slot profile is qualified, and the DSpark draft graph is not worth it
-
-Follow-up to the 16-slot launch failure above, same day. Three fixes were possible (utilisation 0.9651 as vLLM itself suggested; `max_model_len` 983,040; 8 slots). The first was tried first and worked.
+### T2.4: 1M shared across 16 slots
 
 | V4-Flash profile (all TP2, DSpark K5, fp8 KV, graphs) | KV pool | 1M fits? | C1 wall | C4 wall | C16 wall | 1M prefill |
 |---|---:|---|---:|---:|---:|---:|
@@ -496,70 +467,23 @@ Follow-up to the 16-slot launch failure above, same day. Three fixes were possib
 | **1M, 16 slots, util 0.9651, capture 96** | **1,184,027** | **yes, 1.18×** | 209 | 535 | **1,086** (summed 1,444; run spread 947–1,452) | **972,187 tok / 504 s = 1,927 tok/s**, 300 W, 1.84–1.88 GHz, 88 °C |
 | 1M, 16 slots + DSpark draft forward CUDA graph | 1,184,027 | yes | 224 (60 % acc.) | 492 | 1,216 | — |
 
-- **Recommended multi-user profile for the sibling deployment:** `GPU_MEMORY_UTILIZATION=0.9651 MAX_NUM_SEQS=16 MAX_CUDAGRAPH_CAPTURE_SIZE=96` with `MAX_MODEL_LEN=1000000` unchanged. Nothing is lost against the shipped profile — C1 and the 1M prefill are identical — and C16 gains 3.6× over the 2-slot ceiling. The extra 0.51 % of VRAM is exactly the CUDA-graph pool vLLM reserves (0.38 GiB actual). What "16 slots" means for agents: up to 16 requests decode in one batch as long as their contexts sum to ≈1.18M tokens; beyond that vLLM preempts the newest (recompute later) or queues. Sixteen 60K-context sub-agents fit; sixteen 200K ones do not. Prefix caching shares KV for a common system prompt.
-- **DSpark draft forward CUDA graph (opt-in prototype, `dspark_forward_cudagraph` + `_allow_tp` in `--speculative-config`; the sibling README lists it as untested):** captured for input shape `(5,)` only, so it engaged at C1 and fell back to the eager draft at C4/C16. At C1 the acceptance-normalised step time is 18.0 ms vs 17.8 ms without it — **neutral**; the C1 tok/s difference (224 vs 209) is the 60 % vs 54 % acceptance swing. The draft forward is a small slice of the step; target verification dominates. Not recommended; recorded so nobody re-tests it.
-- **What was measured and left as-is:** `max_num_batched_tokens` 2048 / long-prefill threshold 1792 (protects decode latency under concurrent prefill — untested at 8192); DSpark K (fixed by checkpoint, and the per-position curve says 5 is right); FP8 KV (already on).
-
-### Host CPU: does thread count matter, and are our scripts single-threaded?
-
-Two different questions, both already measured in P1 (`evidence/e1-dram-bandwidth.json`, `e1b-dram-read-bandwidth.json`, `e6-stage0-cpu-expert-gemv.json`, `e4b-dram-contention-cpu-vs-dma.json`):
-
-| Threads on the 9955WX (16 cores / 32 SMT, 2 CCDs) | DRAM read (torch f32 sum) | memcpy-style copy (N processes) | bf16 expert GEMV effective |
-|---:|---:|---:|---:|
-| 1 | — | 60 GB/s | — |
-| 8 | 67 GB/s | 117 GB/s | — |
-| 16 | **125 GB/s** | 140 GB/s | **94 GB/s** (76 ms/token) |
-| 32 (SMT) | 118 GB/s | 146 GB/s | 78 GB/s (91 ms/token, p90 146) |
-
-- **Multi-core matters and we already use it: 16 threads, one per physical core, is the sweet spot.** 8 threads gets half the bandwidth (one CCD's worth), 32 threads is slightly *worse* than 16 for reads and clearly worse for the GEMV (SMT siblings fight for the same load ports and caches). Every hybrid design number (50–78 tok/s) assumes 16 threads.
-- **The DIMMs are not the limit; the CPU's fabric is.** Eight channels of DDR5-6400 are 409.6 GB/s theoretical, and the cores reach 125–146. E4b showed the GPUs can DMA another 114 GB/s from the same DRAM *at the same time* (234 GB/s combined, additivity 0.98), so the memory itself has headroom the cores cannot use — consistent with the 2-CCD Infinity Fabric read limit (~64 GB/s per CCD). That is why option **B2 (split)** in FEASIBILITY exists: serve some DRAM experts from CPU compute and stream others over PCIe, using both read paths. **E25 (2026-09-22) made this direct** — see the next table.
-
-#### E25: the four bandwidth tiers, measured with a C/OpenMP suite (quiet host, no power/thermal limiting)
-
-`scripts/bench-dram-stream.c` + `scripts/bench-dram-suite.py`, 8 GiB buffers, threads pinned per CCD; raw `evidence/e25-dram-revalidation/suite-cpu.json`, `suite-gpu-dma.json`. The E1b torch row above is kept as the historical measurement; E25 reproduces it within 0.3 %. Full method and result in [plan/EXPERIMENTS.md E25](../plan/EXPERIMENTS.md).
-
-| Tier | Value | How known | What could move it |
-|---|---:|---|---|
-| Theoretical DIMM / channel | **409.6 GB/s** | 8 ch × 8 B × 6,400 MT/s | Memory Frequency (irrelevant while the CPU cannot reach it) |
-| Socket-sustainable, all requesters | **≥ 235 GB/s** | CPU 121.2 + GPU0 57.0 + GPU1 57.0 measured concurrently; true ceiling unknown — only the GPUs' DMA engines reach past the CPU | more DMA requesters; DIMM counters (root) would give the ceiling |
-| Reachable from this CPU (2 CCDs) | **125 GB/s read**; 78 write; 97 write-nt; 115 copy; 136 copy-nt; 122 triad; **62–63 GB/s per CCD** in every pattern | scaling: ccd0 ×1 39.9, ×2 62.1, ×4 62.8, ×8 63.1; split ×2 105.9, ×4 125.2, ×8 124.5, ×16 125.0; SMT ×32 118.6 | FCLK (per-CCD link; overclocking, BIOS guide Tier 3): 2100 not stable at Auto voltage (Boots 4–5); MEMCLK 6600 at FCLK 2000 → 0 % (Boot 6); **FCLK 2100 + VDDG 1050 mV / VSOC 1.20 V (Boot 7, T3-F1v, candidate): per-CCD 66.4, socket read 132.0, write-nt 102.5, copy-nt 140.4 — +5.5–6 %, C1 +3.1 % (37.19 wall), 0 MCE; at the voltage floor VSOC 1.05 V / VDDG 950 mV (Boots 8–9) the same bandwidth costs ≈ +7 W idle over Auto; **standing profile since 2026-09-23 (slot 3)**; FCLK 2200 reaches GRUB but will not boot the kernel at both allowed rungs — ceiling reached**. Beyond that: more CCDs (H1) or fewer CPU experts (T3.6g) |
-| Effective for kt-kernel CPU experts | **≈ 120–127 GB/s** | E17 T=1 cold 1.08 ms/layer = 127; E25 kt-shaped random 21.8 MiB chunks with a barrier per layer 120–125; 32 SMT threads 92 | nothing kt-side — it is at the ceiling; per-layer sync costs ≈ 3 % |
-
-Read scaling in one line: **one CCD saturates at 62 GB/s with two threads; four threads split across the two CCDs already give the socket's 125 GB/s; 8, 12 and 16 threads add nothing; SMT siblings subtract.** Page size (4 KiB vs 2 MiB) is within 1 % for streaming reads. Conditions: cores 2.8–5.2 GHz, socket 87–144 W, Tctl ≤ 57 °C. Consequence for every projection in this repo: none changed (`--dram-gbps 125`, CPU floor 50–55 tok/s, B2 78). The firmware knobs that can and cannot touch these tiers are mapped in [docs/BIOS-OPTIMIZATION-GUIDE.md](BIOS-OPTIMIZATION-GUIDE.md).
-- **Our harness scripts are single-process Python with threads for concurrent HTTP streams** (`ThreadPoolExecutor` in `bench-decode.py`); they wait on the network, so the GIL is irrelevant and one core is plenty. The engines are different: vLLM's scheduler/step loop is one Python thread per engine (which is why eager mode collapsed in E15 — the fix is graphs, not cores), and the CPU-expert path in KTransformers/llama.cpp is a native thread pool that will use all 16 cores. For the E6 hybrid the placement rule is: 16 compute threads on 16 cores, the engine's Python loop and the NVMe reader on the SMT siblings, hugepages for the expert arena (T1.6).
-
-### GLM-5.3-Flash: optimisations worth trying on the reference recipe (not run — it is the owner's daily driver)
-
-From the E14 measurements, in order of expected value:
-
-1. ~~**`MAX_NUM_SEQS` 32 with `--max-cudagraph-capture-size 192`**~~ **Tested (E16, below): no gain.** The 2.96M-token pool is attention-only; each request also pins ≈ 4.9 % of it as Mamba state, so ≈ 20 sequences run at once. C32 = 579 wall vs C16 572, TTFT +44 %. Keep 16.
-2. ~~**250 W cap.**~~ **Retired (owner, 2026-09-21):** no 4-GPU future-proofing, so run at 300 W and try **325 W** where GLM is cap-pinned (C2+ decode, prefill) — see "Power policy" below. Thermal check first: GLM sat at 86–87 °C pinned at 300 W during E16 C32.
-3. **`DFLASH_TOKENS` 4 instead of 5.** Only if the tpurtell runtime logs a per-position acceptance curve: at 34–40 % average acceptance the 5th position is probably < 20 %, and GLM's draft is a bf16 model whose extra token is not free the way DSpark's parallel draft is. Test at C1 on the code fixture; a 5-minute relaunch.
-4. **Prefill chunk / `max_num_batched_tokens`.** GLM's prefill is flat at 4.1K tok/s from 38K to 1M and sits at 300 W / 1.9 GHz — compute-bound in the dequant, so chunk tuning will move little. V4-Flash reaches 7.8K at 32K because NVFP4 GEMMs are cheaper; this is a format property, not a tune.
-5. **Structural, out of scope for a tune:** the decode ceiling is the EXL3 trellis dequant on the SMs (297 W under any load, 0.23 tok/s/W vs V4-Flash 0.46). A GLM-5.3-Flash checkpoint in a tensor-core-native 4-bit format (NVFP4/MXFP4) with an engine that has a Blackwell grouped GEMM would be the change that beats V4-Flash single-stream; that is a different recipe.
+Raising utilization to 0.9651 covered the 0.38 GiB graph pool. The alternatives (983,040 ceiling or 8 slots) went untested. Sixteen 60K contexts fit; sixteen 200K requests queue or preempt. Batched tokens stayed at 2,048, long-prefill threshold at 1,792. The draft graph captured only `(5,)`: C1 normalized step time was 18.0 vs 17.8 ms (60 vs 54% acceptance). C4/C16 fell back to eager drafts.
 
 ## E16 — GLM-5.3-Flash at 32 slots (2026-09-21)
 
-`ENV_FILE=/tmp/glm-seqs32.env bash scripts/serve.sh` in the GLM repo (only `MAX_NUM_SEQS=32`; capture size now derived = 192), then `bench-decode.py --concurrency 1,16,32 --runs 5 --warmup 2 --max-tokens 512`. Evidence [`evidence/e16-glm-32slots/`](../evidence/e16-glm-32slots/).
+[E16](../evidence/e16-glm-32slots/) doubled slots to 32 (capture 192). Five runs after two warmups, 512 output tokens.
 
-| Concurrency | median per-stream tok/s | **wall tok/s** | TTFT (s) | DFlash accept | Engine log |
+| Concurrency | Summed tok/s | **Wall tok/s** | TTFT (s) | DFlash accept | Engine log |
 |---|---|---|---|---|---|
 | 1 | 133.3 | 130.1 | 0.100 | 41.6 % | 1 running, KV 4.6–5.3 % |
 | 16 | 622.2 | **571.9** | 0.610 | 37.0 % | 16 running, KV 74–83 % |
 | 32 | 1,161.5 (summed rates, not throughput) | **578.9** | 0.875 | 37.3 % | **19–21 running, 9–13 waiting, KV 95–100 %** |
 
-- **Slots above ≈ 20 do not run.** vLLM reports 16.19 GiB = 2,833,485 KV tokens ("2.70 × a 1M request"), but that counts attention blocks only. GLM-5.3-Flash is a hybrid; under `--mamba-cache-mode align` each sequence pins a fixed Mamba state ≈ 4.9 % of the pool (~0.8 GiB) whatever its length. 20 × 4.9 % = 98 %. The "median tok/s" column at C32 is the sum of per-stream rates while streams are running and hides the queue; wall tok/s is the honest number and it is flat.
-- **Even if they did, the SMs are full.** Both cards pinned at 300–304 W, 1.82–1.85 GHz, **86–87 °C** for the whole C16/C32 phase — the same EXL3-dequant compute ceiling E14 found.
-- **Decision:** GLM stays at 16 slots. The GLM `serve.sh` change (capture size derived from `MAX_NUM_SEQS × (DFLASH_TOKENS + 1)`, validator cap 32) is kept because it is identical at 16 and lets the next person test without editing scripts; `config/example.env` documents the ceiling. A larger `GPU_MEMORY_UTILIZATION` (validator caps it at 0.950) would buy ~1 slot per 0.8 GiB — not worth the graph-pool risk E15 showed.
-- **Contrast with V4-Flash:** its KV is pure attention (FP8 MLA), so 16 slots at 262K are 16 *running* slots and C16 reached 1,258 wall (2.2 × GLM). Slot count helps the model whose per-slot state is small.
-
-### Power policy (revised 2026-09-21)
-
-Owner decision: no 4-GPU future-proofing. Run both recipes at the **300 W default**; use **325 W** (`power.max_limit`) only where a phase is cap-pinned *and* the card stays under ~85 °C: prefill on both models (+4 % measured on V4-Flash, 8,770 vs 8,428 tok/s at 32K), GLM decode from C2, V4-Flash decode from ~C8. Single-stream V4-Flash decode never sees the cap (216–229 tok/s at every setting) so 325 W is free but useless there. **Thermal is the gate:** under C16 both models already sit at 86–88 °C pinned at 300 W (E16, E14/E15); 325 W adds heat with maybe +4 % clocks. `bench-power-sweep.sh --concurrency 16 --caps 325,300` now measures exactly this and prints `temp_max_c` per row; if it crosses ~88 °C or clocks drop below the 300 W row, stay at 300. The 250 W option is retired — it only ever made sense as a 4 × GPU budget on the 1,500 W PSU.
+The reported 16.19 GiB (2,833,485 tokens) counted only attention. With `--mamba-cache-mode align`, each sequence also pinned ~0.8 GiB (4.9%), limiting active slots to ~20. C32 raised TTFT 44% with little wall gain. GLM kept 16 slots; its validator capped utilization at 0.950 and slots at 32. Both cards held 300–304 W, 1.82–1.85 GHz and 86–87 °C at C16/C32.
 
 ### T2.9 — 325 W vs 300 W under load, GLM (2026-09-21, owner ran with sudo)
 
-`sudo bash scripts/bench-power-sweep.sh --url http://127.0.0.1:8000 --model glm-5.3-flash-local --caps 325,300 --concurrency 16 --output evidence/t29-glm-325w`. Evidence [`evidence/t29-glm-325w/`](../evidence/t29-glm-325w/).
+[GLM sweep](../evidence/t29-glm-325w/), 325 W first on cool cards. The temperatures reflect run order, not just the cap.
 
 | Row | 325 W | 300 W | Δ | Busy W (both cards) | SM clock | Max temp | Fan max | Cap-flag samples | Thermal-flag samples |
 |---|---|---|---|---|---|---|---|---|---|
@@ -568,28 +492,18 @@ Owner decision: no 4-GPU future-proofing. Run both recipes at the **300 W defaul
 | tok/s per W, decode | 0.993 | 0.981 | +1 % | | | | | | |
 | tok/s per W, prefill | 6.88 | 7.02 | −2 % | | | | | | |
 
-† The 325 W rows ran first on cool cards and the 300 W rows second, so the temperatures reflect ordering, not the cap. The sustained check below is the thermal test.
+† [Sustained GLM at 325 W](../evidence/t29-glm-325w-sustained/) over 15 C16 runs (~3.5 min): 607 wall tok/s, 1,957–1,972 MHz (−5% vs cold), fans 73/64%, max 89 °C (~3 °C below T.Limit), zero thermal flags. This informed the historical [power service](../systemd/gpu-power-limit.service), not today's 300 W setting.
 
-- **325 W is used, not wasted.** The software power-cap flag was set in essentially every busy sample at both caps: GLM is still power-bound at 325 W, and clocks rose 10 % (1.87 → 2.06 GHz) for 8 % more power — the 300 W point sits on a steep part of the V/f curve. Efficiency is unchanged (decode +1 %, prefill −2 % tok/s/W).
-- **No thermal event.** Zero samples with `sw_thermal_slowdown` / `hw_thermal_slowdown` at either cap; the firmware fan curve stayed at 44–67 %. The T.Limit margin readout puts the throttle point near 92 °C; the earlier 8-minute 300 W run reached 88–89 °C, so a sustained 325 W run is the number that decides — see below.
-- **Decision:** adopt 325 W for GLM (owner policy: max watts where it pays and stays cool). Persist it with [`systemd/gpu-power-limit.service`](../systemd/gpu-power-limit.service); `nvidia-smi -pl` resets on reboot. Pending: sustained-load temperature at 325 W, and the same sweep on V4-Flash once servers are swapped.
+### T2.9: V4-Flash, 16 slots
 
-### T2.9 — sustained 325 W (GLM) and first V4-Flash sweep (2026-09-21, owner ran)
-
-**GLM sustained:** `--caps 325 --concurrency 16 --runs 15 --phases decode` (~3.5 min pinned). **607 wall tok/s, max 89 °C, fans 73 / 64 %, 0 thermal-throttle samples**, SM 1,957–1,972 MHz (−5 % from the cold 2.06 GHz burst — leakage at 89 °C, the same heat-soak E8 measured at 300 W). Sustained 325 W still beats the cold 300 W burst (589). Margin to the ~92 °C T.Limit point: 3 °C, with 27 % fan headroom. **Adopted;** persist with `systemd/gpu-power-limit.service`. Evidence [`evidence/t29-glm-325w-sustained/`](../evidence/t29-glm-325w-sustained/).
-
-**V4-Flash, 16-slot profile, 325 → 300 W, 3 runs each** ([`evidence/t29-dsv4-325w/`](../evidence/t29-dsv4-325w/)) — medians unreliable, one stalled run per phase in the first (325 W) window of an 8-minute-old server:
+**[First sweep](../evidence/t29-dsv4-325w/), unreliable medians:** three runs per cap on an eight-minute-old server. One run stalled in each 325 W phase.
 
 | Cap | Prefill 32K per run (tok/s) | median | C16 decode wall per run | median | Busy W | SM MHz | Thermal flags |
 |---|---|---|---|---|---|---|---|
 | 325 W | 7,544 / **3,623** / 8,582 | 7,544 | 1,242 / 1,279 / **647** | 1,242 | 621–650 | 2,242–2,280 (decode), 2,051–2,055 (prefill) | 0 |
 | 300 W | 7,817 / 7,905 / 8,068 | 7,905 | 1,188 / 1,188 / 1,165 | 1,188 | 600 | 2,062–2,096 / 1,905–1,920 | 0 |
 
-Healthy runs say **+6 % prefill (8,582 vs 8,068) and +8 % decode (1,279 vs 1,188)** at 325 W, consistent with GLM and with E8b's single-stream +4 % prefill. Decode at C16 draws 621 W of the 650 available — V4-Flash is only partly cap-bound there (bandwidth-bound in the expert reads), so its decode gain is smaller than GLM's. **Method fix:** `summarize-power.py` now prints `run spread … stalled` when any run is below 70 % of the best and records `tps_per_run`; rerun ordered `--caps 300,325 --runs 5` pending.
-
-### T2.9 — V4-Flash rerun, 300 → 325 W, 5 runs (2026-09-21, owner ran): 325 W is neutral for V4-Flash
-
-[`evidence/t29-dsv4-325w-rerun/`](../evidence/t29-dsv4-325w-rerun/). Prefill rows exclude prefix-cache hits (TTFT < 1 s; the sweep reused the first run's seeds — fixed, seeds are now per invocation).
+**[Reverse-order rerun](../evidence/t29-dsv4-325w-rerun/):** five runs per cap. Prefill excludes prefix hits (TTFT < 1 s) from reused seeds. Seeds now vary by invocation. The summarizer records `tps_per_run` and flags runs below 70% of best.
 
 | | 300 W | 325 W | Δ |
 |---|---|---|---|
@@ -599,14 +513,11 @@ Healthy runs say **+6 % prefill (8,582 vs 8,068) and +8 % decode (1,279 vs 1,188
 | Busy W / max °C / max fan | 600 / 71 / 38 % | 650 / 86 / 57 % | +50 W, +15 °C |
 | Thermal-throttle samples | 0 | 0 | |
 
-- **Same clocks, more watts, same speed.** At 325 W the cards drew all 650 W but ran at the same 2.19 GHz as at 300 W: the extra power is leakage on hotter silicon. V4-Flash C16 decode is bandwidth-bound in the NVFP4 expert reads (memory clock is fixed), so the cap is not the limiter even though the cap flag is set. Contrast GLM (+9 %): EXL3 trellis dequant is SM-bound and converts every watt into clock.
-- **Efficiency cost:** decode 2.02 → 1.85 tok/s/W (−8 %) for nothing.
-- **Decision:** one system-wide cap, **325 W**, because GLM is the daily driver and V4-Flash loses no throughput and shows no thermal event at 86 °C. If V4-Flash becomes primary, `nvidia-smi -pl 300` (or disable `gpu-power-limit.service`) recovers the efficiency. Corrects E8b's "+4 % prefill at 325 W" — that was a 3-run median; with 5 runs and cache hits removed the gain is ≈ 1 %.
-- **Lesson for V4.1:** whatever engine serves it will be NVFP4/MXFP4 tensor-core GEMMs like V4-Flash, so expect power caps to be irrelevant to its decode and marginal to its prefill; the levers there are bytes per token, not watts.
+V4-Flash C16 efficiency fell from 2.02 to 1.85 tok/s/W (−8%) without a throughput gain. This supersedes the first sweep's apparent +8% decode and +6% prefill based on best runs.
 
-## E26 Part B — concurrency on the patched image, and what the DRAM counter says about the CPU tier (2026-09-23)
+## E26 Part B: concurrency after the bug C patch (September 23)
 
-Protocol in EXPERIMENTS E26. Same server as Part A plus `--cuda-graph-bs-decode 1 2 3 4` on every launch (the derived list from `--cuda-graph-max-bs-decode 4` is `[1, 2, 4]`); 325 W; every C > 1 cell preceded by `verify-batch-consistency.py --same-prompt` at C4 (PASS ×5, gibberish 0.02); 256 tokens, distinct prompts, seed 4242, 3 runs after 1 warmup unless stated. `hsmp-clocks.py --watch 1` sampled the memory controller's own bandwidth counter (all DRAM traffic, 1 s resolution) during the C1 and C4 cells of B2/B3; "busy" = samples above 30 GB/s, i.e. the ones inside the decode run. Evidence `evidence/e26-concurrency/`.
+[E26](../evidence/e26-concurrency/) added batch 3 to captures 1/2/4, avoiding padding. At 325 W, three runs followed one warmup: 256 tokens, distinct prompts, seed 4242. The C4 consistency check passed five times (gibberish 0.02). D counts deferred experts. B2/B3 measured busy DRAM samples above 30 GB/s.
 
 | Cell | `KT_CPUINFER` | D | C | summed tok/s | **wall tok/s** | per stream | TTFT s | DRAM GB/s busy median (p10–p90) | vs default |
 |---|---|---|---|---|---|---|---|---|---|
@@ -622,60 +533,53 @@ Protocol in EXPERIMENTS E26. Same server as Part A plus `--cuda-graph-bs-decode 
 | B3 | 16 | **0** | 1 | 31.52 | **27.97** | 31.5 | 1.07 | **64.5** (58–88) | −18 % (deferral is worth +21 % wall at C1) |
 | B3 | 16 | **0** | 4 | 45.67 | **42.55** | 11.4 | 1.74 | 96 (59–120) | −10 % (deferral is worth +12 % wall at C4) |
 
-B4 (`kt-cpu-per-step.sh`, 200 tokens): step wall 30.0 / 50.5 / 71.0 / 85.5 ms at 1–4 rows; kt CPU-s per step 0.46 / 0.79 / 1.12 / 1.36; **kt threads busy 15.6–15.8 at every C.** The last column is the instrument failing, not a result: kt-kernel workers busy-spin 50 ms before sleeping and no per-layer wait is that long, so all 16 workers burn CPU for the whole step whether they compute or wait — CPU-seconds ≈ 16 × step time and cannot separate compute from serialisation. The DRAM-counter column above is the replacement instrument (B4′).
+B4 (200 tokens) took 30.0/50.5/71.0/85.5 ms per step for 1–4 rows and 0.46/0.79/1.12/1.36 CPU-seconds. **Busy threads were misleading:** all 15.6–15.8 included workers spinning up to 50 ms between jobs.
 
-**What the DRAM counter shows (measured; the interpretation is inferred).** At the default (D=4, 14–16 threads) the memory controller moves ≈ 98 GB/s averaged over the whole C1 step and ≈ 106 GB/s at C4, against the 125 GB/s that this CPU's two CCDs can pull (E25/E27). Bytes per step ≈ 2.5–2.9 GB at C1 (FEASIBILITY's 101 CPU experts × 17.9 MiB ≈ 1.9 GB of expert weights plus Engram, activations, pinned copies) and ≈ 9 GB at C4 — bytes scale ≈ 3.1× for 4 rows, which is what near-zero expert reuse across rows predicts (≈ 2.75 CPU experts per token per layer out of 176). The tier is streaming weights for at least 78 % of the step wall (98 / 125) — it is **bandwidth-bound at bs=1 already**, not core-bound: 12 threads lose 5–12 % *and* pull 5–7 % less bandwidth; 14 → 16 threads is flat in both. D=0 is the control that makes this legible: same bytes, but the counter drops to 64.5 GB/s at C1 because the CPU reads no longer overlap the GPU phase — deferral raises *achieved* bandwidth (64.5 → 98), it does not shrink the byte count. Upper bound for this placement on this CPU: if the tier could read at the 125 GB/s ceiling for 100 % of the step, 2.5 GB/step → 20 ms → ≈ 50 tok/s summed at C1; the honest expectation for further overlap (D=5, scheduling) is well under that. The levers that move bytes or bandwidth — fewer CPU experts (placement T3.6g), more CCDs/GMI links (hardware), faster FCLK (E27: failed at 2100) — are the levers; more cores on the same two CCDs are not. Caveat: the counter is socket-wide (includes GPU DMA of pinned buffers and Engram page-cache reads) and 1 s samples average ≈ 12–33 steps, so the per-step byte figures are ± 15 % and the ≥ 78 % duty figure is a lower bound.
+**Inference from B4′:** the socket-wide counter includes DMA and Engram page cache. Each second averaged 12–33 steps. Estimated traffic (±15%) was 2.5–2.9 GB/step at C1 vs ~9 GB at C4, consistent with little reuse (~2.75/176 CPU experts per layer). D4 overlapped reads with GPU work. At 98/125 GB/s the implied duty was ≥78%. The model estimated 8 ms + 17.7 ms/row and a best case of ~50 C1 tok/s at 2.5 GB/step.
 
-**Quality gates for the new capture list:** same-prompt gate PASS at C2/C3/C4 (min pairwise row prefix 603 / 310 / 155 chars — the C4 figure is below R3's 225 and is flagged as watch-worthy in E26; no bug-C signature); teacher-forced NLL at bs=1 on the D=0 server 1.48644 vs E21's D=0 1.48741, ΔNLL −0.00097 (z +0.27), mean |Δlogp| 0.123 = the known E22 streamed-prefill offset — the bs=1 graph is unchanged. **E24 20K soak on this list: pending** (the default in `serve-hybrid.sh` is provisional until it runs).
+Same-prompt C2/C3/C4 minimum prefixes: 603/310/155 characters (C4 below R3's 225, no [bug C](#bug-c) signature). D0 NLL 1.48644 vs E21's 1.48741 (Δ −0.00097, z +0.27, mean absolute Δlogp 0.123) includes E22 streamed prefill. The batch-1 graph did not change.
 
-Verdict: `CUDA_GRAPH_BS="1 2 3 4"` becomes the launcher default (~~provisional, soak pending~~ qualified by the E27 served soak 2026-09-23, 141K tokens, 0 NaN); `KT_CPUINFER=16`, `KT_MAX_DEFERRED=4` stay. Four agents now get 12.8 tok/s each, three get 16.3, two get 22.8, one gets 39.1 summed / 33.9 wall. The cost model becomes: step ≈ 8 ms + 17.7 ms × rows because each row streams its own ≈ 1.9 GB of expert weights through a ≈ 100–125 GB/s pipe.
+## E28: GPU experts vs KV capacity (September 23)
 
-## E28 — expert placement: spending the KV pool on GPU experts (2026-09-23)
+[E28](../evidence/t36g-placement/) kept E26 B1's protocol but shrank KV from 1,933,056 to 147,456 tokens (3.33 → 0.60 GB/rank for 4 × 32K), raised the static fraction to 0.96 and placed IDs 0…N−1 on GPU. Both new placements passed C4 consistency (310-character minimum). Decode cells show summed / wall tok/s.
 
-Protocol in EXPERIMENTS E28 (task T3.6g). Same server as E26 Part B (325 W, patched image, spec off, `KT_CPUINFER=16`, D=4, capture list `1 2 3 4`, 256 tokens, distinct prompts, seed 4242, 3 runs after 1 warmup) with three changes: `--max-total-tokens 147456` (SGLang had sized the KV pool at 1,933,056 tokens for a server that admits 4 × 32K), `MEM_FRACTION_STATIC=0.96`, and `KT_NUM_GPU_EXPERTS` stepped 208 → 222 → 226. GPU experts are the contiguous IDs 0..N−1 of every layer (`kt_ep_wrapper.py`), so each step moves the next IDs off the CPU tier. Every step passed `verify-batch-consistency.py --same-prompt` at C4 (min pairwise row prefix 310 chars, same as E26). Evidence [`evidence/t36g-placement/`](../evidence/t36g-placement/) (`launch-g*.txt`, `decode-g*-c*.json`, `hsmp-g*-c*.json`, `prefill-g*-32k.json`, `nll-g*-d4.json`, `stress-g*-c4-30k.json`, `vram-g*-*.txt`).
+| GPU/CPU | C1 (TTFT) | C3 | C4 | Per stream C1/C3/C4 | DRAM C1/C4 GB/s | 32K tok/s (TTFT) |
+|---|---|---|---|---|---|---|
+| 208/176 | 39.07 / 33.94 (1.03 s) | 49.00 / 44.97 | 51.34 / 47.53 | 39.1/16.3/12.8 | 98/106 (B2, 14 threads) | 870 (36.7 s) |
+| 222/162 | 40.53 / 35.39 (0.95 s) | — | 54.08 / 50.12 | 40.5/—/13.5 | 93.5/108 | 873 (36.7 s) |
+| 226/158 | 41.23 / 36.08 (0.91 s) | 53.04 / 48.72 | 56.18 / 51.91 | 41.2/17.7/14.0 | 90/108 | 845 (38.1 s) |
 
-| GPU / CPU experts per layer | weights per rank | free before capture | C1 summed / **wall** | C3 | C4 | per stream C1 / C3 / C4 | TTFT C1 | DRAM GB/s busy median C1 / C4 | 32K prefill tok/s / TTFT | free after one 32K prefill (GPU0 / GPU1) | worst case: 4 × 30K decoding, min free GPU0 / GPU1 | ΔNLL vs E22 (z; >0.5-nat worse/better) |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 208 / 176 (E26 B1) | 82.97 GB | 6.2 GB (pool 1.93 M tokens) | 39.07 / **33.94** | 49.00 / 44.97 | 51.34 / 47.53 | 39.1 / 16.3 / 12.8 | 1.03 s | 98 / 106 | 870 / 36.7 s | 3.3 GB / 3.2 GB | not measured | baseline 1.48613 |
-| 222 / 162 | 87.73 GB (+4.76) | 5.28 GB | 40.53 / **35.39** (+4.3 %) | — | 54.08 / 50.12 (+5.4 %) | 40.5 / — / 13.5 | 0.95 s | 93.5 / 108 | 873 / 36.7 s | 2.8 GB / 2.5 GB | 2,937 MiB / 2,878 MiB (all four finished, 170 s wall) | +0.0055 (z +1.5; 160 / 140) |
-| **226 / 158 (new default)** | 89.01 GB (+1.28) | 4.00 GB | **41.23 / 36.08 (+6.3 %)** | **53.04 / 48.72 (+8.3 %)** | **56.18 / 51.91 (+9.2 %)** | 41.2 / 17.7 / 14.0 | 0.91 s | 90 / 108 | 845 / 38.1 s | 1.6 GB / 1.5 GB | **779 MiB / 1,226 MiB** (all four finished, 146 s wall, zero OOM) | **+0.0018 (z −0.48; 143 / 148)** |
+| GPU | Weights GB/rank | Free before capture, GB | Free after 32K, GB | Min free 4 × 30K, MiB (wall) | ΔNLL vs E22 (z; >0.5 nat worse/better) |
+|---|---|---|---|---|---|
+| 208 | 82.97 | 6.2 | 3.3/3.2 | — | [baseline 1.48613](../evidence/e22-layerwise-prefill/nll-stream.json) |
+| 222 | 87.73 | 5.28 | 2.8/2.5 | 2,937/2,878 (170 s) | [+0.0055](../evidence/t36g-placement/nll-g1-222-d4.json) (−1.47; 160/140) |
+| 226 | 89.01 | 4.00 | 1.6/1.5 | 779/1,226 (146 s) | +0.0018 (−0.48; 143/148) |
 
-What the numbers say:
+- **Speed:** 222 gained 4.3% C1 wall (+4% projected) and 5.4% C4. Moving 18 experts (−10.2% CPU bytes) gained 6.3/8.3/9.2% at C1/C3/C4. The 4K probe saw 869 vs 862 tok/s. The 32K drop was one two-run cell. Four 30K TTFTs: 39/70/100/128 s.
+- **Fit:** moving from 208 to 226 added 6.04 GB/rank (~0.34 GB for one extra GPU expert in all 40 layers). GPU0 rose from [93,668 MiB after capture](../evidence/t36g-placement/vram-g2-226-after-capture.txt) to [97,108 MiB at peak](../evidence/t36g-placement/stress-g2-226-c4-30k.json). TP1 warned at 0.97 GiB free. Four experts beyond 222 added 1.28 GB of weights but 2,158 MiB peak on GPU0. The 228 estimate (~0.1 GB left) and 8192-chunk shortfall (~2.2 GB extra at 208) were projections for this layout.
+- **Quality:** only 226 met the 0.002 gate. Both swaps shifted log probabilities both ways (~0.128 mean absolute change, 4,795 tokens). Recomputing 222 against E22 gives z **−1.47**, not +1.5. The file's +0.0103 (z −2.59) uses E21, conflating placement with streamed prefill.
 
-- **The prediction held.** E26 A4 projected ≈ +4 % C1 wall for 14 experts moved (−8 % of the CPU tier's bytes); 222 measured +4.3 % wall / +3.7 % summed. At 226 (−10.2 % bytes) C1 wall is +6.3 %. At C4 the gain equals the byte reduction (+9.2 % for −10.2 %), which is what a purely bandwidth-bound tier predicts; at C1 it is ≈ 60 % of the byte reduction because ≈ 15 ms of the 29 ms step is GPU work that placement does not touch (E26 A3).
-- **The DRAM counter moved the right way.** C1 busy-median fell 98 → 93.5 → 90 GB/s as bytes per step fell faster than step time; C4 stayed at 106–108 GB/s (pipe saturated, so fewer bytes shorten the step directly). Same socket-wide caveats as E26 B4′.
-- **Quality is neutral, and the 222 reading shows the noise floor.** 222 read ΔNLL +0.0055 (z +1.5) and 226 read +0.0018 (z −0.48) against the same E22 baseline; moving a tier's worth of experts from kt-kernel's CPU numerics to FlashInfer's MXFP8-activation path shifts individual token log-probs by a mean |Δlogp| ≈ 0.128 (the E22 offset) in both directions, and the mean lands wherever the 4,795-token sample puts it. The strict |Δ| < 0.002 line (T3.9e) is passed by 226 and missed by 222; neither is a one-sided loss (per-token shape symmetric). Against E21's pre-streaming D=4 file the 222 reading is +0.0103 (z −2.59) — that comparison also contains the E22 offset and is not the right one.
-- **Where the VRAM went, and where the rest is.** Capping the pool returned ≈ 2.7 GB/rank (pool 3.33 → 0.60 GB); 18 experts cost 6.04 GB/rank (0.34 GB each) — the difference came from raising the fraction. Between "after capture" (93.7 GiB) and the worst-case peak (97.1 GiB on GPU0) sit ≈ 3.4 GB of dynamic allocations: prefill-chunk activations at 30K context, bs=4 decode workspaces, late-loaded Triton kernels (TP1 logged `free device mem: 0.97 GiB` warnings at 226 — none at 222). That 3.4 GB is the next placement budget and it is priced in prefill chunk size (T3.6g2), not in KV.
-- **Prefill.** 4K unchanged (869 vs 862 tok/s); 32K 845 vs 870 (−3 %, one 2-run cell — within the run-to-run spread seen in E26 A). TTFT at 30K under four concurrent prefills is 39 / 70 / 100 / 128 s: chunked prefill serialises the four prompts, as expected.
+The [E27 boot 12 soak](../evidence/bios-trials/2026-09-23-boot12-slot3-2nd-cold-boot/soak/) qualified 226/158 and captures 1/2/3/4 at D4, slot 3 BIOS, 300 W. Over 141,312 tokens: C1/C2/C3/C4 summed 42.02 / 50–52 / 55.6–56.0 / 58.1–59.0, unchanged NLL, zero NaNs. It did not test D5.
 
-Verdict: **226 GPU / 158 CPU experts is the launcher default** (`KT_NUM_GPU_EXPERTS=226`, `MEM_FRACTION_STATIC=0.96`, `MAX_TOTAL_TOKENS` derived as slots × context + 16K), ~~provisional in the same sense as the capture list — the E24 20K soak has not run on it~~ qualified 2026-09-23 by the E27 served soak on exactly these defaults (EXPERIMENTS E27 "Boot 12 served soak": C1 42.0 / C2 50–52 / C3 55.6–56.0 / C4 58.1–59.0 summed, NLL identical, 0 NaN). Fallback `KT_NUM_GPU_EXPERTS=222` for anyone who wants ≈ 2.9 GB of worst-case headroom instead of 0.8 (the four extra experts cost 1.28 GB of weights but 2.16 GB of worst-case peak on GPU0 — allocator fragmentation and late Triton loads eat the rest, so headroom is not linear in expert count). 228 is projected not to fit (≈ 0.1 GB worst-case free). `CHUNKED_PREFILL_SIZE=8192` (E22's 1.4K tok/s prefill) is incompatible with 226 — it needed ≈ 2.2 GB more than 4096 at 208. Current qualified single-user figure: **C1 41.2 summed / 36.1 wall tok/s, TTFT 0.9 s (short prompt), 845–870 tok/s streamed prefill.** The E26 Part A bar (C1 wall ≥ 37) is now 0.9 tok/s away.
+## E29: 230 GPU experts with 2048 chunks, rejected (September 24)
 
-## E29 — placement round 2: prefill chunk 2048 → 230 GPU experts (2026-09-24) — rejected
+[E29](../evidence/t36g2-placement-r2/) used the E27/E28 D4 controls, slot 3 BIOS, no drafts, 300 W, 12 runs, 512 output tokens, distinct prompts, seed 4242. A 340 GB download to another drive ran throughout (~0.6% C1 cost).
 
-Protocol in EXPERIMENTS E29 (task T3.6g2). Launcher defaults except the columns shown (slot 3 BIOS, patched image, spec off, D=4, capture list `1 2 3 4`, 300 W — never binds, 512 tokens, distinct prompts, seed 4242, 12 runs). Controls are the E27 soak / E28 D=4 readings at the defaults. The owner's 340 GB `hf download` to the separate `/mnt/data` NVMe ran throughout (≈ 0.6 % C1 per E28's measurement).
-
-| Config (chunk / GPU experts / fraction) | after capture (GPU0 / GPU1) | worst-case min free (4 × 30K) | C1 summed / **wall** / TTFT | C3 | C4 | 16K prefill tok/s / TTFT | 32K prefill | ΔNLL vs E22 (z; better/worse) |
+| Chunk / GPU / fraction | Used after capture, MiB | Free 4 × 30K, MiB | C1 summed / wall / TTFT | C3 | C4 | 16K tok/s / TTFT | 32K | ΔNLL vs E22 (z; worse/better) |
 |---|---|---|---|---|---|---|---|---|
-| **4096 / 226 / 0.96 (default; control)** | 93,646 / 93,703 MiB | **1,349 / 1,290 MiB** (E28 read 779 / 1,226 for the same config — ≈ 0.5 GB run-to-run) | 41.76 / **39.83** / 0.617 s | 56.00 / 54.38 | 58.09 / 55.79 | 860 / 18.6 s | 845 / 38.1 s | +0.00182 (z −0.48; 143/148) — bit-identical to E28 |
+| 4096 / 226 / 0.96 (control) | 93,646 / 93,703 | 1,349 / 1,290 (~0.5 GB variation vs E28) | 41.76 / 39.83 / 0.617 s | 56.00 / 54.38 | 58.09 / 55.79 | 860 / 18.6 s | 845 / 38.1 s | +0.00182 (−0.48; 143/148), identical to E28 |
 | 2048 / 226 / 0.96 (A) | 93,646 / 93,703 | 2,923 / 2,462 | 42.10 / **40.16** / 0.609 | — | — | **513.9 / 31.2 s (−40 %)** | 518.3 / 61.8 s (−39 %) | +0.00033 (z −0.09; 121/149); repeat on same server bit-identical |
 | 2048 / 230 / **0.975** (B; 0.96 refused, "minimum viable 0.9633") | 95,106 / 95,165 | 1,253 / 1,068 | **42.84 / 40.81 / 0.599 (+2.5 % wall vs control, +1.6 % vs A)** | 57.56 / 55.94 (+2.9 %) | 60.00 / 57.64 (+3.3 %) | — | — | **server killed: CUDA OOM** on the logprob request (1.06 GB fp32 logits transient), fresh or after stress |
 | 2048 / 230 / 0.975 + `SGLANG_LOGPROB_CHUNK_SIZE=512` (D) | 95,106 / 95,165 | 1,025 / 838 | (as B) | | | 530.9 / 30.2 s | — | **+0.00877 (z −2.23; 141/125) — FAILS the 0.002 gate** |
 | 4096 / 226 / 0.96 + `SGLANG_LOGPROB_CHUNK_SIZE=512` (G) | 93,646 / 93,703 | — | — | | | — | — | +0.00182 — **Δ 0.0 vs the default on every token** |
 
-What the numbers say:
+The smaller chunk freed 1.6/1.2 GB at 226 but cost 39–40% prefill. **Estimated break-even:** saving ~0.4 ms/output would repay 12.6 s extra TTFT at 16K after ~31K outputs, or 1.5 s at 2K after ~3.8K. Peak GPU: 167/179 W, 74/71 °C vs 141–146 W, 69 °C. No other faults, EDAC 0/0.
 
-- **Chunk 2048 buys the headroom and costs 39–40 % of prefill.** The fit gate gains ≈ 1.6 / 1.2 GB per rank at 226, enough to admit 230 (with the static fraction raised to 0.975). But 16K prefill drops 860 → 514 tok/s and 32K 845 → 518: the per-chunk fixed cost (rank-0 CPU expert sync, Engram gather, Python launch) dominates, not GEMM efficiency. Chunk size is neutral on decode (A vs control within noise).
-- **The 4 experts pay what the byte model says, again**: −2.5 % CPU-tier bytes → +1.6 % C1 wall, +2.9 % C3, +3.3 % C4.
-- **Break-even (derived, not measured):** the decode gain is ≈ 0.0004 s per output token; a 16K prompt pays +12.6 s of TTFT (≈ 31K output tokens to break even), a 2K prompt +1.5 s (≈ 3.8K tokens). Only prompts under ≈ 1K tokens come out ahead.
-- **NLL is deterministic per config**, so tier-swap deltas are real: the same config read the same value to the last digit across days (226/4096: 1.48795 in E28 G2, E29 C, E29 G) and across repeats on one server. The 230 tier moves it +0.0088 — the largest of the four swaps measured (222 +0.0055, 226 +0.0018, 230 +0.0088, all vs the E22 208-expert reference), and the first to fail the gate. Chunk size contributes +0.0003 and the logprob chunk exactly 0.
-- **The largest single VRAM transient is a `return_logprob` request**, not the 4 × 30K decode: `logprob_chunk × vocab` fp32 logits = 2048 × 129,280 × 4 B = 1.06 GB plus a bf16 copy. At 230 it kills the server (the scheduler exception calls `kill_process_tree`; E28's note that an OOM fails the request was wrong). `SGLANG_LOGPROB_CHUNK_SIZE=512` cuts it 4× at zero numerical cost and no material latency change (fresh NLL 25.3 vs 28.9 s).
-- GPU: 167 / 179 W and 74 / 71 °C peak at chunk 2048; 141–146 W / 69 °C at the default chunk. 0 NaN / Xid / Traceback except the two OOMs; EDAC 0/0.
-
-Verdict: **rejected** — defaults stay `CHUNKED_PREFILL_SIZE=4096`, `KT_NUM_GPU_EXPERTS=226`, `MEM_FRACTION_STATIC=0.96`. Adopted from this round: `SGLANG_LOGPROB_CHUNK_SIZE=512` as a launcher default (bit-identical output, ≈ 0.8 GB of worst-case margin for any logprob caller). Evidence [`evidence/t36g2-placement-r2/`](../evidence/t36g2-placement-r2/).
+**OOM correction:** `return_logprob` killed the server, not just the request (2048 × 129,280 FP32 logits plus a bf16 copy). Only the 512 logprob chunk was adopted: ~0.8 GB saved, 25.3 vs 28.9 s fresh NLL, 1.48795 unchanged at 226/4096. The [230 run](../evidence/t36g2-placement-r2/nll-d-2048-230-lp512-after-stress.json) still failed quality. Counts above are worse/better, not better/worse.
 
 ## T3.19a — where the decode step goes: per-layer timeline inside the graph (2026-09-24)
 
-Stage 1 deliverable (a) of the migration roadmap; full tables and method in [`evidence/t319/a/README.md`](../evidence/t319/a/README.md). Overlay `e66d44fb` records six external CUDA events per MoE layer inside each captured graph (`KT_TIMELINE=1`, off by default, byte-identical when off); `scripts/kt-timeline-report.py` buckets them against the *unsampled* replay period. Qualified profile (D=4, spec off, 226/158, slot 3 BIOS), standard C1/C4 recipes with the instrumentation on.
+[Timeline](../evidence/t319/a/README.md) on `e66d44fb`, 226/158, D4, no drafts, BIOS slot 3. `KT_TIMELINE=1` recorded six external CUDA events per MoE layer against the unsampled replay period. Off was byte-identical.
 
 | rank 0 bucket (median) | bs 1 ms | share | bs 4 ms | share |
 |---|---:|---:|---:|---:|
@@ -692,156 +596,253 @@ Stage 1 deliverable (a) of the migration roadmap; full tables and method in [`ev
 
 Gate with timeline on: C1 41.37 median / 39.15 wall vs pin 41.92 / 39.86 (≥ 39.0 pass), C4 13.9/stream (≥ 13.6 pass), NLL 0/4795 tokens moved, consistency PASS 519/519, 0 NaN/Xid, EDAC 0/0. Instrumentation cost ≈ 1.8 % C1 wall. Rank 1: `other_gpu` 18.9 of 23.3 ms at bs 1 = all-reduce wait for rank 0. Python launch is not exposed (host 10.1 ms ahead of the GPU at bs 1, 41 ms at bs 4).
 
-## E30 / T3.18 — Option B2: GPUs compute a slice of the CPU experts straight out of host RAM (2026-09-24) — rejected
+## E30 / T3.18: GPU reads from pinned RAM, rejected (September 24)
 
-Protocol in EXPERIMENTS E30, design and full tables in [`evidence/t318-b2-prototype/README.md`](../evidence/t318-b2-prototype/README.md). Launcher defaults (slot 3 BIOS, patched image, spec off, D=4, 226/158 placement, chunk 4096, 300 W — never binds) plus `KT_B2_UVA_EXPERTS=S`: the last *S* CPU experts of every layer are also held pinned in host RAM in FlashInfer layout and computed by each rank's stock SM120 CUTLASS MXFP4 grouped GEMM over UVA, forked on a side stream beside kt's `submit()`, joined after `sync()`; `KT_B2_MAX_TOKENS=1` hands them back to kt for any forward wider than one token. 512 tokens, distinct prompts, seed 4242, 6 runs, C1 fixture offset 6 / C4 offset 0. Control is the T3.16 review-intake baseline on the same image.
+[B2](../evidence/t318-b2-prototype/README.md) pinned the last S CPU experts per layer for SM120 CUTLASS MXFP4 over UVA. A side stream ran alongside KT. The one-token gate returned larger batches to KT. Same 226/158, D4, chunk 4096, 300 W, no drafts. Six 512-token runs, distinct prompts, seed 4242, offsets 6/0 at C1/C4.
 
 | Config | C1 summed / **wall** / TTFT | C4 summed / wall / TTFT | union GPU busy per step (GPU-only trace) | B2 GEMM time per step | pinned RAM per rank / avail after load | verify-batch-consistency |
 |---|---|---|---|---|---|---|
-| **B2 off (control, `evidence/t316-review-intake/c1-off6-t316c.json`)** | 41.92 / **39.86** / 0.609 s | E27/E28/E29 reference 56.2–59.0 summed (E29 control 58.09 / 55.79) | 15.4 ms (E26 A3) | — | — / — | PASS |
+| [B2 off, T3.16 control](../evidence/t316-review-intake/c1-off6-t316c.json) | 41.92 / **39.86** / 0.609 s | E27/E28/E29 reference 56.2–59.0 summed (E29 control 58.09 / 55.79) | 15.4 ms (E26 A3) | — | — / — | PASS |
 | S = 40, main stream, no token gate | 33.12 / **28.54** / **2.525 s** | — | — | — | 14.8 GiB / 62 GiB | PASS |
 | S = 40, side stream + gate | **42.71 / 40.71 / 0.617 (+2.1 % wall)** | 57.22 / 55.02 / 1.50 (within the reference band; B2 off at bs=4 by the gate) | 17.3 ms | 4.9 ms | 14.8 GiB / 62 GiB | PASS |
 | S = 60, side stream + gate | 40.65 / **38.73** / 0.639 (**−2.8 %**) | — | 19.8 ms | 7.3 ms | 21.0 GiB / 31 GiB | PASS |
 
-Microbench (`scripts/bench-b2-uva-moe.py`, `uva-moe-*.json`): UVA grouped GEMM is bit-equal to the VRAM run, graph-replayable, ≈ 0.09 ms floor + 0.21 ms per expert hit at TP2 (39–41 GiB/s effective per x16 link; plain memcpy 51–53), and unchanged under a concurrent 130 GB/s host-read hog once graphed; forked with the kt tier the step costs max(tier, B2), not the sum. kt's own read of one full expert costs ≈ 0.146 ms, so the PCIe reader is 1.4× slower per expert than the path it relieves.
+**The projected 71–78 tok/s did not materialize.** The graph matched VRAM bitwise even under 130 GB/s host reads. PCIe managed 39–41 GiB/s per x16 link (memcpy 51–53), costing 0.09 ms + 0.21 ms/hit vs KT's 0.146 ms/hit. D4 already hid much of the CPU work. Without the gate, even 13 prompt tokens touched most of S=40. All servers ran without NaN, Xid or traceback, EDAC 0/0, peak 148–171 W. B2 stayed off in `7e41317e`.
 
-What the numbers say:
+<a id="context-tests"></a>
 
-- **Additive bandwidth is not additive throughput.** E4b's 98 % additivity (CCD reads + PCIe DMA) held — the HSMP DRAM counter rose as expected — but the step got no shorter because (a) each streamed expert costs more link time than kt's fabric time for it, and (b) D=4 deferral already hides most of the CPU tier's wall time behind the next layer (E21), so bytes taken off the CPU path were mostly bytes that were not on the critical path. E28 gained the full byte reduction because VRAM is free per expert; B2 pays 1.4×.
-- **S = 60 makes B2 the longest pole**: 7.3 ms of link-bound GEMM per step on the side stream exceeds what it overlaps and C1 loses 3 %.
-- **The token gate is not optional**: without it a 13-token prefill layer hits most of the 40 streamed experts and TTFT goes 0.61 → 2.5 s.
-- 0 NaN / Xid / Traceback in all three servers; EDAC 0/0; GPU peak 148–171 W.
+## October context tests
 
-Verdict: **rejected as a decode lever; FEASIBILITY's 71–78 tok/s B2 column struck.** Code kept off by default (overlay `7e41317e`); the per-device fork/join stream pattern is reused for T3.20 Engram staging.
+[E33](../evidence/e33-context-ladder/README.md) started October 7 at 226/158, chunk 4096, D4, no drafts, fraction 0.96, pool = slots × context + 16K, BIOS slot 3, 325 W. Each launch stopped on first failure: graph capture, near-full stress, needles, NLL vs T3.16c, health, then prefill and C1 (6 × 512). The needle prompts were shorter than the stress prompts. These are **historical limits**, not [today's](#qualified-contexts).
 
-## E33 — context ladder: 32K → 64K → 128K, stopped at 128K (2026-10-07)
+### E33–E34b: bounding indexer memory
 
-Protocol in EXPERIMENTS E33 (task T3.6e–g). One serve per rung on the launcher defaults *as of 2026-10-07* (226 / 158, D=4, spec off, chunk 4096 — since 2026-10-08 the 64K × 4 default is 219 / 165 + chunk 8192, ~~and the launcher requires `KT_NUM_GPU_EXPERTS=226 CHUNKED_PREFILL_SIZE=4096` above 64K until the rungs are re-qualified, T3.29~~ re-qualified by T3.29 the same day: above 64K the launcher accepts 219 / 8192 or 226 / 4096 at one slot and refuses more than one slot; `MEM_FRACTION_STATIC=0.96`, pool = slots × context + 16K; slot 3 BIOS, 325 W never binds), gates (a) launch and capture, (b) `stress-kv-full.py` at context − 2K, (c) `verify.py` needles, (d) `nll-score.py` 4K corpus vs T3.16c, (e) 0 NaN / Xid / Traceback, EDAC 0/0, (f) prefill tok/s / TTFT and C1 512 tokens × 6 runs. Stop at the first failing gate. Evidence [`evidence/e33-context-ladder/`](../evidence/e33-context-ladder/README.md).
+Successful runs through October 8 at 226/158: 6/6 needles, no changes in 4,795 scored tokens, no health faults. TTFT in seconds, C1 summed / wall tok/s. 32K reuses E28/E29 and T3.19b.
 
-| Rung | Slots | Pool (tokens) | Free after capture (GPU0 / GPU1) | Stress-kv | Needles | NLL vs T3.16c | Prefill tok/s / TTFT | C1 summed / **wall** / TTFT | Min free during stress | Result |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 32K | 4 | 147,456 | 4.24 / 4.18 GB | 4 × 30K, all finished (E28, E29) | 6/6 (T3.19b) | 0 moved | 845 / 38.1 s at 32K (E28); 860 / 18.6 s at 16K (E29) | 42.04 / **40.15** / 0.594 s (T3.19b) | 779–1,349 / 1,226–1,290 MiB (E28, E29) | **pass — deployment profile** |
-| 64K | 1 | 81,920 | 4.19 / 4.11 GB | 61,927-token prompt, TTFT 84.33 s, peak 97,080 / 97,155 MiB | 6/6 at 55,206 tokens, TTFT 57.05 s | 0 of 4,795 moved (bit-identical) | ≈ 734 at 61.9K, ≈ 968 at 55.2K (derived from TTFT) | 42.25 / **40.35** / 0.592 s | 807 / 732 MiB | **pass — qualified limit** |
-| 128K | 1 | 147,456 | 4.05 / 3.97 GB | **CUDA OOM at ≈ 65K prefix** (1,024 MiB requested, 1,004 MiB free, GPU1) | not reached | — | — | — | — | **fail (b)** |
-| 64K | 4 | 278,528 | 3.48 / 3.42 GB | **CUDA OOM at ≈ 60K prefix, both ranks** (960 MiB requested, 903 / 842 MiB free) | not reached | — | — | — | — | **fail (b)** |
-
-What the numbers say:
-
-- **KV is not the binder.** "Memory pool end" reads 4.58 → 4.48 → 4.15 GB free for pools of 81,920 → 147,456 → 278,528 tokens: DSV4's compressed KV costs ≈ 0.1–0.2 GB per 65K tokens per rank. Hypothesis (1) of E33 held; a 1M single-slot pool would fit in the ≈ 4 GB left after capture.
-- **The binder is the DSV4 sparse-attention indexer's dense prefill scoring** (verified in the overlay source, upstream code): `_low_ratio_index_topk_dense` builds fp32 logits `[chunk_tokens, lc]` with `lc` = prefix length (compress ratio 1), i.e. 64 MiB per 4K of prefix per 4096-token chunk — 1 GiB at 64K, 2 GiB at 128K, 4 GiB at 262K, 16 GiB at 1M — and `select_candidate_blocks` pads a copy of it in slices bounded by `_TORCH_INDEXER_SCORE_BUDGET_BYTES = 1 << 30` (`deepseek_v4_backend.py:336`). The allocator-retry sizes (604, 738, 805, 872, 939, 1,007, 1,074 MiB) are exactly 4096 × prefix × 4 B at each chunk. Both OOMs are the `F.pad` inside `select_candidate_blocks`, Python-level, no Xid.
-- **64K prefill is slower than 32K for the same reason**: ≈ 734–968 tok/s derived from TTFT at 55–62K against 845 measured at 32K; the dense score and the sparse-attention cost both grow with the prefix.
-- **The deployment profile sits on the same edge.** E28's worst case (4 × 30K, min free 779 MiB) and E29's chunk-2048 reading (min free 2,923 MiB, ≈ 1.5 GB more, at −40 % prefill) are this transient at 32K; chunk size halves the logits, which is why chunk 2048 bought margin.
-- **The ladder stops here, not at a placement**: 262K / 512K / 1M were not launched. At 226 / 158 the fix is in the scorer, not in the expert split (E34c's trade of ≈ 12 experts for 262K (0.34 GB per expert per rank, E28) costs ≈ −7 % C4 / −4 % C1 by the E28 byte model and still leaves 1M out of reach).
-
-**E34a addendum (2026-10-07, overlay `1953a92e`, budget 256 MiB):**
-
-| Rung | Slots | Free after capture | Stress-kv | Needles | NLL | C1 summed / **wall** / TTFT | Min free during stress | Result |
-|---|---|---|---|---|---|---|---|---|
-| 64K | 4 | 3.48 / 3.42 GB | 4 × 62K all finished; TTFT 90.7 / 153 / 215 / 276 s; peak 97,246 / 97,305 MiB | 6/6 at 55.2K, TTFT 54.5 s | 0 moved | 42.20 / **40.26** / 0.592 s | 641 / 582 MiB | **pass — qualified rung** |
-| 128K | 1 | 4.05 / 3.97 GB | **CUDA OOM at ≈ 110K prefix** (448 MiB `[4096, lc]` bool mask, 196 MiB free; logits 1.75 GiB) | not reached | — | — | — | **fail (b)**, further than E33's ≈ 65K |
-
-**E34a served soak (2026-10-07, 64K × 4 slots, E27 Boot-12 shape, `soak-64k-4slot/`):** same-prompt C4 consistency PASS (min prefix 310 / 519); 8 distinct-prompt decode blocks × 12 runs × 512 tokens, NaN probe on, all health 0 — C1 41.89 / **39.94** wall, C2 50.47–52.10 / **47.92–49.72**, C3 55.80–56.06 / **54.30–54.48**, C4 57.84–58.96 / **55.53–57.40** (median / wall tok/s; all within 0.5 % of the 32K / 4-slot numbers); NLL 0 of 4,795 moved; 16K prefill 841.8 tok/s / 18.98 s TTFT; 4 × 62K stress all finished in 295 s (TTFT 76 / 144 / 212 / 278 s, peak 97,150 / 97,237 MiB, min free 737 / 650 MiB); needles 6/6 at 55,206 tokens, TTFT 57.5 s; 0 Xid, EDAC 0/0.
-
-**E34b (2026-10-08, overlay `c639cbee`, three serves, `evidence/e34-indexer-memory/b/`):** the dense fp4 indexer now scores each prefill chunk's query rows in ≤ 256 MiB tiles (`_dense_index_topk_rows`; rows, not key blocks — every kernel on the path is per row, so the tiling is bit-exact with no merge; GPU test `scripts/tests/test_indexer_row_tiling.py` 5/5, mask-slicing mutant 3/5 fail). **128K × 1 slot passes every gate:** 125,773-token prompt TTFT 154 s, needles 6/6 at 110,666 tokens (TTFT 110 s), NLL 0 of 4,795 moved, C1 42.00 / 40.07 wall, min free 1,335 / 1,260 MiB, health 0, EDAC 0/0. **64K × 4 (deployment) re-measured on the same gates:** min free 737 / 650 → **1,537 / 1,478 MiB**, prefill **842 → 1,048 tok/s at 16K and 845 → 1,042 at 32K (+24 %, TTFT 32K 38.1 → 30.7 s)**, C1 42.14 / 40.20 wall (unchanged), NLL 0 moved, needles 6/6, health 0. The prefill gain was not predicted: the hypothesis was ≤ 5 % *cost*; projected cause is the caching allocator no longer retrying 1 GiB + 256 MiB allocations from a 3.4 GB pool (untraced). **262K × 1 slot fails gate (b) at 184K prefix** on the next binder: the candidate-source layer's published `[chunk, prefix]` bool mask (720 MiB at 184K, duplicated by `torch.cat` at publish; 1 GiB at 262K, 4 GiB at 1M), 643 / 248 MiB free, 0 NaN / Xid. Per-chunk prefill throughput was flat 929–963 tok/s from 40K to 184K of prefix, so the E33 reading that prefill "degrades with prefix" was end-to-end TTFT (tokenization + inter-chunk gaps), not the indexer. Next: E34b-ii (block-granular candidate mask, 8× smaller, bit-exact), then the ladder from 262K; then E34d (chunk 8192 / 16384).
-
-**E34b-ii (2026-10-08, overlay `d6811728`, two serves, `evidence/e34-indexer-memory/b-ii/`):** the prefill candidate masks are published at block granularity (`select_candidate_block_keep`, `[rows, ceil(prefix / 8)]`) and expanded per consumer tile (`expand_candidate_blocks`); decode unchanged; GPU test 6/6, one-block-shift mutant 2/6 fail. **262K × 1 slot passes every gate:** 253,490-token prompt TTFT 285.9 s (per-chunk prefill 953–962 tok/s flat from 30K to 253K prefix), min free 1,807 / 1,734 MiB (E34b OOM'd at 184K), needles **6/6 at 221,756 tokens** (TTFT 218 s), NLL 0 of 4,795 moved, C1 42.27 / 40.34 wall, prefill 974 / 946 tok/s at 16K / 32K, **decode 42.4 tok/s with 253K of resident context** (DSA decode is flat with context), health 0, EDAC 0/0. **64K × 4 (deployment) unchanged:** min free 1,541 / 1,484 MiB, C1 42.17 / 40.23 wall, prefill 1,040 / 1,040 tok/s, NLL 0 moved, needles 6/6. Measurement note: the first 64K × 4 prefill pair, taken right after the 4 × 62K stress, read 965 / 946 (−8 %) and recovered to 1,040 / 1,040 two minutes later on the idle server — bench prefill only on an idle server.
-
-**E34d (2026-10-08, two serves, `evidence/e34-indexer-memory/d/`):** `CHUNKED_PREFILL_SIZE=8192` at 226 / 158 is ready (3.25 / 3.19 GB free after capture) but OOMs on the first 16K prefill: a 980 MiB FlashInfer CUTLASS fused-MoE workspace, which scales with the chunk's token count, against 535 / 476 MiB free plus 913 MiB fragmented. `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` is not a fix: the custom all-reduce's `get_graph_buffer_ipc_meta` fails at graph capture on VMM-backed memory. **4096 stays the default**; the E22 chunk-8192 figures in the table below (1,375 / 1,404) were taken at 208 / 176 and are only reachable again by giving experts back (E34d-ii, 219 / 165 projected, owner decision).
-
-**512K rung (2026-10-08, overlay `d6811728`, two serves, `evidence/e34-indexer-memory/b-ii/512k/`):** `CONTEXT_LENGTH=524288`, 1 slot. At `MEM_FRACTION_STATIC=0.96` the pool sizer caps the pool at 505,856 tokens (`available_bytes=1.00 GB` after weights minus the 4 % slack, 1,630 B per full token + 0.23 GB SWA) and the server returns HTTP 400 above 505,850 input tokens — a 502,649-token prompt passes at that ceiling (TTFT 561 s, min free 783 / 708 MiB, needles 6/6 at 425.6K, NLL 0 moved, C1 39.99 wall). At **0.962** the launcher's 540,672 cap takes over: **522,237-token prompt TTFT 596 s (876 tok/s avg), min free 713 / 638 MiB, needles 6/6 at 443,617, NLL 0 moved, C1 42.05 / 40.10 wall, prefill 943 / 943 idle, health 0, EDAC 0/0.** Prefill per chunk now slopes with prefix (988 tok/s at 150–200K → 935 at 400–450K → 896 past 500K): the tiled indexer's memory is bounded but its work is O(prefix). ≈ 3.5–4 KB/token still grows outside the static pool (1,807 → 783 → 713 MiB min free at 253K / 503K / 522K); unidentified, registered as E34e and the projected 1M binder (1M at 226 / 158 projects ≈ 2.3 GB short ≈ 7 experts).
-
-**E34d-ii (2026-10-08, overlay `d6811728`, one measurement serve + one NLL control, `evidence/e34-indexer-memory/d-ii/`):** 219 / 165 + `CHUNKED_PREFILL_SIZE=8192` at 64K × 4 — free after capture 5.56 / 5.51 GB, **prefill 1,438 / 1,526 tok/s at 16K / 32K (TTFT 11.2 / 21.0 s; +38 % / +47 % over 1,040 / 1,040)**, C1 41.39 / **39.45 wall (−1.9 %)**, C4 56.32 / 54.16 wall, 4 × 62K stress min free 2,339 / 1,302 MiB in 175.5 s, needles 6/6, health 0, EDAC 0/0. **NLL +0.00674 nats/tok (z −1.89) fails the +0.002 gate**; the same placement at chunk 4096 scores +0.00134 (z −0.35), so the chunk and not the placement moves it (first 4,096 tokens +0.0080 at z +2.22 between the two 219 serves; chunk 8192 had never been NLL-scored — E22e's NLL came from the 4096 serve). **Not adopted**; the figures are the measured price of the trade if E34d-iii clears the chunk. *E34d-iii (same day, `d-iii/`): the shift is deterministic and steps at M = 4,736 prefill rows (37 × 128); on three texts it is +0.0067 / −0.0029 / +0.0053 (pooled +0.003 ± 0.0017) — a 2σ draw, not a defect; the gate on one 4.8K-token fixture cannot resolve shape-changing configs (T3.28).* The 16K / 32K chunk-8192 row in the table below (1,375 / 1,404 at 208 / 176, E22e) is superseded by these numbers for cost/benefit purposes. **Adopted 2026-10-08 on the T3.28 pooled gate** (next section): pooled ΔNLL +0.00075 ± 0.00098 over 65,653 tokens; `serve-hybrid.sh` now defaults to 219 / 165 + 8192.
-
-**E34d-iv (2026-10-08, three serves, `evidence/e34-indexer-memory/d-iv/`):** chunk sweep above 8192 on the new default, owner framing "8192 is not a ceiling". Chunk 16384 **OOMs at 219 / 165 and at 212 / 172** on the first 16K prefill: the `cutlass_fused_moe` workspace request doubles to 1.86 GiB and the other chunk-proportional transients take ~6 GB first, so the peak is ~8 GB (vs ~3.2 GB at 8192). Measured at 205 / 179 (9.95 / 9.89 GB free after capture): **prefill 1,838 tok/s at 16K (TTFT 8.7 s; +22 %) and 1,701 at 32K (+11 %)**, but **C1 39.56 / 37.66 wall (−4.4 %)**. Gain per 1 % of C1 wall given up: 4096→8192 = 45, 8192→16384 = 5. **8192 stays the default**; 12288 not run (projected to fit only at 212 with < 1 GB stress margin, same ratio). The +22 % is real and becomes worth taking only if the per-chunk transient stops scaling with the chunk — registered as E34d-v (memory fix, conditional on a prefill timeline; behind T3.21).
-
-**T3.29 (2026-10-08, overlay `bc73ef8d`, three serves, `evidence/t329/`):** the ladder re-run on the 219 / 165 + chunk 8192 default. **262K × 1:** 253,242-token prompt TTFT **193 s** (226 / 4096: 286 s), min free 1,669 / 1,596 MiB, needles 6/6 at 221,756 (TTFT **133 s**, was 218), NLL 0 of 65,653 moved, prefill **1,400 / 1,493** tok/s, C1 41.48 / 39.53 wall, free after capture **5.87 GB** (was 3.76), health 0, EDAC 0/0. **512K × 1 (`MEM_FRACTION_STATIC=0.962`):** 508,445-token prompt TTFT **369 s** (was 596), min free **1,091 / 1,016 MiB** (was 713 / 638), needles 6/6 at 443,617 (TTFT 267 s), NLL 0 moved, prefill **1,650 / 1,669**, C1 41.63 / 39.66 wall, free after capture 5.32 GB, health 0, EDAC 0/0; free VRAM went flat from ~251K to ~440K of prefix, so the E34e growth is not linear. **262K × 4 fails gate (b):** OOM on the 980 MiB `cutlass_fused_moe` prefill workspace at ~190K prefix of the *first* request (the other three still queued) — the 1.06M-token pool leaves 3.88 GB after capture and the chunk-8192 transient reaches ~4.2 GB, so this is a pool-size limit, not a concurrency one. The T3.28 projection ("neutral at 262K, tight at 512K") was wrong in sign: seven experts return more VRAM than chunk 8192 spends. 128K × 1 not run (implied by 262K × 1). Guard: above 64K the launcher now refuses `MAX_RUNNING_REQUESTS > 1` and any placement other than 219 / 8192 or 226 / 4096 (`ALLOW_UNTESTED_FIT=1` overrides); `scripts/tests/test-serve-config.sh` pins both lists in CI.
-
-**E34e e-ii (2026-10-09, overlay `bc73ef8d`, one 512K × 1 serve at 0.962, `evidence/e34-indexer-memory/e-ii/`):** `scripts/trace-prefix-memory.py` took SGLang `/start_profile` MEM snapshots at idle / 128K / 256K / 384K / 508K prefix (127,822 / 255,456 / 382,855 / 494,910-token prompts, TTFT 95 / 165 / 241 / 317 s). Rank 0: reserved 92,746 → 95,342 → 95,496 → 95,516 → 95,516 MiB; allocated 90,558 → 90,575 → 90,607 → 90,838 → 90,764 MiB; inactive 2.1 → 4.7–4.9 GiB from 128K on (largest block 980 MiB = the fused-MoE workspace); nvidia-smi 93,916 → 96,684 MiB with used − reserved constant at 1.17 GiB. **128K → 508K: reserved +174 MiB, allocated +189 MiB.** The staircase is the first large prefill's cached transients; the one prefix-scaling live tensor is the published candidate mask (`deepseek_v4_backend.py:3392`, `[last-chunk rows, ceil(prefix / 8)]` bool: 16.8 / 45.8 / 274.9 / 200.0 MiB — the 508K prompt's last chunk had fewer rows), retained between requests; every other site ≤ 4 MiB. Health 0, EDAC 0/0. **1M × 1 reopened, projected 0.5–1.0 GB short** on the 1,064,960-token pool (≈ 4.1 GB after capture at 0.962 vs the ≈ 4.2 GB prefill high-water at 508K plus up to 0.5 GiB more mask at 1M); served after e-i (packed mask) or at 212 / 172 by owner decision.
-
-**E34e e-i (2026-10-09, overlay `b6dc5173`, one 512K × 1 serve at 0.962, `evidence/e34-indexer-memory/e-i/`):** prefill publishes candidates as block-ID lists (`[rows, min(2048, blocks)]` int32, -1 padded, 8 KiB per row whatever the prefix) instead of the block keep mask; both prefill paths, decode untouched; bit-exact (GPU test 7/7, new `test_block_ids`, clamp-race mutant 3/7 fail). Same prompts and seeds as T3.29 / e-ii. The published tensor at 384K / 508K: **51.6 / 24.1 MiB** (6,606 / 3,090 rows × 8 KiB) vs 274.9 / 200.0; torch allocated 88.51 / 88.48 GiB vs 88.71 / 88.64 (−205 / −166 MiB); reserved 93.39 GiB (e-ii 93.28; different prompt history before the idle snapshot). **508,445-token stress: TTFT 332.5 s (was 369.5), min free 1,091 / 1,018 MiB (was 1,091 / 1,016 — unchanged).** NLL 0 of 65,653 moved (bit-identical); prefill 1,627 / 1,660 tok/s (−1.4 / −0.6 %); needles 6/6 at 443,617, TTFT 238 s (was 267); C1 41.48 / 39.57 wall, TTFT 0.618 s; health 0, EDAC 0/0. Reading: the mask fit inside the 4.7–4.9 GiB of inactive blocks cached by the first large prefill and never set the 512K peak; the peak is the chunk-proportional transient set (980 MiB fused-MoE workspace and neighbours, E34d-v (i)). At 1M the mask would have added up to 1.0 GiB live + 1.0 GiB `torch.cat` transient on top of that set; that is what e-i removes, so the 1M × 1 prefill high-water should match 512K's (≈ 4.2 GB) against ≈ 4.1 GB after capture — a ~0.1 GB coin flip.
-
-**1M × 1 rung (2026-10-09, overlay `b6dc5173`, one serve, `evidence/t329/1m-1slot/`): fail.** Pool 1,064,960 tokens, 4.19 / 4.11 GB available after capture; `stress-kv-full.py --prompt-tokens 1046528` prefilled at 1,600–1,694 tok/s per chunk (free VRAM 383 / 306 MiB by ~257K) and the 37th chunk (~306K prefix) raised `CUDA out of memory. Tried to allocate 980.00 MiB` in `cutlass_fused_moe → FusedMoeRunner::getWorkspaceInfo` (`flashinfer_cutlass.py:412`), both ranks: 499 MiB free, 91.56 GiB allocated, **1.87 GiB reserved but unallocated**, 48 MiB graph pools. The bytes existed; no 980 MiB block was contiguous. EDAC 0/0, 0 Xid. Same binder as T3.29's 262K × 4. E34d-v (i) (caller-owned workspace, allocated before capture) is the fix; T3.31 idea 8 (`expandable_segments` enabled after capture) is admissible now that the failing allocation is outside the graph pool; 212 / 172 + `ALLOW_UNTESTED_FIT=1` is the placement fallback for the rung alone.
-
-**E34d-v (i) (2026-10-09, overlay `2323052b`, three serves, `evidence/e34-indexer-memory/d-v-i/`):** one persistent `cutlass_fused_moe` workspace per rank (979.6 MiB for 8192 rows / 219 experts / top_k 6), allocated at FlashInfer autotune before capture and passed as `workspace_buffer=` to every MXFP4 call; no row tiling (the 0.6.18 size is monotonic in rows and the binding validates the buffer). GPU test 4/4 bit-equal with/without the buffer. **64K × 4 (defaults): prefill 1,512 / 1,580 tok/s (t328 16K: 1,504), NLL 0 of 65,653 moved, C1 41.50 / 39.59 wall, stress 4 × 62K min free 1,119 / 1,062 MiB, needles 6/6, health 0, EDAC 0/0; capture-end avail 4.61 / 4.55 GB (was 5.56 / 5.51 — the buffer is resident at rest instead of cached after the first prefill).** **1M × 1 (0.962): fail at ≈ 680K prefix** (was ~306K; 1,500 → 1,150 tok/s per chunk on the way) on a 332 MiB int64 index tensor in `deepseek_v4_memory_pool.get_index_k_fp4` (`[n, 64]` × 8 B = 512 B per prefix token, to gather 64 B of keys), 301 MiB free, 1.20 GiB reserved-but-unallocated — the fragmentation binder is gone, the next is prefix-linear and one function (E34d-v (ii)). **262K × 4 (0.96, `ALLOW_UNTESTED_FIT=1`): fail on the first 8192-token chunk** — 2.92 / 2.86 GB after bs-4 capture, allocator retries of 320 / 400 / 640 MiB then a 234 MiB int32 temporary in `kt_prefill.load` (818 MiB reserved-but-unallocated): the chunk-8192 transient set minus the workspace is ≈ 3 GB; the old run reached ~190K only because the workspace was cached, not resident.
-
-**E34d-v (ii) (2026-10-09, overlay `1eeb48cd`, four serves, `evidence/e34-indexer-memory/d-v-ii/`):** three chunk-proportional prefill transients named by successive 1M × 1 OOMs and removed, each bit-exact (GPU tests `test_indexer_k_gather.py` 3/3, `test_hc_combine_input.py` 1/1; CPU `test_e8m0_from_bf16_bits` exhaustive over 65,536 patterns): the indexer key-gather index (`[n, 64]` int64 → `[pages, p, 64]` view + `[n]` indices, 544 → 16 B per slot; OOM at ≈ 680K gone, next at ≈ 298K), a 640 MiB fp32 `pre_hc_head.float()` per chunk (bf16 passed to `hc_combine`, which casts on load; stress then passed at TTFT 961 s, needle run OOMed at ≈ 860K), and 2 × 234 MiB int32 per streamed layer in `kt_prefill.py`'s e8m0 scale conversion (in-place shift + narrowing copy). **1M × 1 (0.962, pool 1,064,960): every gate passes** — 1,019,251-token prompt TTFT **803 s** (≈ 1,269 tok/s over the prompt), min free 547 / 574 MiB, needles **6/6 at 887,387 tokens** (TTFT 550 s), NLL 0 of 65,653 moved, prefill 1,659 / 1,657 tok/s, C1 41.31 / 39.41 wall, health 0, EDAC 0/0. **64K × 4 (deployment) on the same overlay: stress min free 1,119 / 1,062 → 1,791 / 1,746 MiB; prefill 1,512 / 1,580 → 1,887 / 1,901 tok/s at 16K / 32K (TTFT 8.5 / 16.8 s; three runs 1,878–1,888)**; C1 41.61 / 39.69 wall, C4 56.20 / 54.03 wall, NLL 0 moved, needles 6/6, health 0; capture-end avail 4.55 / 4.61 GB (unchanged — transients, not residents). The prefill gain was not predicted and is not profiled: the 1M-pool serve (3.25 GB at rest) read 1,659, so the working hypothesis is allocator relief on the 64K × 4 headroom (the E34b mechanism), to be settled by `num_alloc_retries` per chunk in the Part d-v (a) timeline. The chunk-8192 row in the table below is superseded by 1,887 / 1,901 for cost/benefit purposes; 262K × 4 not yet retried.
-
-**E34d-v (a)/(b) (2026-10-09, overlay `1eeb48cd`, two serves, `evidence/e34-indexer-memory/d-v-a/`):** the 262K × 4 retry. At 219 / 8192 it OOMs on the third chunk of the first request (320 MiB `mhc_post`, 1.05 GiB reserved-but-unallocated: fragmentation, not a missing transient; after bs-4 capture 2.92 / 2.86 GB). At **219 / 165 + chunk 4096 every gate passes**: after capture 3.65 / 3.59 GB; 4 × 253K stress wall 1,082 s (TTFT 289 / 810 / 1,064 / 550 s), min free 877 / 738 MiB; needles 6/6 at 221,756 (TTFT 216 s); pooled ΔNLL −0.00114 ± 0.00097 (shape change, T3.28 gate); C1 41.44 / 39.55 wall, C4 56.23 / 54.07; **prefill 975 / 975 tok/s at 16K / 32K** — the chunk-4096 price (−48 % vs chunk 8192), not a regression. First multi-slot rung above 64K.
-
-**T3.31 idea 8 (2026-10-09, overlay `30e8c412`, one serve, `evidence/e34-indexer-memory/d-v-a/262k-4slot-idea8/`):** the same rung at the **chunk-8192 default with `SGLANG_DSV41_EXPANDABLE_SEGMENTS_AFTER_CAPTURE=1`** — every gate passes: after capture 2.92 / 2.86 GB (`empty_cache()` released 0 B: the 1.05 GiB was split blocks); 4 × 253K stress wall **678 s** (TTFT 346 / 506 / 184 / 660 s; `nvidia-smi` min free 553 / 552 MiB, but 114 allocator mapping retries at 16–20 MiB free — the real trough); needles 6/6 at 221,756 in **123 s**; **NLL 0 of 65,653 moved**; C1 41.31 / 39.42 wall, C4 56.25 / 54.07; prefill **1,532 / 1,541 tok/s** cold at 12 % Engram residency (the 1,887 / 1,901 comparator was read at 26 %; T3.19d: not a comparison until the lever-on 64K × 4 A/B with `--warm-pass`).
-
-**T3.29 262K × 4 re-qualification on the current overlay (2026-10-10, overlay `682fc6a0` = C10 on the qualified `124ca1de`, one serve, `CONTEXT_LENGTH=262144 MAX_RUNNING_REQUESTS=4 ALLOW_UNTESTED_FIT=1` on launcher defaults with the lever, `evidence/t329/262k-4slot-682fc6a0/`): every gate passes, a second time on a second overlay.** After capture 5.38 / 5.30 GB (idea-8 serve 5.01 / 4.93; `nvidia-smi` 94,118 / 94,187 MiB, +380 MiB headroom); 4 × ~253K stress wall **349.9 s** (idea-8 678 s), TTFT 342 / 180 / 264 / 100 s, `nvidia-smi` min free 731 / 662 MiB, **0** allocator mapping retries (idea-8 114) — but 130 `Triton kernel … device-loaded after serving started` warnings (idea-8 82) with `free device mem` 0.11 / 0.18 GiB on 116 of them, so the real trough under 4 × 253K is ≈ 110–180 MiB and the rung is still at the VRAM ceiling; needles 6/6 at 221,756 in **54.1 s** (idea-8 123 s); pooled ΔNLL −0.00033 ± 0.00101, z +0.33, worse/better 1,921 / 1,944 = the T3.8b map reading digit for digit (the comparator is the pre-map `t328` corpus; the rung itself moved nothing); same-prompt C4 PASS (prefix 224); **C1 57.86 / 56.07 wall, C4 123.06 / 118.05** (64K × 4 headline 58.0 / 56.2, 123.9 / 118.8 — a 1.06M-token pool costs decode nothing); prefill 16K **3,191** / 32K **3,115** cold (headline 2,934 / 3,532; single cold passes, not a regression call); health 2 benign sealed lines, Xid 0, EDAC 0/0. The stress and needle gains are T3.39 window 2 + T3.20 at 253K-token prompts. **Guard relaxed:** above 64K, `MAX_RUNNING_REQUESTS > 1` is now accepted for `CONTEXT_LENGTH <= 262144`, ≤ 4 slots, 219 / 8192, lever on; 512K / 1M stay single-slot (`PROFILE=developer ALLOW_UNTESTED_FIT=1` to override). Deployment default stays 64K × 4 (5.5 GB margin vs ≈ 0.1–0.2 GB); 262K × 4 is a qualified per-rung override, and T3.35 (code-review exercise) can use it.
-
-**T3.37 / T3.46 (2026-10-11, overlay `05f9e88b`, one 262K × 4 serve + two profiling serves, `evidence/t337/`):** the 17 % per-chunk prefill gap between the 278,528- and 1,064,960-token pools (T3.31 lever soak) does not exist on the T3.39 overlay: 32K prefill 3,481 / 3,293 (64K × 4) vs 3,496 / 3,290 tok/s (262K × 4) on fresh serves, rank-0 GPU traces identical to 0.2 %, no kernel scales with the pool. The 2026-10-09 chunks ran beside 114 allocator mapping retries at 1–20 MiB free; `99128a7e` removed the per-call FlashInfer workspace and today's serves retry 0 times (trough 596–665 MiB, stress 678 → 241 s). With the pool filled by the stress the same 32K prompt reads 4,507 / 4,147 tok/s (4,055 after `/flush_cache`): a fresh serve under-reads ~20 %. The 262K × 4 smoke passed all 12 gates (table above, the headline row) and the E27-shape soak read C4 110.1 / 109.8 / 95.8, C3 88.7 / 94.4, C2 70.4 / 95.7, C1 56.8 summed tok/s medians over 141,312 tokens, health 0 × 8, 0 mapping retries; the spread at equal C follows the prompt set (hot-map CPU-tier share), where the positional-map soak spread < 3 %; **262K × 4 is the launcher default since 2026-10-11** (T3.46), 64K × 4 a per-rung override.
-
-**T3.31 lever soak (2026-10-09, 64K × 4 with `SGLANG_DSV41_EXPANDABLE_SEGMENTS_AFTER_CAPTURE=1`, one serve, `evidence/t331/64k4-lever-soak/`):** lever cost 0 against the lever-off comparator `evidence/e34-indexer-memory/d-v-ii/64k4/` — after capture 4.61 GB (=); stress 4 × 62K 188.5 s, min free **2,179 / 2,122 MiB** (1,791 / 1,746); needles 6/6 at 55,206; NLL 0 moved; C1 **41.57 / 39.66** (41.61 / 39.69), C4 **56.43 / 54.27** (56.20 / 54.03); per-chunk prefill on the same seed-777 32K prompts **1,947–1,987 tok/s** vs 1,939–2,020; 8 E27-shape soak blocks (C1 41.61, C2 49.0–51.0, C3 53.9–54.3, C4 56.2–57.6) clean; 0 allocator retries. The per-chunk log also shows the 262K × 4 serve's 1,519–1,638 on the same prompts is the 1,064,960-token pool's cost (T3.37), and that steady-chunk throughput is prompt-dependent (seed 1277: 1,620–1,713 on the same serve, page cache ruled out) — headline prefill numbers here are seed-777 numbers. **This configuration (overlay `30e8c412`, lever on) is the launcher default since 2026-10-09**; the numbers above are the deployment-profile numbers until the next 64K × 4 serve.
-
-**T3.20 / E36 Engram ahead-of-use fetch (2026-10-09, overlay `ff516964`, 64K × 4 default, one serve per `ENGRAM_FILE_PREFETCH` value in the same hour, KT timeline on, `evidence/t320-engram-prefetch/`):** pool (the E18 path) / sync / **ahead** — decode Engram break bs 1 2.200 / 1.800 / **1.663 ms** (layer 1 + layer 14: 1.28 + 0.94 / 1.13 + 0.66 / 1.24 + 0.45), bs 4 3.19 / 2.91 / **2.15**; step bs 1 24.16 / 23.81 / **23.74 ms**; C1 40.72 / 38.87 — 41.15 / 39.27 — **41.47 / 39.55 wall**; C4 55.66 / 53.55 — 55.87 / 53.74 — **55.90 / 53.77**; prefill 16K cold / warm 1,592 / 1,485 — 1,323 / 1,453 — **1,844 / 1,875** (TTFT 10.1 — 12.1 — **8.7 s**), 32K 1,596 / 1,566 — 1,514 / 1,501 — **1,915 / 1,942** (20.0 — 21.1 — **16.7 s**), shard residency ≈ 1.5 % before every cold pass except sync's 5 %; ahead per-chunk steady state 1,947–2,026 tok/s; ahead NLL 0 of 65,653 moved, needles 6/6 at 55,206 tokens (27.4 s), same-prompt C4 PASS (290 chars); stress on the committed overlay: 4 × 62K stress 4/4 (wall 167 s), min free 2,203 / 2,144 MiB (T3.31 soak 2,179 / 2,122), needles 6/6 at 55K, same-prompt PASS (225), health 0. Reading: the hidden part is the NVMe-bound part — layer 14's advise + gather now runs under layers 2–13; layer 1's break still pays its own cold fetch (≈ 0.8 ms over the ≈ 0.45 ms break floor), which only an issue before the step can hide (T3.20 round 2). The sync prefill reading (below pool, one serve) is unexplained and not built on.
-
-**T3.20 round 2 (2026-10-09, overlay `ad973440`, same driver + default-profile stress, `evidence/t320-engram-prefetch/ahead-r2b/`, `ahead-r2-stress/`):** one eager break after the hasher issues both layers' fetches on one shared worker; both layer breaks only join. Round 1 → round 2: decode Engram break bs 1 **1.663 → 1.249 ms** (prefetch 0.37 + joins 0.47 + 0.41; pool 2.200, −43 %), bs 4 2.149 → 1.521; step bs 1 23.74 → **23.46 ms**; C1 41.47 / 39.55 → **41.94 / 39.96 wall** (+1.0 %; +2.8 % vs pool); C4 55.90 / 53.77 → **56.66 / 54.46**; prefill 16K cold / warm **1,811 / 1,870** (TTFT 8.9 s), 32K **1,910 / 1,929** (16.8 s) — round 1 within 2 % at equal ≈ 1.5 % residency; first-ever cold 16K prefill of the serve 614 → 1,250; per-chunk steady state 1,969–2,144; NLL 0 of 65,653 moved; needles 6/6 at 55,206 tokens (27.4 s); same-prompt C4 PASS (310); `ahead` hit / miss / dropped 8192 / 0 / 0 per table; stress 4 × 62K 4/4 (wall 165.2 s), min free 2,161 / 2,122 MiB, VRAM after capture 92,778 / 92,835, needles 6/6, same-prompt PASS (225), health 0. The intermediate build with one worker per table (`ahead-r2/`, `88b2f081`) had the same decode numbers but prefill 1,770 / 1,773 cold (−4 to −8 %): two WILLNEED streams at once share the NVMe queue and the GIL with the launch thread. What is left in the break is post-drain host work (≈ 0.4 ms × 3), not I/O; T3.20 closed with (a)'s bar unmet by 7 pts / 0.2 pts.
-
-**E32 HumanEval (2026-10-09, same serve, `evidence/e32-humaneval/`):** **161/164 = 0.9817** pass@1 greedy (mlx-stream 3.0 bpw: 158/164 = 0.9634); failed ids 132, 140, 145; of mlx-stream's six failures we pass 3/6, excluding those six 158/158; decode median 42.23 tok/s, TTFT median 1.049 s (max 2.01), median completion 166 tokens, finish {'stop': 164}, 962 s wall.
-
-**T3.39 window 1 (2026-10-10, overlay `ad973440`, two profiling serves at `KT_CPUINFER` 16 and 14, `evidence/t339/`).** 16K prefill, same seeds per serve: warm 642 / 600 tok/s (the serve's first prefill, cold Engram pages), unprofiled 1,577 + 1,741 vs 1,787 + 1,842 (**median 1,659 → 1,815, +9.4 %** at 14 workers), profiled 1,637 (TTFT 9.78 s) vs 1,866 (8.58 s). Rank-0 trace accounting: GPU busy 5,043 / 5,073 ms; gaps ≥ 1 ms 4,618 / 3,394 ms; layer period 90.2 / 90.3 ms median (n = 77); in-loop gap ≈ 35 ms per layer-chunk in both, of which 2,137 / 1,782 ms is gap time with no `cpu_op` on the launch thread (the kt export wait, H1); chunk-start Engram gap 400 + 1,459 ms vs 342 + 319 ms (= the TTFT difference, H2 at the chunk start). `KT_CPUINFER` default unchanged (16). **Window 1 attributed the in-loop gap to the kt export; window 1b (next paragraph) corrects that.**
-
-**T3.39 window 1b (2026-10-10, overlay `99128a7e`, one serve at launcher defaults, `evidence/t339/window1b/`).** One FlashInfer C++ `FusedMoeRunner` per routed-expert count (the shared runner recomputed its workspace size on every call because the hybrid alternates 165 and 219 experts; py-spy `--native`: 88 % of scheduler main-thread samples before, 0 after). 16K prefill, window 1's seeds: warm 675 tok/s (seed 777, first prefill of the serve), unprofiled seed 1277 **2,024 + 2,093 (median 2,059 vs 1,659 at `ad973440`, +24 %; TTFT 7.89 / 7.64 s vs 10.13 / 9.18)**; 32K seed 2277 **2,192 (TTFT 14.59 s; T3.20 r2 1,910, +15 %)**; C1 42.67 summed / 40.68 wall, C4 56.97 / 54.77 (unchanged); `verify.py --context 60000` ALL PASS, needles 6/6 at 50,543 tokens. Outputs bit-identical with and without the per-count runner (in-image check). Stress / NLL / same-prompt not run on this serve: `99128a7e` is not yet the qualified profile.
-
-**T3.39 window 1b qualification (2026-10-10, overlay `99128a7e`, one serve at launcher defaults, `evidence/t339/qual-99128a7e/`): every gate met — prefill 16K 2,040 cold / 2,171 warm (T3.20 r2 1,811 / 1,870, +13 / +16 %), 32K 2,272 / 2,353 (1,910 / 1,929, +19 / +22 %), TTFT 16K 7.87 s, 32K 14.09 s; C1 42.41 / 40.43 wall, C4 55.75 / 53.63; NLL 0 of 65,653 moved; same-prompt C4 PASS before and after stress; 4 × 62K stress 4/4 in **124.0 s (165.2 s on `ad973440`)**, min free 2,149 / 2,022 MiB (2,161 / 2,122), VRAM after capture 92,778 / 92,837 (unchanged); needles 6/6 at 55,206; health 0. `99128a7e` is the qualified profile.**
-
-**T3.39 `KT_CPUINFER=14` soak (2026-10-10, overlay `99128a7e`, one serve, same gates as the qualification, `evidence/t339/cpuinfer14-soak/`): withdrawn.** Prefill 16K 1,523 cold / 1,934 warm (16 workers: 2,040 / 2,171, **−25 / −11 %**), 32K 1,960 / 2,047 (2,272 / 2,353, **−14 / −13 %**); C1 42.87 / 40.68 wall (42.41 / 40.43), C4 56.14 / 53.78 (55.75 / 53.63) — decode within noise; NLL 0 of 65,653 moved; stress 4/4 in 148.4 s (124.0), min free 2,173 / 2,046 MiB; needles 6/6; health 0. Both serves' benches started at 0.01 % Engram residency. Window 1's +9 % at 14 was real only while the FlashInfer workspace stall held the layer period at 90 ms; with that gone the core-bound kt export is on the critical path and 14 workers make it 16/14 longer. `KT_CPUINFER` stays 16.
-
-**T3.8b expert remap at load (2026-10-10, overlay `c777da2d` = `99128a7e` + recorder fix + `kt_remap.py`, launcher defaults plus `KT_EXPERT_MAP=config/expert-map-el8-mix-219.json`, three serves, `evidence/t38b/`).** The el8 mix map's 219 hot experts per layer take the GPU slots by a load-time permutation (routing-exact, no VRAM). Against the `99128a7e` qualification and a same-session positional serve: **C1 42.41 / 42.15 → 57.97 tok/s (wall 40.4 → 56.2, +37 %), C4 55.75 / 56.72 → 123.91 aggregate (wall 53.6 → 118.8, +120 %)**, HumanEval C4 generate decode median 11.3 → 24.2 tok/s per stream (wall 159 → 83 s). kt CPU-seconds per decode step 0.428 / 0.725 / 1.246 → 0.313 / 0.429 / 0.697 at C1 / C2 / C4. Recorder on the remapped ids: CPU-tier share 15.1 % (HumanEval decode), 14.7 % (distinct decode), 12.0 / 14.2 / 15.0 % (prefill text), 23.2 % (random words) — the T3.8 prediction within 0.3 points. Unchanged: 16K / 32K prefill 2,013 / 2,270 cold, 2,173 / 2,330 warm (vs 2,040 / 2,272, 2,171 / 2,353); VRAM after capture 92,778 / 92,909 MiB; 4 × 62K stress min free 2,189 / 2,062 MiB (wall 124 → 109 s, the C4 decode tail); needles 6/6; verify 65,536 PASS; same-prompt C4 PASS before and after stress; health 0. NLL vs the `t328` corpus: ΔNLL −0.00033 ± 0.00101 nats/tok (z +0.33, worse/better > 0.5: 1,921 / 1,944) — inside the tier-rounding band (chunk 4096 moved z +1.18 with the same symmetric spread); not bit-identical because a moved expert changes tier and so kernel rounding. Default flip = owner decision.
-
-**T3.20 (c) chunk-ahead Engram gather (2026-10-10, overlay `9d481b0b` = `c777da2d` + the change, two serves at launcher defaults back to back, `ENGRAM_CHUNK_AHEAD=0` then the new default `1`, `evidence/t320-engram-prefetch/chunk-ahead/`).** The post-hasher break now also hashes the chunked request's next 8192 tokens (the scheduler hands `ForwardBatch.engram_next_chunk`) and queues both tables' rows behind the current chunk's on the one shared worker; the next chunk's submit adopts them. Off → **on**, both serves' cold passes at 0.01 % shard residency: prefill 16K **2,040 → 2,195 cold (+7.6 %), 2,180 → 2,345 warm (+7.6 %)**, TTFT 7.87 → **7.32 s** / 7.34 → 6.82; 32K **2,259 → 2,499 cold (+10.6 %), 2,347 → 2,612 warm (+11.3 %)**, TTFT 14.16 → **12.81 s** / 13.66 → 12.31; C1 56.84 / 55.12 → 57.89 / 56.08 wall, C4 123.04 / 118.04 → 122.46 / 117.57 (noise); NLL identical to the T3.8b qualification (ΔNLL −0.00033 ± 0.00101, z +0.33 on both serves); same-prompt C4 PASS before and after stress on both; 4 × 62K stress 4/4 in **117.6 → 103.6 s**, min free 2,171 / 2,044 → 2,171 / 2,042 MiB; needles 6/6 at 55,206 (TTFT 20.8 → 19.1 s); VRAM after capture 92,778 / 92,909 on both; health 0. Per table per rank at 4,096 lookups: `ahead hit` 4096 / 0 miss / 0 dropped, `chunk-ahead hit 24 / dropped 0` = every non-first chunk (6 × 1 at 16K + 6 × 3 at 32K). The join wait per lookup went rank 0 2.46 + 0.02 → 1.76 + 1.27 ms, rank 1 4.72 + 3.17 → 1.82 + 1.14 (layer 1 + layer 14, cumulative): the rank-1 gather lag from the re-profile is absorbed by the slack. What is left is chunk 0 of every prompt (no ids before the request arrives). **`ENGRAM_CHUNK_AHEAD=1` is the launcher default since this commit; `9d481b0b` is the qualified profile.**
-
-**T3.27 window 1 — decode-step timeline on the qualified profile (2026-10-10, overlay `124ca1de`, image `dsv41-kt:recipe`, one instrumented serve at launcher defaults, `evidence/t327/window1/`) — T3.27 closed on its stop clause.** `KT_TIMELINE=1` (T3.19a method) under the C1 / C4 recipes plus one torch-profiler trace of each. Rank 0, bs 1: **step 17.26 ms** (T3.19a 23.59) = export 2.51 (14.6 %) + resident grouped GEMM 2.83 (16.4 %) + cpu_wait 2.19 (12.7 %; was 7.88) + h2d/combine 0.47 + Engram breaks 0.77 (4.5 %; was 1.82) + other_gpu 8.13 (47.1 %; unchanged) + 0.08 between replays; buckets = 99.5 % of the period. bs 4: **33.3 ms** (68.7) = cpu_wait 13.1 (39 %; was 48.6) + grouped GEMM 6.38 + other_gpu 8.41 + export 2.86 + breaks 1.48. Rank 1 still waits 13.4 of 17.2 ms (bs 1) / 25.0 of 32.9 (bs 4) in the all-reduce for rank 0. Torch profiler split of other_gpu (bs 1): **dense W8A8 FP8 GEMMs 3.4–3.6 ms = 20 % of the step** (203 calls: `_w8a8_block_fp8_matmul_hopper` 161 × 13.0 µs, `_w8a8_block_fp8_matmul` 42 × 36.2 µs; E20's M = 1 table sums to 3.4 ms independently), attention + indexer 1.34, all-reduce 0.69, elementwise 1.62. Instrumented bench C1 55.65 / 53.96 wall, C4 115.63 / 111.07 (≈ 3 % under the qualified 57.61 / 55.79 and 121.03 / 116.18, as in T3.19a); VRAM after capture 92,396 / 92,467; health 0 (two `/stop_profile` 500s because the profiler had already stopped itself). **Verdict:** both T3.27 targets clear the 10 % entry bar, but the sweep has no space left — E20 tried 480 Triton configs per shape × 14 M buckets × 7 shapes (0 numeric rejects; winners at 428–748 GB/s = 29–51 % of the 1,470 GB/s GDDR7 roof) and FlashInfer autotunes `trtllm::fused_moe::gemm1` / `gemm2` (3 tactics each) and `sparse_mla_sm120_decode_dsv4` (6) at every launch. A bit-exact re-sweep can only re-pick among configs E20 timed, inside the 2 % + spread acceptance bar. Residual: an M ≤ 4 block-scaled FP8 GEMV kernel (≈ 3.5 → 2 ms, ≤ +9 % C1 ceiling) — registered as T3.41, low, owner decision. This timeline replaces T3.19a as the decode-step baseline.
-
-**T3.39 window 2 — streamed prefill from shared weight arenas (2026-10-10, overlay `124ca1de` = `9d481b0b` + kt patch 0003 arenas, image `dsv41-kt:recipe` = `sha256:314749b5…`, launcher defaults, `evidence/t339/window2/qual/`).** kt-kernel now carves each MoE layer's 165 resident experts out of a memfd arena rank 0 creates (`MOEConfig.weight_arenas`, 3.40 GiB per layer, 136 GiB total); rank 1 maps it through `/proc/<pid0>/fd/<n>`; both ranks `cudaHostRegister` it once and the streamed prefill issues `cudaMemcpy2DAsync` of this rank's slices (gate / up rows, down nibble columns per expert, whole down-scale blocks sliced on the device) on a side stream behind the previous layer's streamed GEMM. The per-layer host export (65 ms core-bound on 16 threads), its 5.8 GB pinned buffers and the rank barriers are gone. Against `9d481b0b` at equal cold box state: **16K prefill 2,195 → 2,934 cold (+34 %), 2,345 → 3,264 warm (+39 %), TTFT 7.32 → 5.48 s; 32K 2,499 → 3,532 cold (+41 %), 2,612 → 3,508 warm (+34 %), TTFT 12.81 → 9.06 s**; per 8192-token chunk 1.55–1.86 s host-side at C1 (≈ 39–46 ms per layer, inside the 36–40 ms sizing); C1 57.61 / 55.79 wall, C4 121.03 / 116.18 (flat); NLL 0 of 65,653 logprobs moved; same-prompt C4 PASS before and after stress; 4 × 62K stress 4/4 in **103.6 → 80.5 s**, min free 2,171 / 2,042 → **2,533 / 2,468 MiB** (one 1.50 GiB staging set replaces the double buffer); needles 6/6 at 55,206 (TTFT 19.1 → 13.0 s); VRAM after capture 92,778 / 92,835 → 92,396 / 92,463; health 0. The first clean serve of the arena overlay (`a8537fe7`) was slower than the export (16K 2,136, period 80–95 ms): the per-expert 2D copy of 36-byte scale rows runs at 0.7 GB/s, 44 of 71 ms per layer — whole-block copy + device slice (1.1 ms) fixed it. **`124ca1de` is the qualified profile.**
-
-*Lineage of the streamed prefill — how the CPU tier's expert weights reach the GPUs per layer-chunk, and what each step bought (same box, chunk 8192 unless noted; 16K / 32K are random-word prefill tok/s cold / warm; "period" is the per-layer wall at an 8192-token chunk on rank 0):*
-
-| Stage (date, overlay) | Weight path per layer-chunk | Period | 16K prefill | 32K prefill | 16K TTFT | Where |
-|---|---|---|---|---|---|---|
-| E22 (2026-09-22; 208 / 176 experts, 4096 → 8192 chunk) | kt `sync_write_weight_scale_to_buffer` export on 16 threads (51.8 GB/s, core-bound) → 6.5 GiB POSIX-shm pinned buffer shared by both ranks → H2D → FlashInfer fused MoE, double-buffered | ≈ 135–145 ms (5.4–5.8 s per chunk) | 1,375 warm (4096 chunk: 837) | 1,404 warm | 11.6 s | `evidence/e22-layerwise-prefill/` |
-| T3.39 window 1 (2026-10-10, `ad973440`; 219 / 165) | same export; 5.8 GB pinned; FlashInfer shared runner recomputing its workspace every call | 90.3 ms | 1,659 median (profiling serve); T3.20 r2 qualification 1,811 / 1,870 | 1,910 / 1,929 | 10.13 / 9.18 s | `evidence/t339/` |
-| T3.39 window 1b (2026-10-10, `99128a7e`) | same export; one FlashInfer runner per routed-expert count (the stall was FlashInfer, not the export) | 65.0 ms = max(GPU 56, export ≈ 65) → export-bound | 2,040 / 2,171 | 2,272 / 2,353 | 7.87 s | `evidence/t339/qual-99128a7e/`, `reprofile-99128a7e/` |
-| T3.20 (c) (2026-10-10, `9d481b0b`) | same export; Engram rows for the next chunk gathered ahead (not a weight-path change) | 65 ms | 2,195 / 2,345 | 2,499 / 2,612 | 7.32 s | `evidence/t320-engram-prefetch/chunk-ahead/` |
-| ~~T3.39 window 2 attempt 3 (`a8537fe7`)~~ | arenas + `cudaHostRegister` + side-stream DMA, but 165 per-expert `cudaMemcpy2DAsync` of 36-byte scale rows at 0.7 GB/s (44 of 71 ms) | 80–95 ms (slower than the export) | 2,136 | — | — | `evidence/t339/window2/qual/attempt3-a8537fe7/` |
-| **T3.39 window 2 (2026-10-10, `124ca1de`, qualified)** | **no export**: kt loads into memfd arenas (patch 0003), both ranks `cudaHostRegister` them once, the GPU DMA engine copies this rank's slices on a side stream behind the previous layer's GEMM; zero host CPU work per layer, no pinned intermediate, no rank barrier, one staging set | **39–46 ms** (copy 1.55 GB at the 57 GB/s PCIe roof + streamed GEMM) | **2,934 / 3,264** | **3,532 / 3,508** | **5.48 s** | `evidence/t339/window2/qual/` |
-
-What remains per layer-chunk is the copy itself plus the streamed GEMM; the next step up is a second staging set (+1.5 GiB per rank, which 262K × 4 cannot afford) or fewer CPU-resident bytes.
-
-**T3.8b soak of the new default (2026-10-10, overlay `c777da2d`, launcher defaults with the map, recorder on, two serves ~35 min, `evidence/t38b/soak-default/`).** Coding and long-reasoning traffic, each set with its realised CPU-tier route share (`evidence/t38b/analysis/routes-soak.txt`): **HumanEval full 164 at C4, thinking off: 159/164 pass@1** (E32 on checkpoint order 161/164; 132 / 140 / 145 fail on both, 50 / 103 are greedy-tie divergences — 103 shares 546 of 590 characters with the E32 sample), decode median 25.9 tok/s per stream, wall 334 s (E32 at C1: 962 s), CPU share 15.0 % decode / 11.8 % prefill; HumanEval thinking on 32/32 at C4 (32.6 tok/s) and 6/6 at C1 (55.8); **long reasoning (`bench-reasoning.py`, 8 hard prompts, thinking on, up to 7,297 tokens / 22,820 reasoning chars per request): C4 39.2 tok/s per stream (aggregate 96.6), C1 56.7, 10/10 known answers, CPU share 10.7 % / 9.6 % decode** — lower than prose / code (routes concentrate harder: 50 % of C1 reasoning routes in 13 experts, oracle top-219 on GPU 98.9 %). Gates: distinct C1 / C4 56.09 / 123.05, 16K prefill 2,053 / 2,067, NLL bit-identical to the qualification (z +0.33), same-prompt PASS, 4 × 62K stress 122.3 s (min free 2,003 / 1,918 MiB), needles 6/6, verify PASS, VRAM 92,888 / 92,975 MiB, health 0, EDAC unchanged. Session drift C1 55.83 → 53.45, C4 123.05 → 116.99 start to end (within the day's spread; memory and health flat). Decode tokens recorded ≈ 73K (+ 13K from the T3.8b histogram serve), short of the 100K-per-phase refit bar.
-
-**T3.8 routing counts (2026-10-10, overlay `99128a7e` + `755fe3f0` recorder fix, one recorded serve at launcher defaults plus `--expert-distribution-recorder-mode stat`, `evidence/t38/`).** Not a throughput run (the serve's numbers: C1 40.55 / 35.37 wall, C4 55.24 / 51.14 on the distinct fixtures, 16K random prefill 1,977 tok/s cold — all in the qualified band, so the recorder's in-graph `scatter_add_` costs nothing measurable). Per-(layer, expert) route counts, decode and prefill passes separated: **CPU-tier share of routes under the positional 0–218 split: 42.4 % HumanEval C4 decode, 42.8 % distinct C1/C4 decode, 43.8 / 43.4 % their prompt prefills, 43.6 % the 65.6K-token NLL corpus prefill, 46.4 % 16K random words — i.e. the uniform 165/384 = 43.0 %, per layer 21–59 %.** Skew: 50 % of a layer's routes in 20–32 experts (range 10–68), 90 % in 112–149, busiest expert 17–30× the mean; a per-layer top-219 map fitted on the same traffic leaves 1–4 % on the CPU. Candidate maps on held-out sets (CPU share): our decode-fit (6K tokens) 37.5 % on held-out decode and 41 % on prefill text (overfit, cross-phase ≈ positional); **the published el8 mix map 15.3 / 14.5 % on the two decode sets, 12.2 / 14.3 / 15.1 % on the three prefill-text sets, 23.4 % on random words** — 2.8× fewer CPU-expert reads per decode token (6 × 42.4 % = 2.5 → 0.9). Maps: `evidence/t38/round2/analysis/counts-and-maps.json`. T3.8b (remap at load) is the owner's call.
-
-**T3.39 re-profile (2026-10-10, overlay `99128a7e`, one profiling serve at launcher defaults, `evidence/t339/reprofile-99128a7e/`).** 16K prefill: warm 649 tok/s (seed 777, first prefill of the serve, both Engram shards 3 % resident), unprofiled seed 1277 **2,062 / 2,093 (TTFT 7.74 / 7.64 s)**, profiled seed 1777 2,131 (7.51 s). Rank-0 trace (7,482 ms span): layer period **65.0 ms** median on both ranks (window 1: 90.3), GPU busy 56 ms per period = 29.2 ms streamed-expert HtoD (1.64 GB at 57 GB/s) + 26.8 ms kernels with no overlap (the copies share the compute stream), then ≈ 9 ms waiting for the next export — the period is export-bound. TTFT decomposition: HtoD 2,309 ms (31 %), kernels 2,235 (30 %), NCCL spin waiting for rank 1 1,549 (21 %, four all-reduces at Engram row fetches), GPU gaps 1,321 (18 %: Engram chunk-start 654, export-bound in-loop 552, first-layer export 106). Engram row fetches are 2.2 s = 29 % of this cold-box TTFT (rank 1's gathers ≈ 300 ms behind rank 0's; layer 14's rows 443–474 ms late there). Derived window 2 ceilings: export-light alone ≈ +10 %; export-light + side-stream copies on the single staging set ≈ +40 % with no VRAM; a second staging set ≈ +55 % for +1.6 GiB / rank (not affordable). No config change.
-
-**T3.21 window 1 (2026-10-10, overlay `ad973440`, one GPU-1 microbench + one profiling serve, `evidence/t321/`) — closed, stop clause.** L2-cold FP8 GEMM on the seven dense shapes (sum of medians at M = 8192): E20 Triton **14.32 ms** (230–291 TFLOPS, exact), FlashInfer cuTile `(1,32,32)` 37.82 ms (97–111 TFLOPS, exact, **2.64× slower**), CUTLASS SM120 `(1,128,128)` 7.75 ms and cuTile `(1,128,128)` 10.98 ms (different math, K-128 ceilings), `torch._scaled_mm` per-tensor 7.07 ms (the cuBLASLt roof); same ranking at M = 4096 and 16384. GPU-only profile of a steady 16K prefill (1,822 tok/s, TTFT 8.785 s, rank 0, one stream): HtoD of the streamed CPU experts 2,341 ms (26.7 %, 131.6 GB at 57 GB/s), GPU idle 3,485 ms (39.8 %), all-reduce 1,120 ms (12.8 %, rank skew), expert MoE 515 (5.9 %), **dense FP8 GEMM 351 ms (4.0 %)**, elementwise 339 (3.9 %, of which 240 ms is the per-layer w13 swap after the HtoD), attention + indexer 262 (3.0 %). The E22 per-layer pipeline period is **90.3 ms median per layer per chunk on both ranks (p10 86.9, p90 97.0; 7,122 ms = 81 % of TTFT)**; its GPU side is ≈ 52 ms. A 2× dense kernel would be ≈ +2 % prefill, so no kernel work; T3.39 (the pipeline period) is registered as the prefill lever instead.
-
-Verdict: **qualified limit ~~64K single-slot (E33)~~ ~~128K single-slot (E34b)~~ ~~262K single-slot (E34b-ii)~~ 512K single-slot (ladder rung 2026-10-08 at 226 / 4096; **re-qualified on the 219 / 8192 default by T3.29**, needs `MEM_FRACTION_STATIC=0.962`; ~~ladder closed, 1M is a placement decision~~ E34e e-ii 2026-10-09: 1M × 1 reopened, ~~served after e-i or at 212 / 172 by owner decision~~ E34e e-i 2026-10-09: the mask is gone but the 512K peak did not move; 1M × 1 is a ~0.1 GB coin flip, ~~one serve next~~ **run 2026-10-09: fail — OOM at ~306K prefix on the 980 MiB fused-MoE workspace with 1.87 GiB reserved-but-unallocated (fragmentation; `evidence/t329/1m-1slot/`); E34d-v (i) is the fix**, 212 / 172 as the fallback; E34d-v (i) 2026-10-09: fragmentation binder gone, 1M × 1 reaches ≈ 680K and OOMs on the indexer key gather's index tensor → E34d-v (ii); 262K × 4 OOMs on the first chunk, ≈ 3 GB of chunk-8192 transients vs 2.9 after capture — timeline / chunk 4096 / 212 / 172, owner decision; **E34d-v (ii) 2026-10-09: 1M × 1 passes every gate on `1eeb48cd` (TTFT 803 s, needles 6/6 at 887K, min free 547 / 574 MiB) — ladder top is 1M single-slot at `MEM_FRACTION_STATIC=0.962`; ~~262K × 4 retry next, owner's (a) transient removal first, (b) chunk 4096 / (c) 212 / 172 as fallbacks~~ **E34d-v (a)/(b) 2026-10-09: 262K × 4 fails at chunk 8192 (fragmentation) and passes every gate at 219 / 165 + chunk 4096 — the first multi-slot rung above 64K, at 975 tok/s prefill**) and, with E34a, 64K × 4 slots — now the deployment default (`CONTEXT_LENGTH=65536`, owner decision 2026-10-07 after the soak); ~~deployment stays 32K / 4 slots~~.** The 262K target of T3.6e–g closes as "limit measured" and resumes from 128K when T3.26 / E34 lands (E34a budget constant 256 MiB as the one-liner probe; E34b tiled key-block scoring with running top-k as the real fix and upstream-PR candidate). GPU0 showed the documented 100 % / P0 phantom with no model loaded between the 128K and 64K / 4-slot serves and cleared on its own (0 % / 15.8 W after teardown, 0 Xid).
-
-## T3.28 — shape-aware NLL gate; 219 / 165 + chunk 8192 adopted (2026-10-08)
-
-Five serves, overlay `d6811728` unchanged, `evidence/t328/` (README there has the per-text tables). Corpus `scripts/fixtures/nll-corpus/`: 8 in-house texts (early README, four doc excerpts, the BIOS guide, `serve-hybrid.sh`, `bench-decode.py`), 65,653 scored tokens, token-weighted mean NLL 1.57616 on the old default.
-
-| Comparison (new vs baseline) | pooled ΔNLL nats/tok ± iid se (z) | cluster-robust se (z) | tokens changed | per-text range | verdict |
+| Stage, context × slots | Stress tokens and TTFT | Needles: tokens and TTFT | Min free MiB | C1 (TTFT) | 16K/32K tok/s |
 |---|---|---|---|---|---|
-| 226/4096 vs `nll-t316c.json` (single fixture) | 0 | — | **0 / 4,795** | — | identity holds; the old default had not drifted |
-| 226/4096 replicate vs itself (same serve) | 0 | 0 | **0 / 65,653** | — | corpus scoring is deterministic |
-| **219/165 + chunk 8192 vs 226/158 + 4096** | **+0.00075 ± 0.00098 (z −0.77)** | 0.00165 (z −0.45) | 65,226 | −0.0069 … +0.0067 (8 texts) | **passes ≤ +0.002; adopted** |
-| plain-default serve (no overrides) vs the candidate serve | 0 | 0 | **0 / 65,653** | — | launcher default reproduces the qualified config |
-| D=0 vs D=4 at the default (streamed prefill) | 0 | 0 | **0 / 65,653** | — | deferral never runs in a streamed prefill chunk — the gate is blind to D here |
-| CPU-path prefill (`KT_GPU_PREFILL_MIN_TOKENS=0`, D=4) vs streamed default | −0.00025 ± 0.00104 (z +0.24) | 0.00132 (z +0.19) | 65,228 | −0.0114 … +0.0104 | E22 streamed prefill re-scored: neutral |
-| CPU-path D=0 vs CPU-path D=4 | **+0.00066 ± 0.00103 nats/tok for D=4 over D=0 (z 0.64; cluster-robust se 0.00225, z 0.29; per-text −0.0116 … +0.0074)** | 65,217 | within the gate: deferral costs ≤ +0.005 at 95 % (cluster-robust) | deferral's own approximation on 65K tokens |
+| 32K × 4 | 4 × 30K | T3.19b | 779–1,349 / 1,226–1,290 | 42.04 / 40.15 (0.594) | 860 / 845 |
+| E33 64K × 1 | 61,927 in 84.33 | 55,206 in 57.05 | 807/732 | 42.25 / 40.35 (0.592) | — |
+| [E34a](../evidence/e34-indexer-memory/a/README.md) 64K × 4 | 4 × 62K in 90.7/153/215/276 | 55.2K in 54.5 | 641/582 | 42.20 / 40.26 (0.592) | — |
+| E34a soak | 4 × 62K in 76/144/212/278 | 55,206 in 57.5 | 737/650 | 41.89 / 39.94 | 841.8 (18.98 s) / — |
+| [E34b](../evidence/e34-indexer-memory/b/README.md) 64K × 4 | 4 × 62K | 6/6 | 1,537/1,478 | 42.14 / 40.20 | 1,048 / 1,042 (30.7 s) |
+| E34b 128K × 1 | 125,773 in 154 | 110,666 in 110 | 1,335/1,260 | 42.00 / 40.07 | — |
+| [E34b-ii](../evidence/e34-indexer-memory/b-ii/README.md) 64K × 4 | 4 × 62K | 6/6 | 1,541/1,484 | 42.17 / 40.23 | 1,040 / 1,040 idle |
+| E34b-ii 262K × 1 | 253,490 in 285.9 | 221,756 in 218 | 1,807/1,734 | 42.27 / 40.34 | 974 / 946 |
+| [512K × 1](../evidence/e34-indexer-memory/b-ii/512k/README.md) **capped** at 0.96 | 502,649 in 561 | 425.6K | 783/708 | — / 39.99 | — |
+| 512K × 1 at 0.962 | 522,237 in 596 | 443,617 | 713/638 | 42.05 / 40.10 | 943 / 943 |
 
-Plain-default serve checks (`evidence/t328/default-219-8192/`): prefill 1,504 tok/s at 16K (TTFT 10.7 s; old default 1,040), C1 41.34 median / 39.39 wall tok/s (E34d-ii read 41.39 / 39.45; old default 39.8–40.2), needles 6/6 at 55,206 tokens (TTFT 34.7 s), health 0, EDAC 0/0. E34d-ii's C4 56.32 / 54.16 wall and 4 × 62K stress (min free 2,339 / 1,302 MiB) stand for the config.
+| Stage | Failure or limit | What changed |
+|---|---|---|
+| E33 | 128K × 1 OOM near 65K: 1,024 MiB requested, GPU1 had 1,004. 64K × 4 near 60K: 960 requested, 903/842 free. No Xid. | `F.pad` copied dense FP32 scores, 4096 × prefix × 4 bytes (1/2/4/16 GiB at 64K/128K/262K/1M). No larger E33 run. E34c's alternative of moving ~12 experts for 262K (−4% C1, −7% C4) was a projection. |
+| E34a `1953a92e` | 128K × 1 OOM near 110K: 448 MiB mask, 196 free, 1.75 GiB logits. | Reduced score budget from 1 GiB to 256 MiB. |
+| E34b `c639cbee` | 262K × 1 OOM near 184K: `torch.cat` duplicated a 720 MiB candidate mask, 643/248 free. | Tiled query rows at ≤256 MiB, bit-exact (GPU 5/5, faulty mask slicing failed 3/5). Prefill rose 24% despite a predicted ≤5% cost. Fewer allocator retries were suspected, not traced. |
+| E34b-ii `d6811728` | 512K × 1 at 0.96 had 1 GB for KV (1,630 B/token plus 0.23 GB SWA). Pool 505,856, HTTP 400 above 505,850 input. | One boolean per 8-token block, expanded per tile (GPU 6/6, shifted block failed 2/6). Fraction 0.962 allowed 540,672 pooled tokens. |
 
-Reading: the eight per-text means scatter more than iid token noise predicts (Σz² ≈ 19 on 8 texts for the candidate), which is why `pooled.json` carries a cluster-robust se with one cluster per text. The signs are mixed within every comparison and the >0.5-nat worse/better counts are balanced (1,891 / 1,846; 2,051 / 2,015), the signature of accumulation-order jitter under block-scaled activations rather than a systematic shift. The 95 % upper bound on the adopted config's shift is +0.004 nats/token (cluster-robust); tightening it to the gate value would take ~4× the corpus.
+**Memory:** at pools 81,920/147,456/278,528, E33 had 4.58/4.48/4.15 GB free on pool allocation. After capture: 32K × 4 4.24/4.18 GB, 64K × 1 4.19/4.11, 128K × 1 4.05/3.97, 64K × 4 3.48/3.42. E33 64K peaked at 97,080/97,155 MiB. E34a used the same capture budgets, peaking at 97,246/97,305 and 97,150/97,237 in soak.
 
-## E35 — decoder SWA bounded replay: +39 % prefill, +1.13 nats/token (2026-10-09) — rejected
+[E33 allocation retries](../evidence/e33-context-ladder/128k/launch-container.txt) requested 576, 704, 768, 832, 896, 960 and 1,024 MiB. The earlier 604 to 1,074 figures were decimal MB, not MiB.
 
-Four serves on the launcher default (219 / 165, chunk 8192, 64K × 4), overlay `bc73ef8d` (+ a bind-mounted E22-contract patch for the B serves, archived and reverted), `evidence/e35-bounded-replay/` (README has the per-shape tables). A = control with `--cuda-graph-backend-prefill=disabled` (a no-op: the overlay already disables it for DSV4; A's corpus NLL is 0 of 65,653 moved vs T3.28's default serve). B = A + `--enable-decoder-swa-bounded-replay`.
+Between E33's 128K and 64K × 4 launches GPU0 showed a phantom 100% / P0 with no model loaded. It cleared without intervention (0%, 15.8 W after teardown, no Xid).
+
+**E34a soak:** 8 blocks × 12 runs × 512, distinct prompts. C2/C3/C4 summed and wall: 50.47–52.10 / 47.92–49.72, 55.80–56.06 / 54.30–54.48, 57.84–58.96 / 55.53–57.40. C4 consistency 310/519, stress 295 s, NaN probe clean, EDAC 0/0.
+
+**Timing correction:** E33's 734–968 tok/s came from end-to-end TTFT, not per-chunk timing. E34b measured 929–963 at 40–184K prefix. E34b-ii saw 953–962 at 30–253K and 42.4 decode tok/s at 253K. Only longer runs showed a slope: 988 at 150–200K, 935 at 400–450K, 896 past 500K (876 overall). At 64K × 4, 965/946 just after stress recovered to 1,040/1,040 after two idle minutes.
+
+### E34d: larger prefill chunks
+
+[8192 at 226/158](../evidence/e34-indexer-memory/d/README.md) captured with 3.25/3.19 GB free but failed its first 16K prefill. FlashInfer's fused MoE needed 980 MiB with 535/476 free and 913 fragmented. Enabling `expandable_segments` **before** capture broke custom all-reduce IPC.
+
+| October 8, 64K × 4 | Free after capture, GB | 16K / 32K tok/s | C1 summed / wall | Result |
+|---|---|---|---|---|
+| [8192, 219/165](../evidence/e34-indexer-memory/d-ii/README.md) `d6811728` | 5.56/5.51 | 1,438 / 1,526 (11.2/21.0 s, +38/+47%) | 41.39 / 39.45 (−1.9%) | C4 56.32/54.16. Stress 4 × 62K in 175.5 s, 2,339/1,302 MiB free, 6/6 needles, health clean. |
+| [16384](../evidence/e34-indexer-memory/d-iv/README.md), 219/165 or 212/172 | — | OOM at 16K | — | 1.86 GiB workspace plus ~6 GB temporary allocations vs ~3.2 GB total at 8192. |
+| 16384, 205/179 | 9.95/9.89 | 1,838 / 1,701 (16K 8.7 s, +22/+11%) | 39.56 / 37.66 (−4.4%) | Not adopted. 12288 at 212 was only projected (<1 GB margin). |
+
+**Why 8192 passed later:** on one short text, 219/165 at 8192 failed (ΔNLL +0.00674, z −1.89) vs +0.00134 (−0.35) at 4096. Even the first 4,096 tokens differed (+0.0080, reported z +2.22). E22e had scored only 4096. [E34d-iii](../evidence/e34-indexer-memory/d-iii/README.md) found a repeatable change at 4,736 rows: +0.0067/−0.0029/+0.0053 across three texts, pooled +0.003 ± 0.0017. The [larger T3.28 test](#quality-checks) supported 8192.
+
+### T3.29 and E34: one slot through 1M
+
+October 8–9, 219/165, chunk 8192, fraction 0.96 (0.962 at 512K/1M). These passes each retrieved 6/6 needles, changed none of 65,653 scored tokens and had no hardware faults. TTFT in seconds, C1 summed / wall. T3.29 did not repeat 128K. At 262K, capture headroom rose from 3.76 to 5.87 GB despite the larger chunk.
+
+| Build | Stress tokens, TTFT | Needles, TTFT | Min free MiB | 16K / 32K tok/s | C1 tok/s |
+|---|---|---|---|---|---|
+| [T3.29](../evidence/t329/README.md) `bc73ef8d`, 262K | 253,242 in 193 | 221,756 in 133 | 1,669/1,596 | 1,400 / 1,493 | 41.48 / 39.53 |
+| Same, 512K | 508,445 in 369.5 | 443,617 in 267 | 1,091/1,016 | 1,650 / 1,669 | 41.63 / 39.66 |
+| [E34e-i](../evidence/e34-indexer-memory/e-i/README.md) `b6dc5173`, 512K | 508,445 in 332.5 | 443,617 in 238 | 1,091/1,018 | 1,627 / 1,660 | 41.48 / 39.57 (0.618 s) |
+| [E34d-v-ii](../evidence/e34-indexer-memory/d-v-ii/README.md) `1eeb48cd`, 1M | 1,019,251 in 803 (1,269 tok/s) | 887,387 in 550 | 547/574 | 1,659 / 1,657 | 41.31 / 39.41 |
+
+**The early 1M estimate was too pessimistic.** At 226/158, extrapolating 3.5–4 KB/token suggested a 2.3 GB deficit. At 219/165, 512K had 5.32 GB free after capture and a plateau at 251–440K. [E34e-ii snapshots](../evidence/e34-indexer-memory/e-ii/README.md) showed most growth was cached at first prefill, not live bytes per token.
+
+| Rank 0, MiB | Idle | 127,822 (95 s) | 255,456 (165 s) | 382,855 (241 s) | 494,910 (317 s) |
+|---|---:|---:|---:|---:|---:|
+| Reserved | 92,746 | 95,342 | 95,496 | 95,516 | 95,516 |
+| Allocated | 90,558 | 90,575 | 90,607 | 90,838 | 90,764 |
+| Last-chunk mask | — | 16.8 | 45.8 | 274.9 | 200.0 |
+
+Inactive blocks grew from 2.1 to 4.7–4.9 GiB (largest 980 MiB). `nvidia-smi` rose 93,916 → 96,684 MiB, 1.17 GiB above reserved. Only the mask grew by >4 MiB with prefix. The revised 1M deficit estimate was 0.5–1.0 GB.
+
+E34e-i replaced the mask with ≤2,048 int32 block IDs per row (8 KiB, −1 padding). For 6,606/3,090 last-chunk rows, the mask fell to 51.6/24.1 MiB and allocated memory to 88.51/88.48 GiB (−205/−166 MiB). Reserved stayed similar (93.39 vs 93.28 GiB, different prompt histories). GPU tests 7/7; a clamp race failed 3/7. The 512K peak barely changed. Avoiding a projected 1 GiB mask plus a 1 GiB copy still left ~0.1 GB short at 1M.
+
+**1M failures before the pass**, pool 1,064,960. The [first](../evidence/t329/1m-1slot/manifest.json), [workspace](../evidence/e34-indexer-memory/d-v-i/1m/manifest.json) and [final](../evidence/e34-indexer-memory/d-v-ii/1m/manifest.json) manifests show 325 W, not the 300 W in their summaries.
+
+| Attempt | Where it ran out of memory | Change tested next |
+|---|---|---|
+| [Packed IDs](../evidence/t329/1m-1slot/README.md) | Target 1,046,528; 4.19/4.11 GB free after capture, 383/306 MiB at 257K. At chunk 37 (~306K, 1,600–1,694 tok/s), no contiguous 980 MiB workspace. 499 MiB free, 91.56 GiB allocated, 1.87 GiB reserved unused, 48 MiB graphs. | Allocate one 979.6 MiB workspace per rank before capture (8192 rows, top 6, FlashInfer 0.6.18). GPU 4/4 bit-exact. |
+| [E34d-v-i](../evidence/e34-indexer-memory/d-v-i/README.md) `2323052b` | At ~680K (1,500 → 1,150 tok/s), 332 MiB int64 indices for key gather (512 B/token for 64 B of keys), 301 MiB free, 1.20 GiB reserved unused. | Page view plus one index per slot, 544 → 16 B/slot. GPU 3/3. |
+| E34d-v-ii, gather fixed | ~298K: 640 MiB FP32 `pre_hc_head.float()` | Cast bf16 on load in `hc_combine`. GPU 1/1. |
+| Plus cast fix | Stress passed (TTFT 961 s), needles failed at ~860K. | In-place E8M0 shift and narrowing copy removed 2 × 234 MiB/layer. CPU matched all 65,536 patterns. |
+
+**64K × 4 controls:** workspace → final on 4 × 62K stress, min free 1,119/1,062 → 1,791/1,746 MiB despite ~4.61/4.55 GB at capture on both. C1 41.50/39.59 → 41.61/39.69, final C4 56.20/54.03. Prefill 1,512/1,580 → 1,887/1,901 tok/s (8.5/16.8 s, 16K range 1,878–1,888). Both passed needles and exact NLL. The speedup was not profiled.
+
+### How 262K × 4 became the October default
+
+At 219/165, fraction 0.96, pool 1,064,960, three builds **failed stress on the first request** at chunk 8192:
+
+- T3.29: 3.88 GB free after capture vs ~4.2 GB transient. At ~190K the 980 MiB workspace failed with three requests queued.
+- E34d-v-i: the resident workspace left 2.92/2.86 GB. Chunk one retried 320/400/640 MiB then failed on 234 MiB in `kt_prefill.load` (818 MiB reserved unused).
+- [E34d-v-a](../evidence/e34-indexer-memory/d-v-a/README.md): chunk three failed on 320 MiB in `mhc_post`, despite 1.05 GiB reserved unused. `empty_cache()` freed nothing. Chunk 4096 passed; T3.31 restored 8192 with `SGLANG_DSV41_EXPANDABLE_SEGMENTS_AFTER_CAPTURE=1`.
+
+Each pass below finished 4 × ~253K and retrieved 6/6 at 221,756 tokens. Times in seconds. Decode summed / wall, prefill 16K / 32K tok/s.
+
+| Build, chunk | Free after capture, GB | Stress wall (TTFT) | Sampled min free MiB | Needle TTFT | C1, C4 | Prefill |
+|---|---|---|---|---|---|---|
+| E34d-v-b `1eeb48cd`, 4096 | 3.65/3.59 | 1,082 (289/810/1,064/550) | 877/738 | 216 | 41.44/39.55, 56.23/54.07 | 975 / 975 |
+| [T3.31](../evidence/e34-indexer-memory/d-v-a/262k-4slot-idea8/) `30e8c412`, 8192 | 2.92/2.86 | 678 (346/506/184/660) | 553/552 | 123 | 41.31/39.42, 56.25/54.07 | 1,532 / 1,541 |
+| [T3.29 repeat](../evidence/t329/262k-4slot-682fc6a0/README.md) `682fc6a0`, 8192 | 3.29/3.22 | 349.9 (342/180/264/100) | 731/662 | 54.1 | 57.86/56.07, 123.06/118.05 | 3,191 / 3,115 (TTFT 5.01/10.27) |
+
+- **Actual headroom was smaller.** T3.31 had 114 mapping retries at 16–20 MiB free. The repeat had none but 130 late Triton loads (vs 82), 116 reporting 0.11/0.18 GiB free. The 5.01/4.93 → 5.38/5.30 GB readings were **pool end**, before capture. The repeat used 94,118/94,187 MiB at capture.
+- **Quality:** pooled ΔNLL −0.00114 ± 0.00097 at 4096, 0/65,653 moved with T3.31. The repeat matched the T3.8b placement delta against pre-map T3.28 (−0.00033 ± 0.00101, z +0.33, 1,921 worse/1,944 better). C4 prefix 224, two benign sealed-buffer messages, no Xid/EDAC errors.
+- **Prefill was not matched:** T3.31 had 12% Engram residency vs 26% for 1,887/1,901 at 64K. The repeat and its 64K control (2,934/3,532) were single cold passes.
+
+[T3.31 64K control](../evidence/t331/64k4-lever-soak/README.md), October 9: after capture 4.61 GB. Stress 188.5 s, min free 2,179/2,122 MiB. Needles 6/6 at 55,206, exact NLL. C1 41.57/39.66, C4 56.43/54.27. Eight clean blocks, summed C1–C4 41.61, 49.0–51.0, 53.9–54.3, 56.2–57.6. Seed 777 gave 1,947–1,987 tok/s per chunk (off: 1,939–2,020); 1277 gave 1,620–1,713. No retries.
+
+**[T3.37 / T3.46 correction](../evidence/t337/README.md), October 11:** the earlier 17% gap (262K × 4: 1,519–1,638) did not persist after workspace reuse. Fresh 32K runs on `05f9e88b` gave 3,481/3,293 vs 3,496/3,290 tok/s for 278,528 vs 1,064,960 pooled tokens. Rank-0 traces agreed within 0.2%. After [filling the pool in 268 s](../evidence/t337/262k4-filled/stress-kv.json) the same prompt reached 4,507/4,147 (4,055 after flush).
+
+The separate [262K × 4 smoke](../evidence/t337/262k4-smoke/stress-kv.json) passed 12 gates, stress 241 s with 665/596 MiB free, no mapping retries. Over 141,312 tokens in eight clean blocks the summed medians were C1 56.8, C2 70.4/95.7, C3 88.7/94.4, C4 110.1/109.8/95.8. Spread depended on prompt mix with the hot-expert map (positional spread <3%).
+
+## October prefill and routing experiments
+
+### T3.20 / E36: fetch Engram rows before use
+
+[October 9](../evidence/t320-engram-prefetch/README.md), 64K × 4, KT timeline on. Pool, sync and round 1 ran once each on `ff516964`. Cold Engram residency ~1.5% except sync (~5%); its lower prefill is unexplained. Rates below: decode summed / wall, prefill cold / warm (cold TTFT in seconds).
+
+| Fetch | Engram break ms, batch 1 / 4 | Step ms, batch 1 | C1 | C4 | 16K | 32K |
+|---|---|---|---|---|---|---|
+| E18 pool | 2.200 / 3.191 | 24.16 | 40.72 / 38.87 | 55.66 / 53.55 | 1,592 / 1,485 (10.1) | 1,596 / 1,566 (20.0) |
+| Sync | 1.800 / 2.911 | 23.81 | 41.15 / 39.27 | 55.87 / 53.74 | 1,323 / 1,453 (12.1) | 1,514 / 1,501 (21.1) |
+| Ahead 1 | 1.663 / 2.149 | 23.74 | 41.47 / 39.55 | 55.90 / 53.77 | 1,844 / 1,875 (8.7) | 1,915 / 1,942 (16.7) |
+| [Ahead 2](../evidence/t320-engram-prefetch/ahead-r2b/) `ad973440` | 1.249 / 1.521 | 23.46 | 41.94 / 39.96 | 56.66 / 54.46 | 1,811 / 1,870 (8.9) | 1,910 / 1,929 (16.8) |
+
+Round 1 hid the layer 14 read under layers 2–13. Layer 1 + 14 gaps in ms: pool 1.28 + 0.94, sync 1.13 + 0.66, ahead 1.24 + 0.45. Round 2 queued both after hashing on one worker (0.37 + joins 0.47 + 0.41). It missed the decode targets: break −43% vs −50%, wall +2.8% vs +3%. Two workers (`88b2f081`) gave similar decode but 1,770/1,773 cold prefill.
+
+Round 1 → 2: first 16K of launch 614 → 1,250, steady chunks 1,947–2,026 → 1,969–2,144 tok/s. Exact NLL, 6/6 at 55,206 in 27.4 s, same-prompt prefix 290 → 310. Separate 4 × 62K [stress](../evidence/t320-engram-prefetch/ahead-r2-stress/): 167 → 165.2 s, min free 2,203/2,144 → 2,161/2,122 MiB, prefix 225, clean. Round 2 used 92,778/92,835 MiB after capture, 8,192 hits/table, no misses or drops.
+
+### October 10: 64K × 4 comparisons
+
+Each row passed 4 × 62K stress, retrieval (6/6), consistency and health. All scored 65,653 tokens. The runner and 14-worker tests matched T3.28 exactly. Remapping changed kernel rounding (ΔNLL −0.00033 ± 0.00101, z +0.33). Later rows matched the map. Rates follow the previous table.
+
+| Test | 16K | 32K | C1 | C4 | Stress seconds | Min free MiB |
+|---|---|---|---|---|---|---|
+| [T3.39 runner per count](../evidence/t339/qual-99128a7e/) `99128a7e`, 16 workers | 2,040/2,171 (7.87) | 2,272/2,353 (14.09) | 42.41/40.43 | 55.75/53.63 | 124.0 | 2,149/2,022 |
+| [14 workers, withdrawn](../evidence/t339/cpuinfer14-soak/) | 1,523/1,934 | 1,960/2,047 | 42.87/40.68 | 56.14/53.78 | 148.4 | 2,173/2,046 |
+| [T3.8b el8 map](../evidence/t38b/README.md) `c777da2d` | 2,013/2,173 | 2,270/2,330 | 57.97/56.2 | 123.91/118.8 | 109 | 2,189/2,062 |
+| [T3.20c](../evidence/t320-engram-prefetch/chunk-ahead/README.md) `9d481b0b` off | 2,040/2,180 (7.87) | 2,259/2,347 (14.16) | 56.84/55.12 | 123.04/118.04 | 117.6 | 2,171/2,044 |
+| Next chunk on | 2,195/2,345 (7.32) | 2,499/2,612 (12.81) | 57.89/56.08 | 122.46/117.57 | 103.6 | 2,171/2,042 |
+| [T3.39 shared arenas](../evidence/t339/window2/qual/) `124ca1de` | 2,934/3,264 (5.48) | 3,532/3,508 (9.06) | 57.61/55.79 | 121.03/116.18 | 80.5 | 2,533/2,468 |
+
+With shared arenas, warm 16K/32K TTFT was 4.90/9.14 s.
+
+**T3.20c:** both launches started at 0.01% residency. One worker fetched the next 8192 tokens' rows for both tables. All 4,096 lookups and all 24 non-first chunks hit per table/rank. Layer 1 + 14 waits (ms): rank 0 2.46 + 0.02 → 1.76 + 1.27, rank 1 4.72 + 3.17 → 1.82 + 1.14. Warm TTFT 16K/32K: 7.34/13.66 → 6.82/12.31 s. At 55,206 tokens, TTFT fell 20.8 → 19.1 s, then to 13.0 with arenas.
+
+### T3.39: removing the prefill stall
+
+[T3.39](../evidence/t339/README.md) traced 16K launches on `ad973440`. The original [E22](../evidence/e22-layerwise-prefill/) export used 16 threads at 51.8 GB/s, 6.5 GiB pinned staging and a double buffer. At 208/176, chunk 8192 took 135–145 ms/layer (5.4–5.8 s/chunk, 16K TTFT 11.6 s). By `ad973440` the export used 5.8 GB pinned at 219/165.
+
+| First profile, 16 / 14 workers | 16 | 14 |
+|---|---|---|
+| First 16K, cold pages | 642 | 600 |
+| Unprofiled tok/s (median) | 1,577 + 1,741 (1,659) | 1,787 + 1,842 (1,815, +9.4%) |
+| Profiled tok/s (TTFT) | 1,637 (9.78 s) | 1,866 (8.58 s) |
+| Rank 0 busy / gaps ≥1 ms | 5,043 / 4,618 ms | 5,073 / 3,394 ms |
+| Layer median (77 samples) / gap time without launch-thread `cpu_op` | 90.2 / 2,137 ms total | 90.3 / 1,782 ms total |
+| Engram chunk starts | 400 + 1,459 ms | 342 + 319 ms |
+
+**Correction:** the ~35 ms in-loop gap was FlashInfer, not KT export. Alternating 165 and 219 experts forced workspace sizing on every call. [One runner per count](../evidence/t339/window1b/) cut its scheduler samples from 88% to zero with identical outputs. With 16 workers: first 16K 675 tok/s, then 2,024/2,093 (seed 1277, median 2,059, TTFT 7.89/7.64 vs 10.13/9.18 s); 32K 2,192 (seed 2277, 14.59 s). C1 42.67/40.68, C4 56.97/54.77, 6/6 at 50,543 (`--context 60000`). This diagnostic skipped stress, NLL and consistency. The separate qualification above reversed the 14-worker gain at equal 0.01% residency.
+
+The [repeat trace](../evidence/t339/reprofile-99128a7e/) then found **KT export** limited layers to 65 ms: 29.2 ms H2D (1.64 GB at 57 GB/s), 26.8 kernels, ~9 waiting. First run 649 at 3% residency (seed 777), then 2,062/2,093 (1277, 7.74/7.64 s), profiled 2,131 (1777, 7.51 s). Of 7,482 ms: 2,309 H2D, 2,235 kernels, 1,549 NCCL waiting for rank 1 and 1,321 gaps (654 Engram, 552 in-loop, 106 first export). Engram accounted for ~2.2 s including rank skew (~300 ms, layer 14 443–474 ms). Projected gains: +10% without exports, +40% with side-stream copies, +55% with another 1.5–1.6 GiB/rank that would not fit 262K × 4.
+
+**Measured with arenas:** patch 0003 (`314749b5`) shared rank 0's memfd (3.40 GiB/layer, 136 GiB). Both ranks registered it once and copied their own slices on a side stream, removing exports and rank barriers. [Attempt 3](../evidence/t339/window2/qual/attempt3-a8537fe7/README.md) lost speed (2,136 tok/s, 80–95 ms/layer): 165 copies of 36-byte scale rows at 0.7 GB/s took 44 of 71 ms. Copying whole blocks and slicing on GPU took 1.1 ms. Final: one 1.50 GiB staging set, 1.55 GB copied/layer, 39–46 ms/layer (1.55–1.86 s/chunk), 16K +34/+39%, 32K +41/+34% cold/warm. VRAM after capture in MiB: per-count runner 92,778/92,837, remap and both chunk-ahead runs 92,778/92,909, arenas 92,396/92,463.
+
+### T3.8: which experts to keep on GPU
+
+[Routing counts](../evidence/t38/README.md) used `99128a7e` with recorder fix `755fe3f0` (first dumps all zero). Not a speed test: C1 40.55/35.37, C4 55.24/51.14, random 16K 1,977 cold. CPU share varied from 21 to 59% by layer vs 43% uniform. Typically 20–32 experts took half the routes (range 10–68), 112–149 took 90%, busiest 17–30× mean. An in-sample top 219 left 1–4% on CPU; fitting 6K decode tokens left 37.5% on held-out decode and 41% on text prefill.
+
+| CPU route share | Positional IDs 0–218 | [el8 prediction](../evidence/t38/round2/analysis/counts-and-maps.json) | Measured el8 |
+|---|---|---|---|
+| HumanEval / distinct decode | 42.4 / 42.8% | 15.3 / 14.5% | 15.1 / 14.7% |
+| Their prompts / NLL corpus | 43.8 / 43.4 / 43.6% | 12.2 / 14.3 / 15.1% | 12.0 / 14.2 / 15.0% |
+| Random words | 46.4% | 23.4% | 23.2% |
+
+T3.8b permuted experts at load without changing routing. CPU reads fell from ~2.5 to 0.9 experts/layer. C1/C2/C4 KT CPU-seconds per step fell 0.428/0.725/1.246 → 0.313/0.429/0.697. Same-session positional C1/C4 summed 42.15/56.72 vs mapped 57.97/123.91. On 40 HumanEval tasks at C4, median per stream rose 11.3 → 24.2 tok/s, wall fell 159 → 83 s.
+
+**[E32 reference](../evidence/e32-humaneval/README.md):** greedy HumanEval 161/164 at C1 (0.9817), missing 132/140/145. The [manifest](../evidence/e32-humaneval/manifest.json) places it on 262K × 4, chunk 4096, not the Engram round 2 server. Median 42.23 tok/s, 166 tokens, TTFT 1.049 s (max 2.01), all 164 stopped, wall 962 s. The external mlx-stream 3.0 bpw result was 158/164 (0.9634); E32 passed three of those six misses and the other 158.
+
+**[T3.8b soak](../evidence/t38b/soak-default/README.md)** (`c777da2d`, two launches, ~35 min). [Recorded routes](../evidence/t38b/analysis/routes-soak.txt) covered ~73K decode tokens plus 13K earlier, below the 100K per phase needed to refit.
+
+| Workload | Passes | Median tok/s per stream | CPU routes, decode / prefill |
+|---|---|---|---|
+| HumanEval C4, thinking off | 159/164; same three misses as E32 plus near ties 50/103 (103 shared 546/590 characters) | 25.9, wall 334 s | 15.0 / 11.8% |
+| HumanEval C4 / C1, thinking on | 32/32 and 6/6 | 32.6 / 55.8 | — |
+| Reasoning C4, 8 hard prompts, up to 7,297 tokens / 22,820 reasoning characters | 6/6 known answers | 39.2, aggregate 96.6 | 10.7 / 13.0% |
+| Reasoning C1, 13 experts took half the routes; best 219 in sample covered 98.9% | 4/4 | 56.7 | 9.6 / 12.5% |
+
+Distinct C1/C4 summed 56.09/123.05, 16K 2,053/2,067. Start → end: C1 55.83 → 53.45, C4 123.05 → 116.99. NLL matched qualification (z +0.33), same-prompt and verify passed, needles 6/6. Stress 4 × 62K took 122.3 s, min free 2,003/1,918 MiB. VRAM 92,888/92,975 MiB, health 0, EDAC unchanged.
+
+### T3.21 and T3.27: where dense FP8 matters
+
+**[Prefill](../evidence/t321/README.md), `ad973440`:** L2-cold on GPU 1, seven shapes at M=8192. E20 Triton took 14.32 ms total (230–291 TFLOPS), exact cuTile `(1,32,32)` 37.82 (97–111). Different arithmetic: CUTLASS SM120 / cuTile `(1,128,128)` 7.75/10.98 ms, per-tensor `torch._scaled_mm` 7.07. Same order at M=4096/16384.
+
+At 16K (1,822 tok/s, TTFT 8.785 s), rank 0 spent 3,485 ms idle, 2,341 on H2D (131.6 GB at 57 GB/s), 1,120 on all-reduce, 515 on MoE, **351 on dense FP8 (4%)**, 339 on elementwise (240 swapping w13), 262 on attention/indexer. Both ranks took 90.3 ms/layer (p10–90 86.9–97.0, ~52 GPU), 7,122 ms overall. Doubling dense speed would add only ~2% to prefill.
+
+**[Decode](../evidence/t327/window1/README.md), `124ca1de`:** rank 0 with `KT_TIMELINE=1` after remapping, October 10. Compared with T3.19a, batch 1/4 CPU wait fell from 7.88/48.6 ms and step time from 23.59/68.7 ms.
+
+| Batch | Step ms | Export | GPU experts | CPU wait | H2D + combine | Engram breaks | Other GPU | Between replays | Rank 1 waiting on rank 0 |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 17.26 | 2.51 | 2.83 | 2.19 | 0.47 | 0.77 | 8.13 | 0.08 | 13.4/17.2 ms |
+| 4 | 33.3 | 2.86 | 6.38 | 13.1 | 0.50 | 1.48 | 8.41 | 0.43 | 25.0/32.9 ms |
+
+At batch 1 the buckets covered 99.5%. Other GPU included **3.4–3.6 ms dense FP8 (20%)** (161 Hopper calls × 13.0 µs + 42 × 36.2 µs), attention/indexer 1.34, all-reduce 0.69, elementwise 1.62. Instrumented C1 55.65/53.96, C4 115.63/111.07 (~3% slower). VRAM 92,396/92,467 MiB, health 0; two `/stop_profile` HTTP 500s after automatic stops.
+
+Both targets exceeded 10% of step time. E20 had already tried 480 configs × 14 sizes × 7 shapes (0 numeric rejects, winners 428–748 of 1,470 GB/s). FlashInfer tuned 3 tactics each for GEMM1/2 and 6 for sparse MLA at launch. No repeat sweep for a 2% plus spread threshold. **T3.41 projection:** M ≤ 4 GEMV at 2 instead of 3.5 ms could add at most ~9% C1.
+
+<a id="quality-checks"></a>
+
+## October quality checks
+
+### T3.28: why 219/165 and chunk 8192 passed
+
+[Six launches on `d6811728`, October 8](../evidence/t328/README.md). The 4,795-token fixture matched `nll-t316c.json` exactly at 226/4096, but its standard error (~0.0035) exceeded the +0.002 limit. [Eight texts](../scripts/fixtures/nll-corpus/) from the README, docs, BIOS guide and two scripts gave 65,653 tokens, baseline mean NLL 1.57616. [Scorer](../scripts/nll-score.py): `--corpus … --compare-dir <baseline>`. ΔNLL is new minus baseline in nats/token; z uses log probability, hence the opposite sign.
+
+| New vs baseline | Pooled ΔNLL ± iid SE (z) | SE by text (z) | Changed | Per-text range | Worse / better by >0.5 |
+|---|---|---|---|---|---|
+| 219/8192 vs 226/4096 | **+0.00075 ± 0.00098 (−0.77)** | 0.00165 (−0.45) | 65,226 | −0.0069 … +0.0067 | 1,891 / 1,846 |
+| CPU D=4 vs streamed D=4 | −0.00025 ± 0.00104 (+0.24) | 0.00132 (+0.19) | 65,228 | −0.0114 … +0.0104 | 2,051 / 2,015 |
+| [CPU D=0 vs CPU D=4](../evidence/t328/cpu-prefill-d0-219-8192/pooled.json) | −0.00066 ± 0.00103 (+0.64) | 0.00225 (+0.29) | 65,217 | −0.0116 … +0.0074 | 1,947 / 1,971 |
+
+**The point estimate passed, not the entire confidence interval.** Texts varied more than iid noise predicted (Σz² ≈ 19 on 8). Clustering by text gave a 95% upper bound of +0.004 for the new configuration (~4× the corpus needed to tighten it) and +0.005 for D=4 over D=0. Repeating the baseline, launching the candidate without overrides and switching streamed D=4 to D=0 each moved 0/65,653 tokens. Streamed chunks bypass deferral; only `KT_GPU_PREFILL_MIN_TOKENS=0` tested it here.
+
+The [plain launch](../evidence/t328/default-219-8192/) reached 1,504 tok/s at 16K (10.7 s, previously 1,040), C1 41.34/39.39 (previous wall 39.8–40.2), needles 6/6 at 55,206 (34.7 s), health 0, EDAC 0/0. C4 and stress came from E34d-ii.
+
+### What a passing NLL test left out
+
+- **Quality vs identity (T3.43b):** placement, chunk, prefill cutoff or tiles can change rounding. October quality used [T3.28 before remapping](../evidence/t328/default-219-8192/corpus/) with ΔNLL ≤ +0.002 and |z| ≤ 2. Same-shape release tests required `tokens_changed == 0` unless `NLL_REQUIRE_IDENTICAL=0`. The el8 map moved 65,226 tokens at Δ −0.00033 vs T3.28. With fused finalize, T3.29, T3.35 and [T3.43b](../evidence/t343b/64k4/corpus/) matched across 64K × 4 and 262K × 4. With it off, [both T3.15c launches](../evidence/t315c/README.md) and the [October 11 default](../evidence/t315c/default-flip/README.md) matched each other. Use the generated table's baseline for December.
+- **Greedy drift (T3.15b–d/E38):** [near ties](../evidence/t315b/README.md) changed with fused MoE reduction order and indexer top-k order past 512 tokens. Patches 0053/0054 set `SGLANG_FLASHINFER_MOE_FUSED_FINALIZE=0` and `SGLANG_DSV41_SORT_DECODE_TOPK=1` without moving C1, C4 or prefill. [Repeat tests](../scripts/greedy-drift.py) matched tokens at temperature zero. Past ~14K tokens top-k ties could still change logprobs in one run of three.
+- **Rejected drafts (T3.9h-b/E43):** teacher forcing never rejects one. For DSpark and NGRAM, `spec-consistency.py --flush-cache` compared greedy decode to its own teacher-forced scores. Speculation off showed ≤1 flip above 0.5 nats per prompt. [NGRAM failed](../evidence/t39hb/README.md) with a token at −20.5 nats.
+
+### E35: decoder SWA bounded replay, rejected (October 9)
+
+[Four launches](../evidence/e35-bounded-replay/README.md), `bc73ef8d`, 219/165, chunk 8192, 64K × 4. A set `--cuda-graph-backend-prefill=disabled` (already off). B added `--enable-decoder-swa-bounded-replay` and needed a temporary E22 patch after the first crash. Exclude B's cached 8,785 tok/s at 16K; the median uses two fresh runs.
 
 | | A (= default) | B (decoder replay) | Δ |
 |---|---|---|---|
@@ -850,109 +851,97 @@ Four serves on the launcher default (219 / 165, chunk 8192, 64K × 4), overlay `
 | C1 median / wall tok/s | 41.35 / 39.46 | 41.46 / 39.55 | 0 |
 | C4 median / wall tok/s | 56.13 / 53.94 | 56.15 / 54.04 | 0 |
 | needles 64K (55,206 tok), TTFT | 6/6, 30.8 s | 6/6, 22.6 s | −27 % |
-| 4 × 62K stress min free GPU0 / GPU1 | 641 / 582 MiB (E34a, same config) | 941 / 880 MiB | — |
-| corpus NLL (prompt logprobs) | 0 moved | refused; the refusal (`ValueError` in the forward) kills the server | — |
+| 4 × 62K stress min free GPU0 / GPU1 | Not run. E34a's 641/582 MiB used 226/4096. | 941 / 880 MiB, 129.7 s | — |
+| corpus NLL (prompt logprobs) | 0 moved vs T3.28 | `ValueError` stopped the server | — |
 | teacher-forced Δ NLL vs A, fresh prompts (158 positions, 8 texts) | — | **+1.1286 (se 0.356); greedy differs 34 / 158; code texts +2.3…+2.8** | STOP |
 | teacher-forced Δ NLL vs A, extends (2,400 positions) | — | **+0.0553 (se 0.008)**; 1–8-token extends +0.289, 9–32 +0.087, 33–128 +0.049, 129–256 +0.020 | STOP |
 
-Method for the quality rows (the corpus gate cannot run under the flag): paired teacher-forced next-token logprob through `/generate` (`input_ids = ids[:k]`, `max_new_tokens 1`, `token_ids_logprob = [ids[k]]`) at the same seeded positions on A and B; `fresh` flushes the radix cache before each position (prefix lengths 256…4,096), `ext` prefills 1,024 tokens then scores 300 consecutive positions so the extends cycle 1…256 tokens (page-aligned radix hits). Resolution at 2,558 positions is ~±0.005 nats at 95 %; the measured deltas are 10–200× that. The fresh-prompt means were identical across the two B serves: the replay is deterministic, as its help text says, and not equivalent, which it never claimed.
+`/generate` scored the next token at matched positions. Fresh: flush cache before each 256–4,096-token prefix. Extends: prefill 1,024 then score 300 consecutive positions, cycling 1–256 tokens per extend. Use the observed SEs above, not the ±0.005 design estimate for 2,558 positions.
 
-Reading: the win and the loss are one mechanism. Layers 21–39 run over the last 128 rows of each extend with the SWA window floored at the tail start (the late layers never write window KV for earlier rows), so ~19 of 40 layers cost 128 rows instead of 8,192 — and the row that produces the next token inherits 19 layers of truncated-window states. Code and 1–8-token extends suffer most: the owner's shape. E35-ii (tail = 2,560-row receptive field, exact for everything decode can reach) is registered as a candidate; expected to keep roughly half the speed-up on first turns and none on chat turns.
+The fresh means repeated exactly but layers 21–39 saw only the last 128 rows, truncating attention. **E35-ii projection:** a 2,560-row tail could preserve the receptive field and half the first-turn gain, none for shorter extends.
 
-## T3.41 — decode-shape FP8 GEMV: +3…+51 % per call (+12…+51 % at M = 1), +1–2 % C1 served, opt-in; and the C4 slow mode (2026-10-12)
+### T3.41: FP8 GEMV and thread placement (October 12)
 
-Two developer serves on the launcher default (219 / 165 hot map, chunk 8192, 262K × 4), overlay `d00e8e30` (patch 0060), `evidence/t341/` (`README.md` has the per-shape table). The seven dense W8A8 block-32 projections at decode M ≤ 4 take an FMA row-dot GEMV instead of the E20 tensor-core tiles when `SGLANG_DSV41_FP8_GEMV=1`; the sweep (L2-cold, in-graph, GPU 1) picked the winners.
+[Two launches](../evidence/t341/README.md), `d00e8e30` (0060), 219/165 el8, chunk 8192, 262K × 4. `SGLANG_DSV41_FP8_GEMV=1` replaced E20 tiles with FMA row dots for seven block-32 W8A8 shapes at M ≤ 4. In-graph, L2-cold on GPU 1, 23/28 cells saved 3–51% per call (1.1–1.45 TB/s vs ~780 GB/s). At M=1, 16384×1280 / 25600×6144 / 4096×1280 took 26.9 → 14.5 / 201.5 → 99.5 / 6.7 → 4.8 µs. **Served:** C1 +1–2%, C4 flat. GEMV stayed off.
 
-| | sweep (per call, M=1) | serve A, GEMV on | serve B, GEMV off (control) | serve B, host threads pinned to CPUs 16–31 |
-|---|---|---|---|---|
-| 16384×1280 / 25600×6144 / 4096×1280 µs | 26.9 → 14.5 / 201 → 99 / 6.7 → 4.8 | | | |
-| C1 median tok/s | | 60.70, 58.54 | 59.48 | **60.38** (60.19–60.54) |
-| C2 / C3 | | 86.79 / 100.56, 99.06 | — | — |
-| C4 wall tok/s | | 108.24, 107.77 (one run 123.6) | **106.04**, 123.55, 123.63, 122.54 | **125.05, 125.29** |
-| forced collision (TP0 main on cpu5, TP1 main on cpu2) | | | 33.80 | |
-| prefill 16K, fresh seed per pass | | | 3,789 / 3,859 (floating) | 3,711 / 3,812 (pinned), −1…−2 % inside the drift |
-| decode numerics (`spec-consistency.py`, agree / flips > 0.5 nats) | | 1.000 / 1.000 / 0.964 / 0.974, 0 / 0 / 1 / 2 | baseline 1.000 / 1.000 / 0.953 / 0.974, 0 / 0 / 1 / 1 | |
-| corpus NLL vs anchor | | 0 of 65,653 moved (prefill-only; cannot see a decode kernel) | | |
+| Median tok/s | GEMV on | Off | Off, other threads pinned to CPUs 16–31 |
+|---|---|---|---|
+| C1 summed | 60.70, 58.54 | 59.48 | 60.38 (60.19–60.54) |
+| C2 / C3 summed | 86.79 / 100.56, 99.06 | — | — |
+| C4 summed | 108.24, 107.77 (one run 123.6) | 106.04, 123.55, 123.63, 122.54 | 125.05, 125.29 |
+| C4 wall | 103.74, 103.34 | 101.67, 118.46, 118.52, 117.55 | 119.87, 120.09 |
+| Fresh 16K | — | 3,789 / 3,859 | 3,711 / 3,812 (within drift) |
 
-Reading: the kernel is real (23/28 cells accepted, 1.1–1.45 TB/s effective against ~780 GB/s) but the dense GEMMs are ≈ 20 % of a 17 ms step and the step is bound elsewhere, so the served gain is +1–2 % C1 and 0 at C4 — inside the band; the knob stays `0`. The control serve's C4 reads 106 or 123 on the same prompts: kt-kernel pins its 16 workers to logical CPUs 0–15 and every other container thread floats, so a scheduler, tokenizer or spinning TP1 thread that lands on a worker's CPU stalls the CPU tier. Pinning the rest of the container to the SMT siblings gives the stable 125 — T3.52 (launcher knob, qualification, owner flip).
+[Thread collisions](../evidence/t341/serve-stock/NOTES.md) explained the two C4 speeds. Putting TP0/TP1 on CPUs 5/2 among KT's 0–15 forced 33.80 summed, 33.22 wall. T3.52 separated the workers. The first 16K A/B reused seeds (4,620 tok/s cache hit, invalid).
+
+Prefill NLL moved 0/65,653 but never ran GEMV. Decode agreement with GEMV: 1/1/0.964/0.974, flips >0.5 nats 0/0/1/2. Spec-off reference: 1/1/0.953/0.974 and 0/0/1/1.
+
+<a id="bug-c"></a>
 
 ## Erratum (2026-09-23): every V4.1-hybrid C3 and C4 decode figure from E19 to E23 R0 is an artifact of kt-kernel bug C
 
-**What was wrong.** The unpatched kt-kernel bs=4 decode CUDA graph was baked to a pinned host buffer that the first prefill freed ([TROUBLESHOOTING, bug C and the entry after it](TROUBLESHOOTING.md#c4-decode-drops-from--148-to--50-toks-after-the-bug-c-patch--and-four-identical-greedy-prompts-in-one-batch-return-four-different-answers-on-the-old-build)). It never crashed; it computed CPU experts for effectively one row of the batch and copied stale bytes for rows 1–3. Two consequences: (1) the bs=4 step took as long as a bs=1 step, so C4 looked like 4 × C1 ("near-linear batching") and C3 (padded into the bs=4 graph) like 3 × C1; (2) rows 1–3 of every C3/C4 request since E19 were **wrong** — four identical greedy prompts in one batch returned four different answers on the old build, one of them having lost the prompt. bs=1 and bs=2 were always correct, so every C1 and C2 figure stands, as do prefill, TTFT, NLL (bs=1) and needle results.
+**Discard the old C3/C4 rates and outputs.** The [batch-4 graph](TROUBLESHOOTING.md#c4-decode-drops-from--148-to--50-toks-after-the-bug-c-patch--and-four-identical-greedy-prompts-in-one-batch-return-four-different-answers-on-the-old-build) reused a pinned buffer freed by prefill. Only one row got correct CPU results. Rows 1–3 got stale bytes, so four identical greedy prompts produced four answers, one unrelated. C3 padded to four rows. C1/C2, prefill, TTFT, single-stream NLL and needles stand.
 
-**Corrected figures (measured 2026-09-23, patched image `dsv41-kt:recipe`, D=4, speculation off, 325 W, 256 tokens, distinct prompts, 3 runs after 1 warmup; `evidence/e23-spec-decode/r3/decode-patched-c1234.json`, `decode-patched-c4-sameprompt.json`):**
+**[Corrected measurements](../evidence/e23-spec-decode/r3/decode-patched-c1234.json):** patched `dsv41-kt:recipe`, D=4, no drafts, 325 W, 256 tokens, distinct prompts, 3 runs after 1 warmup.
 
-| C | summed tok/s (median) | wall tok/s | per stream | TTFT s | old (artifact) summed | note |
+| C | Median summed tok/s | Wall | Per stream | TTFT s | Previous summed | Note |
 |---|---|---|---|---|---|---|
 | 1 | **39.2** | 34.0 | 39.2 | 1.03 | 38.5–38.7 | unchanged |
-| 2 | **44.9** | 40.6 | 22.5 | 1.27 | 45.4–47.8 | unchanged — the "bs=2 dip" was the honest row |
-| 3 | **38.3** | 35.8 | 12.8 | 1.49 | 98–112 | pads into the bs=4 graph, so it pays four rows for three tokens |
-| 4 | **50.8** | 47.0 | 12.7 | 1.69 | 145–148 | same-prompt (full expert reuse) 56.2 / 49.6 — only +11 % |
+| 2 | **44.9** | 40.6 | 22.5 | 1.27 | 45.4–47.8 | unaffected |
+| 3 | **38.3** | 35.8 | 12.8 | 1.49 | invalid: ~112 | four rows for three tokens |
+| 4 | **50.8** | 47.0 | 12.7 | 1.69 | invalid: 145–148 | [same prompt](../evidence/e23-spec-decode/r3/decode-patched-c4-sameprompt.json) 56.2/49.6 (+11% summed) |
 
-Step time fits ≈ 8 ms + 17.7 ms × rows. The CPU tier's decode cost is per (token, expert) evaluation — rows that route to the *same* experts save only 11 % — so at M ≤ 4 kt's MXFP4 CPU kernel does not amortise weight reads across rows. Batching buys ≈ +30 % aggregate at C4 for a 3× slower stream. This confirms the E23 verdict (a verify step multiplies rows) and invalidates every projection that multiplied C1 by ≈ 4 for C4: the four-agent router advice, the third-GPU C4 estimate and the "CPU tier is not read-bound" reading of E19 item 3 are marked pending recomputation where they appear. Historical rows below are kept as written with this erratum as the reader's guide; the same-prompt gate `scripts/verify-batch-consistency.py` is now part of the release gate (TASKS standing rules).
+Step time fit ~8 + 17.7 ms × rows, with little CPU weight reuse. C4 gained ~30% summed at one third the per-stream speed. This invalidates E19's inference about memory bandwidth, the four-agent router advice and the third-GPU estimate based on C4 ≈ 4 × C1. Releases added a [same-prompt check](../scripts/verify-batch-consistency.py).
 
 ## E19–E21 — DeepSeek-V4.1-Flash on 2 GPUs: the sglang-kt hybrid (32K context, 2026-09-22)
 
-> **Erratum 2026-09-23:** the C3 and C4 rows in this table and the "near-linear" readings below are artifacts of kt-kernel bug C — see the Erratum section above. C1, C2, prefill, NLL and needle rows stand.
+The [first launches](../evidence/t36d-first-serve/) used `serve-hybrid.sh`, 208 GPU / 176 CPU MXFP4 experts per layer, 16 CPU cores on rank 0, NVMe Engram and 300 W. Distinct prompts, 3 × 256 tokens unless noted. All passed `verify.py` at 16K and retrieved 3/3 needles at 13,463 tokens.
 
-The first V4.1-Flash that runs on this box. Layout from E6-DESIGN: 208 experts per layer on the GPUs (MXFP4), 176 per layer on the CPU via kt-kernel (16 cores, TP rank 0 only), Engram tables on NVMe. Launch: `bash scripts/serve-hybrid.sh` (container `dsv41-kt`, model name `dsv41-flash-hybrid`), 300 W cap. Same harness as the scoreboard above; decode is 256 tokens, 3 runs, distinct prompts. Full logs in `plan/EXPERIMENTS.md` E19–E21 and `evidence/t36d-first-serve/`, `evidence/e20-*/`, `evidence/e21-kt-fixed-floor/`.
+| Median summed tok/s | [E19 attempt 6](../evidence/e19-dsv41-first-serve/) | [E20 tuned FP8](../evidence/e20-dense-fp8-gemm/) | [E21 D=4](../evidence/e21-kt-fixed-floor/) |
+|---|---|---|---|
+| C1 (step) | 13.98 (~71 ms) | 31.60 (~32 ms) | 38.53 (~26 ms) |
+| C2 (per stream) | 28.0 (14) | ~38 (19) | 45.44 (22.7) |
+| C3 **invalid** | 64.0 (64 tokens) | — | 111.71 (soak, 37.2/stream) |
+| C4 **invalid** | 86.7 | ~120 | 146.96 (soak 146.86) |
+| Needle TTFT | 57 s | 74 s | 57.9 s |
+| Teacher-forced NLL | — | 1.48741 (D=0) | Δ −0.0061, z +1.44 |
 
-| Metric | E19 first serve (attempt 6) | E20 tuned FP8 GEMM config | E21 deferral D=4 (**current default**) | E22 streamed prefill (`KT_GPU_PREFILL_MIN_TOKENS=1024`, **default since 2026-09-22**; chunk 4096 / 8192) |
-|---|---|---|---|---|
-| C1 decode, median | 13.98 tok/s | 31.60 tok/s | **38.53 tok/s** | not measured — server asserted before the decode check |
-| C2 decode, aggregate | 28.0 | ≈ 38 (19/stream; the bs=2 dip) | 45.44 (22.7/stream; dip still there) | — |
-| C3 decode, aggregate | 64.0 (64 tok) | — | 111.71 (soak, 37.2/stream) | — |
-| C4 decode, aggregate | 86.7 | ≈ 120 | **146.96** (soak 146.86) | — |
-| Per-step at bs=1 | ≈ 71 ms | ≈ 32 ms | ≈ 26 ms | unchanged path (decode stays on the CPU tier) |
-| Prefill, 16K prompt | 215.6 tok/s (TTFT 75 s) | not re-run (same CPU path) | not re-run | **837 tok/s (TTFT 19.1 s)**; 32K: 811 tok/s (TTFT 38.4 s); 4.7–5.1 s streaming per 4K chunk |
-| Needles, 3/3 at 13,463 tokens | pass, TTFT 57 s | pass, TTFT 74 s | pass, TTFT 57.9 s | pass, TTFT 35.5 s |
-| `verify.py` 16K | all pass | all pass | all pass | all pass |
-| Quality, teacher-forced NLL (`nll-score.py`) | — | 1.48741 (D=0, the baseline) | ΔNLL −0.0061, paired z +1.44 (neutral) | ΔNLL −0.0013 vs D=0, z +0.35 (neutral); mean \|Δlogp\| 0.125 (GPU-tier MXFP8 activations now compute the streamed experts) |
-| GPU power during C1 / C4 decode | 144/159 W / 172/189 W | — | never near the 300 W cap | — |
-| GPU temps C1 / C4 | 69/67 °C / 73/72 °C | — | — | — |
+- E19 16K prefill: 215.6 tok/s, TTFT 75 s (~2.5 min projected at 32K). C1 and the invalid C4 run drew 144/159 and 172/189 W at 69/67 and 73/72 °C. E21 also stayed below cap.
+- The H100 Triton `fp8_gemm` settings cost 57% of a step. Tuning for SM120 raised C1 2.3×. Deferring up to four low-ranked CPU expert results by one layer added 22%. Unpatched D=5/6 hit sampler NaNs at batch 4; D=6 also cost +0.23 nats/token. See T3.15 for patched D=5 and [October checks](#quality-checks) for scoring limits.
+- E14 targets: 130 C1 and 3,800 prefill tok/s. The 50–78 C1 estimate assumed bandwidth alone. Measurements also showed 40 CPU waits, 2.4–3 ms/step in Engram graph breaks and 1,880% vs 120% CPU use across ranks.
 
-- **What moved it.** E19→E20 (2.3×): the SGLang fork's `fp8_gemm` Triton config was an H100 default, 57 % of the step; a SM120-tuned config fixed it. E20→E21 (+22 %): `--kt-max-deferred-experts-per-token 4` lets kt-kernel skip up to 4 of the 176 CPU experts per token per layer when the GPU tier has them; NLL says the quality cost is zero within noise. D=5/D=6 crash the sampler with `probability tensor contains inf/nan` at bs≥4 (D=6 also costs +0.23 nats), so 4 is the ceiling until the NaN is root-caused.
-- **What has not moved.** Prefill runs the 176 CPU experts per layer on 16 cores: 216 tok/s, so a 16K prompt is 75 s TTFT and a 32K prompt would be ≈ 2.5 min. That is T3.6b2 (GPU-side layerwise prefill for CPU-resident experts). The bs=2 dip (per-stream throughput lower than bs=1 or bs=3) is open.
-- **Against the targets.** E14 asked for ≥ 130 tok/s C1 and ≥ 3.8K tok/s prefill. The hybrid is at 38.5 and 216: 3.4× and 18× short. FEASIBILITY's 50–78 tok/s decode ceiling assumed bandwidth-bound expert reads; the measured step is overhead-bound (40 per-layer CPU-tier waits, Engram graph breaks of 2.4–3 ms/step, rank 0 doing all CPU work at ≈ 1,880 % CPU while rank 1 idles at 120 %). Watts are irrelevant here: the GPUs sit at 150–190 W under a 300 W cap, so the 325 W discussion above does not apply to this recipe.
-- **Quality gate.** `scripts/nll-score.py` (teacher-forced NLL) is bit-identical across reruns and relaunches of the same config; greedy-token agreement is not (near-tie flips), so use NLL, not greedy diffs, to judge any change to the hybrid. **Why greedy drifts (T3.15b / E38, 2026-10-11):** two GPU reduction orders — the fused-MoE finalize (every decode step) and the indexer top-k order past 512 tokens — and nothing else; `SGLANG_FLASHINFER_MOE_FUSED_FINALIZE=0` + `SGLANG_DSV41_SORT_DECODE_TOPK=1` (overlay patches 0053 / 0054; qualified twice on the launcher shape in T3.15c, `evidence/t315c/`, and **the launcher default since 2026-10-11** — registry knobs, re-measured in `evidence/t315c/default-flip/`) make temperature-0 output bit-identical run to run up to a few thousand prompt tokens and token-identical beyond (`scripts/greedy-drift.py`, `evidence/t315b/`); past ~14K tokens one run in three can differ in logprobs only, from the top-k kernel's tie-break (T3.15d). C1 / C4 / prefill unchanged, pooled ΔNLL −0.0003, bit-stable across serves. **Restated 2026-10-08 (T3.28):** the unit is the pooled corpus `scripts/fixtures/nll-corpus/` (8 texts, 65,653 tokens) via `nll-score.py --corpus … --compare-dir <baseline>`; a *same-shape* change (same placement, chunk, kernels) must leave `tokens_changed == 0`; a *shape-changing* one (chunk, placement, `KT_GPU_PREFILL_MIN_TOKENS`, autotuned tiles) passes when the pooled `delta_mean_nll` ≤ +0.002 nats/token, reported with the iid `se` (≈0.001 at 65K tokens) and the per-text cluster-robust `se_cluster` (≈0.0013–0.0017 observed). The single 4,795-token fixture resolves a mean only to se ≈ 0.0035 and is kept for identity checks against historical JSONs. Note the pass is prefill-only: at the default `KT_GPU_PREFILL_MIN_TOKENS=1024` and chunk 8192 every corpus chunk takes the streamed-GPU path, so `KT_MAX_DEFERRED` does not enter the score; judge deferral on a `KT_GPU_PREFILL_MIN_TOKENS=0` serve (T3.28(d) below). **Restated 2026-10-11 (T3.43b):** the two questions have two baselines. Quality is scored against `evidence/t328/default-219-8192/corpus` (219/8192 before any expert map) with the gate ΔNLL ≤ +0.002 and |z| ≤ 2; identity is scored against `evidence/t343b/64k4/corpus`, the launcher default (el8-mix map, 219/8192), and `release-smoke.sh` requires 0 tokens moved against it by default (`NLL_REQUIRE_IDENTICAL=0` for a serve on another map / experts / chunk). The expert map is a shape change: which experts run on the CPU tier changes the arithmetic everywhere, so el8-mix moves 65,226 of 65,653 tokens (−0.0003 nats) vs t328 — the same 65,226 in every run — while runs on one map reproduce each other bit for bit across 64K × 4 and 262K × 4 (t329 262K × 4, t335 262K × 4 and t343b 64K × 4: 0 of 65,653 moved pairwise). **Restated 2026-10-11 (T3.15c flip):** the unfused finalize is a different reduction, so the identity anchor moved with the default to `evidence/t315c/default-flip/corpus` (−0.00033 nats vs t328, the same 65,226 tokens in every serve; t315c serve 1 → serve 2 → default-flip: 0 of 65,653 moved pairwise); `evidence/t343b/64k4/corpus` stays the anchor for a serve that sets `SGLANG_FLASHINFER_MOE_FUSED_FINALIZE=1`. **Speculative paths (T3.9h-b / E43, 2026-10-12):** NLL cannot see a speculative-decoding state defect (teacher forcing never rejects a draft), so any `DSPARK` / `NGRAM` serve must also pass `scripts/spec-consistency.py --flush-cache` within the spec-off baseline (decode-vs-teacher-forced agreement on its own greedy output; spec-off reads ≤ 1 flip > 0.5 nats per prompt). `NGRAM=1` fails it (one token at −20.5 nats; `evidence/t39hb/`).
+### E22: streamed prefill (September 22)
 
-### E22 — streamed prefill (2026-09-22, closed)
+[E22](../evidence/e22-layerwise-prefill/) sent each layer's CPU weights through shared pinned memory to 2.27 GiB staging per GPU. At `KT_GPU_PREFILL_MIN_TOKENS=1024` and above, FlashInfer fused MoE ran with MXFP8 activations. Streaming took 4.7–5.1 s per 4096 tokens or 5.4–5.8 s per 8192.
 
-`evidence/e22-layerwise-prefill/`. Each ≥ 1,024-token prefill chunk exports the 176 CPU experts of a layer from kt-kernel into a shared pinned buffer (6.5 GiB, POSIX shm, both TP ranks), DMAs each rank's slice (2.27 GiB GPU staging per rank) and runs the FlashInfer SM120 fused MoE on them, layer by layer, double-buffered. Export 51.8 GB/s at 16 threads (core-bound). Per-chunk host time is nearly flat in tokens: 4.7–5.1 s for a 4,096-token chunk, 5.4–5.8 s for 8,192.
-
-| Prefill (tok/s, warm) | E21 CPU path | chunk 4096 (default) | chunk 8192 (`CHUNKED_PREFILL_SIZE=8192`) |
+| Warm prefill tok/s | CPU path | Chunk 4096 | Chunk 8192 |
 |---|---|---|---|
 | 16K prompt | 216 | 837 (TTFT 19.1 s) | **1,375** (TTFT 11.6 s; first post-launch run 547) |
 | 32K prompt | ≈ 210 | 811 (TTFT 38.4 s) | **1,404** (TTFT 22.8 s) |
 | verify 16K (needles 3/3) | pass | pass, TTFT 35.5 s | pass, TTFT 9.8 s |
-| ΔNLL vs `nll-d0.json` | — | −0.0013 (pass) | same kernel; not re-scored |
+| [ΔNLL vs D=0](../evidence/e22-layerwise-prefill/nll-stream.json) | — | −0.0013, z +0.35, mean absolute logprob change 0.125 | same kernel; not re-scored |
 | free VRAM after a 32K prefill | — | ≈ 3.7 GiB | ≈ 1.2 GiB |
 
-Decode is unchanged with the streamer resident (`decode-streamer-on.json`, 256 tokens × 3 runs): C1 38.41, C2 47.81, C4 144.97 tok/s aggregate vs E21 38.5 / 45.4 / 147. A 16,384 chunk does not fit: the KV pool is only ≈ 3.4 GB (MLA + sliding-window KV), so `MEM_FRACTION_STATIC` cannot free the ≈ 6 GB the activations would need; fewer GPU experts would. The E22c NaN (4-seq batch) was **not** the streamed path — the batch had 664 real tokens (< 1,024; the scheduler's `#new-token` is padded per sequence to 256) and ran the regular D=4 CPU path; it did not reproduce in 20 same-shape batches with a per-layer finite probe (`KT_NAN_PROBE_MIN_TOKENS`); tracked under E24.
+`MEM_FRACTION_STATIC` could not free ~6 GB for a 16,384-token chunk from a ~3.4 GB KV pool. The E22c assertion stopped one decode check. Its four sequences contained 664 actual tokens despite padding to 256 each, so they used CPU D=4. E24's finite probe found no NaN in 20 repeats. A [separate same-prompt run](../evidence/e22-layerwise-prefill/decode-streamer-on.json) (3 × 256) measured C1 38.41, C2 47.81, **C4 invalid: 144.97** summed.
 
+### E23: DSpark missed the solo target (September 22–23)
 
-### E23 — speculative decoding rounds (closed 2026-09-23: R0, R1 K=2/K=5 measured, R2 as a discriminator; speculation stays off)
+[T3.9](../evidence/e23-spec-decode/), 325 W, E22 chunk 8192, D=4, distinct prompts, 512 outputs, 3 runs after 1 warmup. **Neither draft depth reached 39.6 C1 wall tok/s (+10%).** K=2 matched the control; K=5 lost 16%. No draft quality test or per-token CPU wait measurement followed.
 
-> **Erratum 2026-09-23:** the R0 C3/C4 cells (98.2 / 131.9 wall) were measured on the unpatched kt-kernel and are artifacts (Erratum section above); the qualified spec-off C3/C4 are 35.8 / 47.0 wall. The K=5 rows were re-measured with the bug C patch bind-mounted and are real. The K=2 row predates the patch: its C1 and C3 cells used graphs with permanent buffers (3- and 9-token verify shapes) and stand; its **C4 cell (12-token verify shape, the same pre-capture temp mechanism) is unverified** — the wide run spread (59–70 summed) and the acceptance drop to 0.36 at C4 fit corrupted verify rows, so treat 48.3 as an upper bound until re-run on the patched image. The verdict does not change — speculation still loses at C1 (parity or −16 %); against the corrected C3/C4 baseline (35.8 / 47.0 wall) K=2 is roughly at parity at C3/C4 rather than a 60 % loss, and K=5 still loses — but parity is not the ≥ 10 % go bar, and a verify step multiplies rows on a tier whose cost is per row.
+| Wall tok/s (per stream) | C1 | C3 | C4 | Acceptance C1/C3/C4; length |
+|---|---|---|---|---|
+| [R0 off](../evidence/e23-spec-decode/r0-baseline-d4-specoff.json) | 36.0 (38.7) | **invalid** 98.2 (37.2) | **invalid** 131.9 (37.0) | 1 token/step |
+| [R1 K=2](../evidence/e23-spec-decode/r1/k2-d4.json) | 36.1 (38.9) | 41.9 (15.7) | **unverified** 48.3 (17.4) | 0.67/0.58/0.36; 1.8–2.15 of 3 |
+| [K=5 patched rerun](../evidence/e23-spec-decode/r3/k5-d4-fix.json) | 30.1 (32.1) | 30.9 (12.9) | 30.0 (9.3) | 0.38/0.38/0.35; 2.5–2.9 of 6 |
 
-Protocol in EXPERIMENTS E23 / TASKS T3.9a–f. Reference row R0 is the E21 default (D=4, speculation off) re-measured with 512-token outputs. Every cell reports wall tok/s (per stream and aggregate), TTFT, ITL p50/p95, accepted tokens per verification, CPU-tier wait per accepted token, host DRAM GB/s, Engram ms/step, GPU W/util — from one JSON per cell under `evidence/e23-spec-decode/<round>/`.
-
-| Round | D | Spec | C1 wall | C3 wall (per stream) | C4 wall (per stream) | acc. tok/verify | CPU wait ms / accepted tok | DRAM GB/s | Engram ms/step | GPU W (per card) | NLL Δ | soak |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| R0 | 4 | off | **36.0** (stream 38.7) | 98.2 (37.2) | 131.9 (37.0) | 1.00 | E21: ≈ 40 waits/step, hidden by D=4 | — | — | — | 0 (E21 D=4: −0.0013) | E22 verify pass |
-| R1 | 4 | K=2 | 36.1 (stream 38.9) — 1.00× | 41.9 (15.7) — 0.43× | 48.3 (17.4) — 0.37× | K=2: accept rate 0.67 / 0.58 / 0.36 (len 1.8–2.15 of 3) | not collected (verdict clear from wall) | — | — | max 129 / 148 (GPUs idle behind the CPU tier) | not gated (fails go bar) | 3 runs × 3 cells, zero faults |
-| R1 | 4 | K=5 | 30.1 (stream 32.1) — 0.84× | 30.9 (12.9) — 0.31× | 30.0 (9.3) — 0.23× | accept rate 0.38 / 0.38 / 0.35 (len 2.5–2.9 of 6) | not collected | — | — | med 101 / 123, max 112 / 131; GPU0 util 12 %, 67 °C | not gated | first pass crashed at C4 (bug C); rerun after the kt patch: 3 × 3 cells, zero faults, zero Xid |
-| R2 | 0 | K=5 (discriminator) | probes only: C1 26.8, C2 26.9, C3 32.3 summed (96–128 tok, debug-sync server) | | crashed identically (CE4 write fault) → deferral not the cause | | | | | | — | off / K=2 at D=0 not run (family already rejected) |
-
-R0 (2026-09-22, `r0-baseline-d4-specoff.json`, server in the E22 chunk-8192 config, TTFT 1.02 / 1.45 / 1.63 s, 512 tokens every stream, `finish_reason=length`): reproduces E21 within +0.5 % (C1 38.5 → 38.7, C4 147 → 148.3 summed). Wall tok/s is 7 % (C1) to 11 % (C4) below the summed stream rate because it includes TTFT and the ramp; that is the number speculation must beat by ≥ 10 % (C1 wall ≥ 39.6).
-
-Fit check first (T3.9a): DSpark's three MTP stages are 7.4 GiB (≈ 3.7 GiB per card at TP2); the E22c server finished capture with 7.1–7.4 GB free and dipped to 0.98 GiB free on TP1 during a streamed prefill, so speculation + streamed prefill + 208 GPU experts may not coexist at 32K. Which lever gives (streamed prefill off, 200 GPU experts, lower `MEM_FRACTION_STATIC`) is recorded with the round.
-
-Reading (2026-09-23): the fit check passed without moving an expert — the draft stages are 3.85 GB/rank and stay GPU-resident, `MEM_FRACTION_STATIC` 0.935 leaves a 258–280K-token KV pool and ≈ 5.6 GB free after capture — so memory was never the constraint; the CPU tier was. Both K rows are below R0 at every concurrency, and the GPU sampler says why: 101–148 W per card and GPU0 at 12 % utilisation while the CPU tier verifies `bs × (K+1)` tokens' worth of distinct experts per layer. Acceptance (0.67 at K=2 C1, 0.38 at K=5) is in the range E8 measured on the 4-GPU V4-Flash (51–63 %), so the drafts are fine; the *target* verify step is what the hybrid cannot afford. Three graph-mode bugs were fixed on the way (TROUBLESHOOTING: A multi-stream overlap, B page-split scratch freed under a graph, C kt temp pinned buffer freed under a graph); the kt fix is `config/kt-kernel-patches/0001-…patch` and is the reason K=5 C4 has a number at all. Files: `r0-baseline-d4-specoff.json`, `r1/k2-d4.json`, `r1/k5-d4.txt` (first pass, C4 crash), `r3/k5-d4-fix.json` (clean K=5), `crash/`, `r3/k5-d0-nofix-c4-segfault.txt`.
+- **No matched C3/C4 comparison:** R0 TTFT 1.02/1.45/1.63 s, all hit length, C4 summed 148.3 invalid. [Corrected C3/C4 wall 35.8/47.0](#bug-c) used **256** outputs. K=2 used permanent buffers at C1/C3 (3/9 rows) but temporary storage at C4 (12 rows, 59–70 summed). Treat 48.3 as an upper bound.
+- **Crashes:** [K=5 C4](../evidence/e23-spec-decode/r1/k5-d4.txt) also [failed at D=0](../evidence/e23-spec-decode/r3/k5-d0-nofix-c4-segfault.txt) (CE4 write fault). R2 debug-sync probes, 96–128 tokens, summed 26.8/26.9/32.3 at C1–3. No other D=0 tests. [Graph fixes](../evidence/e23-spec-decode/crash/) covered stream overlap, freed page-split scratch and [KT buffer lifetime](../config/kt-kernel-patches/0001-experts-base-temp-buffer-lifetime.patch). K=2 and patched K=5 had zero faults over 3 × 3 runs each, K=5 zero Xid.
+- **[Fit](../evidence/e23-spec-decode/fit/):** E22c had 7.1–7.4 GB free after capture but only 0.98 GiB on TP1 during prefill. The three MTP stages (~7.4 GiB estimated) fit at 3.85 GB/rank with 208 GPU experts. Static fraction 0.935 left 258–280K KV tokens and ~5.6 GB after capture.
+- **Cost:** KT verified `batch × (K+1)` rows per layer. K=2 peaked at 129/148 W. K=5 median 101/123 W, max 112/131 W, GPU0 12% busy at 67 °C. E8's 51–63% acceptance used a different model on **two** cards.
 
 ## E26 Part A — single-user levers on the patched image (2026-09-23)
 
-Protocol in EXPERIMENTS E26. Server `serve-hybrid.sh` (208 GPU / 176 CPU experts, 32K context, spec off, 325 W, patched `dsv41-kt:recipe`), one environment knob changed per launch; C1 = 3 runs after 1 warmup, 256 tokens, distinct prompts, seed 4242; prefill = 4 runs of a 4,015-token prompt, seed 777, after the server had already served the decode cells (warm). Evidence `evidence/e26-single-user/`.
+[E26](../evidence/e26-single-user/), patched 208/176, 32K, drafts off, 325 W. Each launch changed one setting. Distinct C1 prompts, seed 4242, 3 × 256 after 1 warmup. Then four warm 4,015-token prefills, seed 777.
 
 | Cell | `KT_CPUINFER` | `KT_MAX_DEFERRED` | C1 summed tok/s | **C1 wall tok/s** | C1 TTFT s | 4K prefill tok/s | 4K TTFT s | vs default |
 |---|---|---|---|---|---|---|---|---|
@@ -962,29 +951,25 @@ Protocol in EXPERIMENTS E26. Server `serve-hybrid.sh` (208 GPU / 176 CPU experts
 | A1 | 30 | 4 | 5.04 | **4.86** | 2.07 | 471 | 8.55 | **−86 %** (collapse) |
 | A2 | 16 | 0 | 31.51 | **27.96** | 1.07 | 822 | 4.89 | −17 % (D=4 is worth +21 % wall) |
 
-Longer prompts at the default (16 / D=4): 16K **18.9 s TTFT / 845 tok/s**, 32K **36.7 s / 870 tok/s** — flat prefill rate from 4K to 32K (streamed layerwise GPU prefill, E22). Cold-start caveat: the first two 4K prefills after a fresh launch took 9.0 s and 18.2 s before settling at 4.65 s.
+At 16 workers, D=4, the first two 4K prompts took 9.0 and 18.2 s. Warm 16K/32K reached 845/870 tok/s (18.9/36.7 s). VRAM per card: 91,354 MiB after capture, 94,468/94,596 of 97,887 after 32K. The pool held 1.93M tokens for 131K needed.
 
-Step anatomy at the default (GPU-only profiler trace, 8 steps, categories only — the profiler inflates the span ≈ 1.8×, and a CPU+GPU trace inflates it 6×): **GPU busy 15.4 ms/step** — MoE GPU experts 3.95, dense W8A8 FP8 3.49, NCCL 2.01, BF16 GEMM 1.50, elementwise 1.48, attention indexer 1.29, Engram 0.014. The ten largest idle gaps (8.9–10.1 ms each) all sit between the GPU-expert kernel and the pinned HtoD copy of the CPU tier's result. Against the unprofiled 29.6 ms step this leaves ≈ 14–15 ms/token waiting on the kt tier: the C1 ceiling with 176 CPU experts is the CPU tier, and neither thread count nor the Engram breaks move it.
+The eight-step GPU trace showed 15.4 busy ms/step: experts 3.95, dense FP8 3.49, NCCL 2.01, BF16 1.50, elementwise 1.48, indexer 1.29, Engram 0.014. The ten longest gaps (8.9–10.1 ms) preceded CPU result copies. Profiling inflated elapsed time 1.8× (6× with CPU). The unprofiled 29.6 ms suggests ~14–15 ms waiting. No run reached 37 C1 wall (+10%). Placement, D=5 and FCLK each projected +2–4%.
 
-VRAM at the default: 91,354 MiB/GPU after capture, 94,468 / 94,596 MiB after a 32K prefill (of 97,887) — ≈ 3.3 GiB free per rank worst case, with a KV pool sized for 1.93 M tokens where the served config (4 × 32K) needs 131K.
+### T3.15/E24: D=5 stopped crashing but failed quality checks (September 23)
 
-Verdict: `KT_CPUINFER=16`, `KT_MAX_DEFERRED=4` stay; the +10 % Part A bar (C1 wall ≥ 37) is not reachable from environment knobs alone — placement (T3.6g), D=5 (T3.15) and FCLK (E27) each project ≈ +2–4 %.
+[One launch per D](../evidence/e24-nan/t315-d5/), 226/158, captures 1–4, no drafts, FCLK 2100 slot 3, 300 W, `KT_NAN_PROBE_MIN_TOKENS=1`. C1: 12 × 512 distinct, seed 4242, offset 6. A concurrent 340 GB download to the other NVMe coincided with a 0.6% C1 drop at D=4. C2–4 compare against E27 Boot 12 without the download, same offsets.
 
-### T3.15 — deferral D=0 / 4 / 5 on the qualified defaults (2026-09-23 evening, E24 lead result)
+| D | C1 summed / wall (TTFT s) | C2 | C3 | C4 | ΔNLL vs E22 | Greedy C1 common characters; repeats |
+|---|---|---|---|---|---|---|
+| 0 | 33.58/32.04 (0.74) | — | — | — | — | 388; 363/323/323 |
+| 4 | 41.76/39.83 (0.62) | 52.12/49.80 | 56.00/54.38 | 58.09/55.79 | +0.0018 (z −0.48) | 310–364; 362/225/225 |
+| 5 | 43.76/41.69 (0.60) | 52.94/50.54 | 56.23/54.61 | 57.77/55.52 | **+0.00287** (z −0.74) | **9–39**; 9/33/9 |
 
-Same launcher defaults as the E27 Boot 12 soak (226 GPU / 158 CPU experts, capture `1 2 3 4`, spec off, FCLK 2100 slot 3, **300 W**, patched image), `KT_NAN_PROBE_MIN_TOKENS=1`, one launch per D; C1 = 12 runs × 512 tokens, distinct prompts, seed 4242, fixture offset 6; C2–C4 at D=5 with the soak's offsets. The owner's 340 GB download to the other NVMe ran throughout (it cost D=4 C1 ≈ 0.6 % vs the download-free soak), so the D column is apples-to-apples and the C2–C4 comparison to the soak carries that bias. Evidence [`evidence/e24-nan/t315-d5/`](../evidence/e24-nan/t315-d5/).
-
-| `KT_MAX_DEFERRED` | C1 summed / **wall** tok/s | C1 TTFT s | C2 | C3 | C4 | ΔNLL vs E22 (gate < 0.002) | greedy bs=1 same-prompt, chars before divergence (gate ≥ 40) | NaN / Xid |
-|---|---|---|---|---|---|---|---|---|
-| 0 (control) | 33.58 / **32.04** | 0.74 | — | — | — | — (E21: neutral) | 388; repeats 363 / 323 / 323 | 0 / 0 |
-| **4 (default)** | 41.76 / **39.83** | 0.62 | soak: 52.12 / 49.80 | 56.00 / 54.38 | 58.09 / 55.79 | +0.0018 (z −0.48) | 310–364; repeats 362 / 225 / 225 | 0 / 0 |
-| 5 | 43.76 / **41.69** (+4.7 % wall) | 0.60 | 52.94 / 50.54 (+1.5 %) | 56.23 / 54.61 (+0.4 %) | 57.77 / 55.52 (−0.5 %) | **+0.00287** (z −0.74; 150 worse / 156 better) | **9–39**; repeats 9 / 33 / 9; C4 same-prompt rows agree for 9 chars | **0 / 0** over 63K tokens incl. the E21 trigger (first bs=4 step) |
-
-Reading: D=5 no longer crashes (the E21 D≥5 assert was kt-kernel bug C) and clears the +3–5 % C1 bar, but it fails both quality gates. The consistency column is the one to understand: bs=1 greedy output is not run-to-run exact at *any* D (E21 saw this and moved the quality gate to teacher-forced NLL), because the serving path flips near-tie tokens; deferral pulls the first flip forward — 320–390 → 225–365 → 9–39 chars — and at D=5 the first sentence itself changes, so the +0.00287 is a real shift in the distribution, not noise. `--flush-cache` (new in `verify-batch-consistency.py`) rules the radix cache out; a librarian read of kt-kernel's `task_queue.cpp`/`moe_base.hpp` rules the deferred queue out (single FIFO dispatcher, ordered reductions). Decision: **`KT_MAX_DEFERRED=4` stays**; D=5 is a rejected lever, and the remaining single-user lever with the same coefficient is placement (E28 / T3.6g2). GPU peaks 167 / 178 W, 71 / 69 °C at 300 W — the cap never binds on the hybrid.
+D=5 gained 4.7% C1 wall (target +3–5%), then +1.5/+0.4/−0.5% at C2–4. [NLL](../evidence/e24-nan/t315-d5/nll.json) exceeded +0.002 (150 worse, 156 better by >0.5 nats), not statistically conclusive alone. Greedy repeats varied at every D, but D=5 also missed 40 common characters and C4 shared just 9. Flushing cache did not help; KT used one FIFO and ordered reductions. D=4 stayed. No NaNs or Xids, including 63K tokens at D=5 with the E21 trigger. Peaks 167/178 W, 71/69 °C.
 
 ## E12 kernel census: what the V4-Flash NVFP4 TP2 baseline actually runs
 
-Source: the sibling recipe's torch-profiler traces (`results/component-profiles/*.json`, 20 DSpark verify steps per case, rank 0), re-categorised by [`scripts/kernel-census.py`](../scripts/kernel-census.py) → `evidence/e12-kernel-census-v4-flash-tp2.json`. Sums include stream overlap; the union column is the wall-clock-relevant figure.
+[Census script](../scripts/kernel-census.py) and [results](../evidence/e12-kernel-census-v4-flash-tp2.json): 20 DSpark verify steps per case, rank 0, sibling recipe's torch-profiler traces. Sums include stream overlap; union counts it once. No prefill or V4.1 traces here.
 
 | Case | Summed ms/step | Union ms/step | MoE FP4 (CUTLASS SM120) | Dense FP8 | bf16 GEMM | Attention + indexer | Draft (DSpark) | Collective | Hyper-conn | Marlin |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -992,30 +977,16 @@ Source: the sibling recipe's torch-profiler traces (`results/component-profiles/
 | 48K-context code C1 | 21.27 | 16.84 | 5.01 (23.6 %) | 5.62 (26.4 %) | 2.32 | 3.22 (15.2 %) | 1.96 | 0.62 | 0.81 | 0.25 |
 | Prose+code C2 | 28.34 | 24.02 | 8.88 (31.4 %) | 5.50 (19.4 %) | 1.87 | 2.23 | 2.60 | 4.50 (15.9 %) | 0.96 | 0.25 |
 
-Top kernels (short C1, per step): `_w8a8_triton_block_scaled_mm` 3.16 ms (236 launches — the dense/attention FP8 projections), CUTLASS `GemmUniversal<GroupProblemShape…MainloopSm120ArrayTmaWarpSpecializedBlockScaled…KernelPtrArrayTmaWarpSpecializedCooperativeBlockScaledSm120, tile 128×64, float_e2m1_t × float_ue4m3_t>` 3.15 ms gate/up (43 launches × 73 µs) + 1.70 ms down (43 × 40 µs), `_deepseek_v4_sm12x_fp8_einsum_kernel` 1.21 ms, `cutlass_80_wmma … bf16` 0.77 ms, `flashinfer::sparse_mla_sm120::sparse_mla_decode_dsv4_kernel` 0.69 ms (1.52 ms at 48K), `per_token_group_quant_8bit` 0.66 ms, `cross_device_reduce_1stage` 0.58 ms (4.4 ms at C2).
+**Short C1:** vLLM used CUTLASS SM120 cooperative PtrArray grouped GEMM (128×64, NVFP4/UE4M3), not Marlin W4A16, for experts. Gate/up took 3.15 ms (43 × 73 µs), down 1.70 (43 × 40 µs). Dense FP8 took more time than experts. Marlin served one small projection.
 
-Readout:
+Other kernels in ms/step: `_w8a8_triton_block_scaled_mm` 3.16 (236 launches), FP8 einsum 1.21, BF16 WMMA 0.77, sparse MLA 0.69 (1.52 at 48K), 8-bit group quantization 0.66, one-stage reduction 0.58 (4.4 at C2). At 40–63% acceptance, five drafts plus one yielded ~3–4 tokens per 15.3 ms: **3.8–5.1 ms/token** (calculator estimate 5). `nsys` could not attach; vLLM supported `--profiler-config` and `/start_profile`.
 
-- **The E12 hypothesis (routed experts on Marlin W4A16) is false for this deployment.** vLLM dispatches the NVFP4 experts to a CUTLASS SM120 block-scaled **PtrArray grouped GEMM** — the same kernel family as E13, with `nv_float4_t`/`ue4m3` instead of `mx_float4_t`/`ue8m0`, cooperative schedule, 128×64 tile. Marlin appears only for one small projection (0.24 ms/step).
-- **Experts are ≈ 25 % of GPU time, not ≥ 50 %.** Dense FP8 layers (attention projections, shared expert, MTP head) are the single largest category at 27 %, then bf16 GEMMs 12 % and attention 11 %. Speeding up the expert GEMM alone therefore caps at a ~25 % gain on this engine; the hybrid's GPU term is dominated by everything *except* the experts once they leave the GPU.
-- **ms/token:** a verify step is 15.3 ms of union kernel time for 6 tokens (5 drafts + 1); at the measured 40–63 % acceptance it yields ≈ 3–4 accepted tokens, i.e. **3.8–5.1 ms per accepted token**. The calculator's `--gpu-ms-per-token 5` stands as the conservative end.
-- **E13 versus the deployed kernel, same shapes.** At TP2 per-rank shapes (gate/up N=2,304 K=5,120; down N=5,120 K=1,152) and 36 groups (452 MB of weights, well past the 128 MB L2), E13 W4A4 streams **1,314–1,343 GB/s** on gate/up and **1,301–1,435 GB/s** on down; at TP1 with 451 MB it reaches **1,421–1,451 GB/s** (97–99 % of the E2 copy ceiling). vLLM's 73 µs gate/up launch at that bandwidth moves ~98 MB ≈ 15 distinct experts per 6-token step (6 × top-6 with overlap), and E13 at 15 groups runs the same launch in 72.5 µs. **Both kernels are at the memory roofline; there is no speed left to win in the expert GEMM on SM120 — E13's value is the MXFP4/UE8M0 format V4.1 ships in, not speed.** (Caveat on the g=15 row: 94 MB fits L2, so its M=4 figure of 1,611 GB/s is L2-assisted; use the g=36 rows for HBM numbers.)
-- **Not covered:** a prefill census (the sibling traced decode only) and the V4.1 engines, which need the E6 build. `nsys` cannot attach to the running container; a future census uses vLLM's `--profiler-config` / `/start_profile` per the sibling's `docs/component-profiling.md`.
+**E13 W4A4 microbenchmarks**, MXFP4/UE8M0, same kernel family:
+
+- [TP2, 36 groups](../evidence/e13-stage1-decode-tp2-g36.json): gate/up 2304×5120 (225.6 MB/rank) 1,314–1,343 GB/s across both schedules; down 5120×1152 (112.8 MB/rank) 1,301–1,435 GB/s with ping-pong scheduling. Only gate/up exceeded the 128 MB L2.
+- [TP1, 36 groups](../evidence/e13-stage1-decode-tp1-g36.json): gate/up 451 MB, 1,421–1,451 GB/s with ping-pong (97–99% of E2 copy ceiling).
+- [TP2, 15 groups](../evidence/e13-stage1-decode-tp2-g15.json): gate/up 72.5 µs at M=1 vs vLLM's 73 µs (~98 MB or 15 distinct experts estimated). At M=4, 94 MB fit L2. **1,611 GB/s includes cache hits**, not just GDDR7 traffic.
 
 ## E9: DeepSeek-V4.1-Flash on 4 × RTX PRO 6000 (blocked on hardware)
 
-Reference: 0xSero, 4 × RTX PRO 6000 at 275 W, 128 GB DDR5, Engram on NVMe + 64 GiB cache, SGLang `dev-dsv41`, TP4/EP4, DSpark 5: C1 ~200–230 tok/s, C8 ~700–750 tok/s, prefill ~7,000 tok/s, acceptance 79–88%.
-
-| Concurrency | Aggregate decode (Engram in DRAM) | Aggregate decode (Engram on NVMe) | Median acceptance |
-|---:|---:|---:|---:|
-| 1 | — | — | — |
-| 2 | — | — | — |
-| 4 | — | — | — |
-| 8 | — | — | — |
-
-| Prompt tokens | Prefill tok/s (DRAM) | Prefill tok/s (NVMe) | TTFT (DRAM) | TTFT (NVMe) |
-|---:|---:|---:|---:|---:|
-| 8,192 | — | — | — | — |
-| 32,768 | — | — | — | — |
-| 131,072 | — | — | — | — |
-| 262,144 | — | — | — | — |
+**External reference only.** 0xSero reported C1 ~200–230, C8 ~700–750 and prefill ~7,000 tok/s, acceptance 79–88%. Four cards at 275 W, 128 GB DDR5, NVMe Engram + 64 GiB cache, SGLang `dev-dsv41`, TP4/EP4, DSpark 5. No local four-card DRAM vs NVMe test ran.
