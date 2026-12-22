@@ -7,29 +7,16 @@ import pathlib
 import random
 import sys
 import time
-import urllib.request
 
-sys.path.insert(0, "scripts")
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from evidence_manifest import stamp_or_exit  # noqa: E402
-
-
-def post(url, path, body, timeout=600):
-    req = urllib.request.Request(f"{url}{path}", data=json.dumps(body).encode(),
-                                 headers={"content-type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.load(resp)
-
-
-def flush(url):
-    req = urllib.request.Request(f"{url}/flush_cache", data=b"", method="POST")
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        resp.read()
+from openai_client import flush_cache, post_json  # noqa: E402
 
 
 def tf_logprob(url, ids, k):
     body = {"input_ids": ids[:k], "sampling_params": {"max_new_tokens": 1, "temperature": 0},
             "return_logprob": True, "token_ids_logprob": [ids[k]], "top_logprobs_num": 0}
-    r = post(url, "/generate", body)
+    r = post_json(f"{url}/generate", body, timeout=600)
     meta = r["meta_info"]
     ent = meta["output_token_ids_logprobs"][0][0]
     return {"k": k, "true_id": ids[k], "logprob": ent[0], "greedy_id": r.get("output_ids", [None])[0],
@@ -61,7 +48,7 @@ def run(args):
         ks += sorted(rng.sample(range(128, min(n - 1, 4096)), args.fresh_random))
         rows = []
         for k in ks:
-            flush(url)
+            flush_cache(url)
             rows.append(tf_logprob(url, ids, k))
         fresh[name] = rows
         print(f"fresh {name}: {len(rows)} positions, mean lp {sum(r['logprob'] for r in rows)/len(rows):.4f} "
@@ -76,7 +63,7 @@ def run(args):
                 count_t = (n - 2 - k0) // step
             else:
                 count_t = count
-            flush(url)
+            flush_cache(url)
             tf_logprob(url, ids, k0)
             rows = []
             for j in range(1, count_t + 1):

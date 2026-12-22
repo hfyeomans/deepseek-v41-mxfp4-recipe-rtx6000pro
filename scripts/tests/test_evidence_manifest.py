@@ -319,12 +319,11 @@ def test_check_evidence():
 
 
 def test_served_scripts_stamp():
-    """Census: every scripts/*.py that talks to the served endpoint (imports openai_client or posts
-    to /generate) and writes a JSON report must call stamp_or_exit before each write. Exempt:
-    wait-ready.py and test-openai-client.py (no report)."""
+    """Benchmark reports need a manifest. Unit test inputs are not reports."""
     scripts = HERE.parent
     served = [p for p in sorted(scripts.glob("*.py"))
-              if ("from openai_client import" in p.read_text() or "/generate\"" in p.read_text())]
+              if not p.name.startswith("test-") and
+              ("from openai_client import" in p.read_text() or "/generate\"" in p.read_text())]
     writers = {}
     for p in served:
         lines = p.read_text().splitlines()

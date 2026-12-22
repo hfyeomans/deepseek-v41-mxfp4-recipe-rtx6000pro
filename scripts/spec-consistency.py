@@ -37,7 +37,7 @@ import urllib.request
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from bench_prompts import COPY_FIXTURES, FIXTURE, corpus_document
 from evidence_manifest import stamp_or_exit  # noqa: E402
-from openai_client import post_json  # noqa: E402
+from openai_client import auth_headers, post_json  # noqa: E402
 
 
 def chat_prompt(user: str) -> str:
@@ -121,7 +121,9 @@ def main() -> int:
     results = {}
     for name, prompt in prompts.items():
         if args.flush_cache:
-            urllib.request.urlopen(f"{args.url.rstrip('/')}/flush_cache", timeout=args.timeout).read()
+            request = urllib.request.Request(f"{args.url.rstrip('/')}/flush_cache", headers=auth_headers())
+            with urllib.request.urlopen(request, timeout=args.timeout) as response:
+                response.read()
             time.sleep(1)
         g = greedy(args.url, prompt, args.max_tokens, args.timeout)
         tf = teacher_force(args.url, g["prompt_ids"], g["output_ids"], args.timeout)

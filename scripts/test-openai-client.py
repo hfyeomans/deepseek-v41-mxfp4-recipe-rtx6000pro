@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import runpy
 import socket
 import struct
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -109,26 +111,55 @@ def test_api_key_file_sets_bearer_on_every_request():
     """T3.35: a serve launched with API_KEY_FILE answers 401 to bare calls, so the evidence
     scripts must send the file's token (whitespace-stripped); a literal API_KEY wins over the
     file; with neither set no Authorization header is sent."""
-    import os
-    import tempfile
-    key_file = Path(tempfile.mkdtemp()) / "key"
-    key_file.write_text("sk-local-test \n")
-    srv = HTTPServer(("127.0.0.1", 0), Handler)
-    t = threading.Thread(target=srv.serve_forever, daemon=True)
-    t.start()
-    url = f"http://127.0.0.1:{srv.server_address[1]}"
-    try:
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, API_KEY="", API_KEY_FILE=""), \
+            HTTPServer(("127.0.0.1", 0), Handler) as srv:
+        key_file = Path(tmp) / "key"
+        key_file.write_text("sk-local-test \n")
+        assert auth_headers() == {}
         os.environ["API_KEY_FILE"] = str(key_file)
-        assert auth_headers() == {"Authorization": "Bearer sk-local-test"}
-        chat_stream(url, "m", [{"role": "user", "content": "hi"}], max_tokens=1)
-        assert RECEIVED_AUTH[-1] == "Bearer sk-local-test", RECEIVED_AUTH[-1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            chat_stream(f"http://127.0.0.1:{srv.server_port}", "m", [{"role": "user", "content": "hi"}], max_tokens=1)
+        finally:
+            srv.shutdown()
+        assert RECEIVED_AUTH[-1] == "Bearer sk-local-test"
         os.environ["API_KEY"] = "literal-wins"
         assert auth_headers() == {"Authorization": "Bearer literal-wins"}
-    finally:
-        os.environ.pop("API_KEY_FILE", None)
-        os.environ.pop("API_KEY", None)
-        srv.shutdown()
-    assert auth_headers() == {}
+
+
+def test_teacher_forcing_authenticates_generate_and_both_cache_methods():
+    calls = []
+
+    class Scores(Handler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            calls.append((self.command, self.path, self.headers.get("Authorization")))
+            self.send_response(200)
+            self.end_headers()
+            if self.path == "/generate":
+                self.wfile.write(b'{"meta_info":{"input_token_logprobs":[[null,1],[-0.5,2]],'
+                                 b'"output_token_logprobs":[[-0.5,2]],"input_top_logprobs":[[],[[-0.5,2]]],'
+                                 b'"output_token_ids_logprobs":[[[-0.5,2]]]}}')
+
+        do_GET = do_POST
+
+    with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Scores) as srv, \
+            patch.dict(os.environ, API_KEY="test-probe", EVIDENCE_MANIFEST="none"):
+        (Path(tmp) / "sample.json").write_text(json.dumps({"token_ids": list(range(258))}))
+        args = ["probe", "--url", f"http://127.0.0.1:{srv.server_port}/", "--output", f"{tmp}/out.json"]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with patch.object(sys, "argv", args + ["--corpus-json-dir", tmp, "--fresh-random", "0",
+                                                    "--k0", "3", "--ext-count", "1"]):
+                runpy.run_path(str(Path(__file__).with_name("tf-score.py")), run_name="__main__")
+            with patch.object(sys, "argv", args + ["--flush-cache", "--long-tokens", "0"]), patch("time.sleep"):
+                assert runpy.run_path(str(Path(__file__).with_name("spec-consistency.py")))["main"]() == 0
+        finally:
+            srv.shutdown()
+    generate = ("POST", "/generate", "Bearer test-probe")
+    flush = ("POST", "/flush_cache", "Bearer test-probe")
+    assert calls == [flush, generate, flush, generate, generate] + [
+        ("GET", "/flush_cache", "Bearer test-probe"), generate, generate] * 3, calls
 
 
 def test_decode_tps_uses_usage_and_excludes_ttft():
@@ -144,6 +175,7 @@ def test_decode_tps_uses_usage_and_excludes_ttft():
 
 if __name__ == "__main__":
     for fn in (test_stream_parsing_and_request_shape, test_api_key_file_sets_bearer_on_every_request,
+               test_teacher_forcing_authenticates_generate_and_both_cache_methods,
                test_decode_tps_uses_usage_and_excludes_ttft, test_decode_gaps_exclude_ttft_and_usage,
                test_tp3_first_packet_is_neither_first_read_nor_first_text):
         fn()
