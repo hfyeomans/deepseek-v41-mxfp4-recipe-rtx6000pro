@@ -22,7 +22,7 @@ Status vocabulary (same as TASKS.md): `done`, `ready`, `quiet-host`, `gpu-window
 
 **Phase 8 complete.** [Two authenticated round trips](../evidence/e71/README.md#switching-recipes) restored the original TP2 settings. [Stop and restart](../docs/CONFIG.md#switch-between-two-and-three-gpus) with the same client. TP2 remains the default and needs no Hyperflare installation. Native TP3 requires its own signed export. The [separate SGLang worker](../evidence/e62/README.md) failed output parity. [T8.3 / E74](EXPERIMENTS.md#conditional-vllm-fallback) stays deferred.
 
-**Phase 9 starts with [adaptive MTP-5 admission](EXPERIMENTS.md#draft-selection-on-three-gpus).** Compare the predictor on and off within a separate signed export, then measure the cost of installing it against the target-only recipe. The [earlier coding result](../evidence/e70/README.md#adaptive-finished-more-programs-but-delayed-their-first-tokens) improved correct work/hour but added 215–222 ms to the first token.
+**Phase 9: [adaptive TP3](../docs/CONFIG.md#choose-a-tp3-build) is optional.** With the same predictor loaded, drafting raised correct programs/hour 34–42% but added 93–204 ms to median first text. The standard TP3 build retains true greedy decoding. Test [packed prefill and chunk limits](EXPERIMENTS.md#e69-chunk-size-and-e64-follow-up) independently of drafting.
 
 | Phase | Deliverable and exit decision |
 |---|---|
@@ -47,7 +47,7 @@ October reference only: [1017](../evidence/t1017/README.md), driver 615.71.09, T
 | 7 · T7.7 | E72a–f complete: load, prime and publish readiness | Freeze native serial loading with immediate handle release. Keep the buffered reader available via `SERIAL_SHARD_LOAD=0`. |
 | 7–8 · E68a / E69a | Hyperflare sampling | Prove real sampling and explicit rejection of unsupported settings on each export. Missing modes block promotion, not independent tests. |
 | 8 · E69–71 | Resident experts, fixed vs adaptive MTP-5, Engram placement and startup | Keep all 384 routed experts per layer on GPU, one Engram table in RAM, 16 verification workers and drafts off. E62 failed output parity. |
-| 9 · E64 | [Adaptive MTP-5 for sustained work](EXPERIMENTS.md#draft-selection-on-three-gpus) | Check the sampling contract, scores, pacing and 262K × 4 before exposing an option. Trace new arrivals before changing verification width. |
+| 9 · E64 | [Adaptive MTP-5 for sustained work](../evidence/e64/README.md#keep-balanced-scheduling-for-the-throughput-option) | `TP3_MTP=adaptive` fits 262K × 4. Keep balanced scheduling. Interactive still missed the TTFT target and introduced pauses. |
 | 9 · E64 | [Does TP2 need a different CPU/GPU split?](EXPERIMENTS.md#when-to-revisit-tp2-architecture) | Separate expert wait from engine, compute and cache effects, then reproduce the bottleneck on TP2 alone. |
 | 9 · E64 | [Single-chunk interruptions](../evidence/e61/README.md#e61f-independent-coding-agents-at-262k--4) | All 356 long pauses overlapped a peer waiting to start. Compare matched arrivals with no arrival before changing scheduling. E60g cannot trigger here. |
 | 9 · E64 / E66 | Transfer wins, alternative engines or drafter | Reprice graph sizes on real traffic and test balancing completion times. Replace the built-in predictor only if proposal cost or poor acceptance justifies it. |

@@ -612,12 +612,16 @@ def resolve_tp3(env: dict[str, str]) -> dict[str, str]:
     """The signed graph fixes the fit. Share the endpoint knobs, not SGLang's profile."""
     shared = ("CONTAINER_NAME", "SERVED_MODEL_NAME", "BIND_ADDRESS", "API_KEY_FILE", "PORT",
               "BIOS_SLOT", "MANIFEST_DIR", "DRY_RUN")
+    allowed = (*shared, "TP_GPU_IDS", "TP3_DIR", "TP3_MTP")
     invalid = sorted(k for k in env if (k in BY_NAME or k.startswith((*OWNED_PREFIXES, "TP3_")))
-                     and k not in (*shared, "TP_GPU_IDS", "TP3_DIR"))
+                     and k not in allowed)
     if invalid:
         raise ConfigError(f"tp3 does not accept {', '.join(invalid)}. Unset TP2 overrides before switching.")
     if env.get("TP_GPU_IDS", "0,1,2") != "0,1,2":
         raise ConfigError("tp3 requires TP_GPU_IDS=0,1,2")
+    mtp = env.get("TP3_MTP", "off")
+    if mtp not in ("off", "adaptive"):
+        raise ConfigError("TP3_MTP must be off (greedy supported) or adaptive (sampling only)")
     r = {}
     for name in shared:
         knob = BY_NAME[name]
@@ -631,13 +635,14 @@ def resolve_tp3(env: dict[str, str]) -> dict[str, str]:
         raise ConfigError("PORT must be in 1..65535")
     if not r["SERVED_MODEL_NAME"].strip() or not r["CONTAINER_NAME"].strip():
         raise ConfigError("tp3 requires SERVED_MODEL_NAME and CONTAINER_NAME")
-    root = Path(env.get("TP3_DIR", Path(env.get("HOME", "~")) / ".cache/dsv41-recipe/tp3"))
+    directory = "tp3-adaptive" if mtp == "adaptive" else "tp3"
+    root = Path(env.get("TP3_DIR", Path(env.get("HOME", "~")) / ".cache/dsv41-recipe" / directory))
     if not root.is_absolute():
         raise ConfigError("TP3_DIR must be absolute")
-    r.update(TP3_DIR=str(root), TP_GPU_IDS="0,1,2", PROFILE="tp3", SNAPSHOT=BY_NAME["SNAPSHOT"].default,
+    r.update(TP3_DIR=str(root), TP3_MTP=mtp, TP_GPU_IDS="0,1,2", PROFILE="tp3", SNAPSHOT=BY_NAME["SNAPSHOT"].default,
              CONTEXT_LENGTH="1048576", MAX_RUNNING_REQUESTS="4", MAX_TOTAL_TOKENS="1114112",
              CHUNKED_PREFILL_SIZE="3840", ENGRAM_STORAGE="hybrid", ENGRAM_CACHE_SIZE="112G",
-             PROFILE_OVERRIDES=" ".join(k for k in shared if k in env and k not in NOT_OVERRIDES))
+             PROFILE_OVERRIDES=" ".join(k for k in allowed if k in env and k not in NOT_OVERRIDES))
     return r
 
 
@@ -878,9 +883,10 @@ def guards(r: dict[str, str]) -> None:
 def resolved_line(r: dict[str, str]) -> str:
     """The one line a launch log carries so every knob that decides the result is named."""
     if "TP3_DIR" in r:
+        drafts = "adaptive-5 temperature=0.2..1" if r["TP3_MTP"] == "adaptive" else "off"
         return (f"resolved: engine=hyperflare snapshot={r['SNAPSHOT']} tp_gpu_ids={r['TP_GPU_IDS']} "
                 f"context={r['CONTEXT_LENGTH']} slots={r['MAX_RUNNING_REQUESTS']} shared_kv={r['MAX_TOTAL_TOKENS']} "
-                f"chunk={r['CHUNKED_PREFILL_SIZE']} engram={r['ENGRAM_STORAGE']}:{r['ENGRAM_CACHE_SIZE']} drafts=off "
+                f"chunk={r['CHUNKED_PREFILL_SIZE']} engram={r['ENGRAM_STORAGE']}:{r['ENGRAM_CACHE_SIZE']} drafts={drafts} "
                 f"endpoint=http://{r['BIND_ADDRESS']}:{r['PORT']} model={r['SERVED_MODEL_NAME']}")
     mtt = r["MAX_TOTAL_TOKENS"] or "fraction-sized"
     cap = r["CUDA_GRAPH_BS"] or f"derived<={r['CUDA_GRAPH_MAX_BS']}"
@@ -926,6 +932,8 @@ def shared_blob_mounts(repo: Path, snapshot: str) -> list[str]:
 
 
 def shell_fragment(env: dict[str, str]) -> str:
+    if "TP3_MTP" in env:
+        raise ConfigError("TP3_MTP requires the tp3 recipe. Use PROFILE=adaptive for TP2.")
     r = resolve(env)
     guards(r)
     package = Path(r["OVERLAY_DIR"]) / "python/sglang"
@@ -1033,7 +1041,7 @@ def main(argv: list[str]) -> int:
             r = resolve(env, recipe="tp3")
             check_api_key(r)
             try:
-                bundle = tp3.installation(Path(r["TP3_DIR"]), preview="--print" in argv or r["DRY_RUN"] == "1")
+                bundle = tp3.installation(Path(r["TP3_DIR"]), mtp=r["TP3_MTP"], preview="--print" in argv or r["DRY_RUN"] == "1")
             except (OSError, ValueError) as exc:
                 raise ConfigError(f"tp3 installation: {exc}") from None
             r["IMAGE"] = bundle["image"]

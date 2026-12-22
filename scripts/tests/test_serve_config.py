@@ -206,6 +206,25 @@ def test_explicit_recipe_preview() -> None:
         assert list(Path(tmp).iterdir()) == [key], "preview must not install or start anything"
 
 
+def test_tp3_adaptive_uses_a_separate_export_and_explicit_draft_flags() -> None:
+    with tempfile.TemporaryDirectory() as home:
+        preview = launcher(["tp3", "--print"], HOME=home, TP3_MTP="adaptive")
+        assert preview.returncode == 0, preview.stderr
+        line, command = preview.stdout.splitlines()
+        args = shlex.split(command)
+        assert "drafts=adaptive" in line and "temperature=0.2..1" in line
+        assert f"{home}/.cache/dsv41-recipe/tp3-adaptive/model:/model:ro" in args
+        assert args[args.index("--mtp-draft-tokens") + 1] == "5"
+        assert "--mtp-adaptive-verification" in args and "--scheduler-policy" not in args
+        default = launcher(["tp3", "--print"], HOME=home)
+        assert default.stdout == launcher(["tp3", "--print"], HOME=home, TP3_MTP="off").stdout
+        assert "drafts=off" in default.stdout and "--mtp" not in default.stdout
+        for recipe, mode in [("tp3", "on"), ("tp3", ""), ("tp2", "adaptive")]:
+            bad = launcher([recipe, "--print"], HOME=home, TP3_MTP=mode)
+            assert bad.returncode == 2 and "TP3_MTP" in bad.stderr, bad
+        assert not list(Path(home).iterdir())
+
+
 def test_tp3_does_not_fall_back_or_accept_tp2_settings() -> None:
     for choice in (["tp4"], ["tp3", "tp2"], ["tp3", "tp3"]):
         assert launcher([*choice, "--print"]).returncode == 2
@@ -263,6 +282,39 @@ def test_tp3_install_requires_the_signed_resident_target_and_unchanged_files() -
             assert fail.returncode and path in fail.stderr, fail
             file.unlink()
             file.with_suffix(".old").rename(file)
+
+        adaptive = sc.resolve({"HOME": tmp, "TP3_MTP": "adaptive"}, recipe="tp3")
+        other = Path(adaptive["TP3_DIR"])
+        predictor = json.loads(json.dumps(meta))
+        predictor["speculation"] = {"widths": [1, 2, 3, 4, 5, 6], "fixed_width": None}
+        predictor["sampling_defaults"]["ranges"]["temperature"]["min"] = 0.20000000298023224
+        predictor["preparation"]["parameters"] = [
+            {"key": "speculation.method", "value": "dspark"}, {"key": "speculation.draft_tokens", "value": 5},
+            {"key": "speculation.adaptive", "value": True}, {"key": "speculation.mtp_only", "value": False}]
+        tp3.validate(predictor, adaptive)
+        above = {"ranges": {"temperature": {"min": 0.20000001788139343, "max": 1}}}
+        for bad, selection in [(predictor, cfg), (meta, adaptive),
+                               ({**predictor, "sampling_defaults": above}, adaptive),
+                               ({**predictor, "sampling_defaults": meta["sampling_defaults"]}, adaptive),
+                               ({**predictor, "preparation": meta["preparation"]}, adaptive),
+                               ({**predictor, "speculation": {"widths": [6], "fixed_width": 6}}, adaptive)]:
+            try:
+                tp3.validate(bad, selection)
+            except ValueError:
+                continue
+            raise AssertionError("accepted incompatible TP3 core")
+        tp3.stage(other, src, root / "flare", root / "approved.toml", root / "seccomp.json", "sha256:" + "c" * 64, predictor)
+        for folder, mode in [(target, "adaptive"), (other, "off")]:
+            bad = launcher(["tp3", "--print"], HOME=tmp, TP3_DIR=str(folder), TP3_MTP=mode)
+            assert bad.returncode == 2 and "TP3_MTP" in bad.stderr, bad
+        preview = launcher(["tp3", "--print"], HOME=tmp, TP3_MTP="adaptive")
+        assert "sha256:" + "c" * 64 in preview.stdout, preview.stderr
+
+        for cmd, body in {"docker": "exit 1", "nvidia-smi": "echo '0, 0, 97309\n1, 500, 96809\n2, 0, 97309'"}.items():
+            (root / cmd).write_text("#!/bin/sh\n" + body + "\n")
+            (root / cmd).chmod(0o755)
+        low = launcher(["tp3"], HOME=tmp, TP3_MTP="adaptive", PATH=f"{tmp}:{os.environ['PATH']}")
+        assert low.returncode and "GPU1" in low.stdout and "96809" in low.stdout, low
 
 
 def test_hub_shared_blobs_are_visible_only_for_selected_snapshot() -> None:

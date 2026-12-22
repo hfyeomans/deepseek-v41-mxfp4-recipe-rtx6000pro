@@ -17,7 +17,8 @@ from http.client import HTTPConnection
 from pathlib import Path
 from statistics import median
 from time import perf_counter_ns, time_ns
-from urllib.request import Request, urlopen
+
+from openai_client import auth_headers
 
 PORT = 18690
 MODEL = 'dsv41-flash-hybrid'
@@ -38,13 +39,14 @@ def wave(prompts, limit, seed, label, repeat):
         conn = HTTPConnection('127.0.0.1', PORT, timeout=180)
         first = event = finish = usage = None
         updates = 0
+        headers = {'Content-Type': 'application/json', **auth_headers()}
         barrier.wait(timeout=10)
         start = perf_counter_ns()
         wall = time_ns()
         try:
             conn.connect()
             conn.sock.setsockopt(socket.SOL_SOCKET, SO_TIMESTAMPNS_NEW, 1)
-            conn.request('POST', '/v1/chat/completions', data, {'Content-Type': 'application/json'})
+            conn.request('POST', '/v1/chat/completions', data, headers)
             # Only this connection's first payload byte. Leave the HTTP status line intact.
             byte, ancillary, flags, _ = conn.sock.recvmsg(1, socket.CMSG_SPACE(16), socket.MSG_PEEK)
             read = perf_counter_ns()
@@ -98,9 +100,14 @@ def boundary(i):
     text = make(266000, random.Random(6910+i))
     body = dict(model=MODEL, messages=[dict(role='user', content=text)],
                 chat_template_kwargs=dict(enable_thinking=False), max_tokens=1024)
-    req = Request(f'http://127.0.0.1:{PORT}/tokenize', json.dumps(body).encode(), {'Content-Type': 'application/json'})
-    with urlopen(req, timeout=60) as resp:
-        missing = 261120 - json.load(resp)['count']
+    conn = HTTPConnection('127.0.0.1', PORT, timeout=60)
+    try:
+        conn.request('POST', '/tokenize', json.dumps(body).encode(), {'Content-Type': 'application/json', **auth_headers()})
+        with conn.getresponse() as resp:
+            assert resp.status == 200, resp.status
+            missing = 261120 - json.load(resp)['count']
+    finally:
+        conn.close()
     assert 0 < missing < 5000
     prefix, question = text.rsplit('\n\n', 1)
     rng = random.Random(6940+i)

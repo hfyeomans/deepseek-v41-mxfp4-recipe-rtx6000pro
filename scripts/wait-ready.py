@@ -162,13 +162,15 @@ def main() -> int:
     if not math.isfinite(args.timeout) or not math.isfinite(args.interval) or args.interval < 0:
         ap.error("--timeout and --interval must be finite and --interval must be nonnegative")
     cfg: dict = {}
-    if args.url is None or args.container is None or not args.keep_shard_cache:
+    require_config = args.recipe == "tp3" or args.strict
+    explicit = args.url is not None and args.container is not None
+    if require_config or not explicit or not args.keep_shard_cache:
         try:
             cfg = serve_config.resolve(dict(os.environ), recipe=args.recipe)
             ep = dict(line.split("=", 1) for line in serve_config.endpoint_lines(cfg))
         except serve_config.ConfigError as exc:
-            if args.strict or args.url is None or args.container is None:
-                hint = "" if args.strict else " (pass --url and --container explicitly)"
+            if require_config or not explicit:
+                hint = "" if require_config else " (pass --url and --container explicitly)"
                 print(f"FAIL config: {exc}{hint}", file=sys.stderr)
                 return 2
             print(f"note: {exc}; the non-Engram shard cache is kept (no model location to drop)")
@@ -211,7 +213,8 @@ def wait(args: argparse.Namespace, cfg: dict, deadline: float) -> int:
                 raise ValueError(f"model {model!r} not listed at {args.url}")
             extra = {"chat_template_kwargs": {"enable_thinking": False}} if args.recipe == "tp3" else None
             r = chat_stream(args.url, model, [{"role": "user", "content": "Reply with the single word READY."}],
-                            max_tokens=8, timeout=min(120, remaining(deadline)), extra=extra)
+                            max_tokens=8, temperature=0.2 if cfg.get("TP3_MTP") == "adaptive" else 0.0,
+                            timeout=min(120, remaining(deadline)), extra=extra)
             if args.recipe == "tp3" and (r.text.strip() != "READY" or r.finish_reason != "stop"):
                 print(f"FAIL expected a complete READY reply, got {r.text!r} ({r.finish_reason})", file=sys.stderr)
                 return 1

@@ -39,7 +39,33 @@ scripts/tp3.py --core "$CORE_DIR/model.safetensors" --flare "$FLARE" \
 
 The installer hard-links the read-only core and companions into `~/.cache/dsv41-recipe/tp3`. If the export lives on another filesystem, set `TP3_DIR` to an unused absolute path **on that filesystem**, both for installation and launch. Never edit a linked export in place. Use another directory for a different build. The receipt records the image ID, core ID and file hashes. A compatible shape and signature do not prove a different build passed [the same tests](../evidence/e71/README.md).
 
-TP3 binds only to `127.0.0.1`. It uses a 218 GiB container limit, hybrid Engram at 112 GiB, 3,840-token chunks and no predictor. The signed target defaults to temperature 1. Request `temperature: 0` for greedy or a supported positive value through 1. Omit sampler overrides such as `top_p: 0.9` or `top_k: 1`: unsupported values return HTTP 400. For non-thinking requests the shared client field is `reasoning_effort: "none"`. Do not assume engine-specific template fields transfer. The TP2 `adaptive` profile does **not** enable TP3 drafting.
+TP3 binds only to `127.0.0.1`. Both builds use a 218 GiB container limit, hybrid Engram at 112 GiB, 3,840-token chunks and temperature 1 unless the client specifies it. Omit sampler overrides such as `top_p: 0.9` or `top_k: 1`: unsupported values return HTTP 400. For non-thinking requests the shared client field is `reasoning_effort: "none"`.
+
+### Choose a TP3 build
+
+| `TP3_MTP` | Temperature | Use it for |
+|---|---|---|
+| `off` (default) | 0–1 | True greedy at zero, interactive work and the [qualified context ladder](../evidence/e71/README.md). No predictor loaded. |
+| `adaptive` (optional) | 0.2–1 | Sustained, sampled generation. [Four coding workers](../evidence/e64/README.md) finished 34–42% more correct programs/hour with drafting enabled, but waited 93–204 ms longer for first text. |
+
+`adaptive` needs the [separate signed DSpark export](../evidence/e64/README.md#rebuild-the-predictor-separately). Install it once alongside the target. The commands below use the default directories. If you override `TP3_DIR`, use a **different** path for each build and supply it again at launch.
+
+```bash
+TP3_MTP=adaptive scripts/tp3.py --core "$PREDICTOR_DIR/model.safetensors" --flare "$FLARE" \
+  --trust-store "$TRUST_STORE" --image "$RUNTIME_IMAGE" \
+  --seccomp "$HYPERFLARE/selene-manager/deploy/seccomp-io-uring.json"
+TP3_MTP=adaptive scripts/serve-hybrid.sh tp3 --print
+
+# Drain any running requests before each switch.
+scripts/stop.sh
+TP3_MTP=adaptive scripts/serve-hybrid.sh tp3 --wait
+
+# Restore the greedy-capable target.
+scripts/stop.sh
+scripts/serve-hybrid.sh tp3 --wait
+```
+
+The adaptive install uses `~/.cache/dsv41-recipe/tp3-adaptive`. The launcher checks for at least 96,955 MiB free **on each card**. Our tightest card had only 265 MiB left while serving four full windows. Readiness probes at 0.2. Clients that send zero (including the greedy benchmarks) must use the target instead. Switching takes a restart. `PROFILE=adaptive` selects a different TP2 configuration.
 
 ## Choose a TP2 profile
 

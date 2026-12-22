@@ -20,9 +20,11 @@ def reply(text, tokens=13, finish="stop"):
 
 
 class WaitReadyTest(unittest.TestCase):
-    def probe(self, *args, models=("other", "configured"), replies=None, cleanup=(46, 0), running=True):
+    def probe(self, *args, models=("other", "configured"), replies=None, cleanup=(46, 0), running=True, mtp="off"):
         cfg = dict(BIND_ADDRESS="0.0.0.0", PORT="8123", SERVED_MODEL_NAME="configured", CONTAINER_NAME="server",
                    HF_MODEL_DIR="unused", SNAPSHOT="rev", CHUNKED_PREFILL_SIZE="4096")
+        if "tp3" in args:
+            cfg["TP3_MTP"] = mtp
         responses = iter(replies if replies is not None else [reply("yes"), reply("DONE", 5109)])
         self.events = []
         self.now = 0
@@ -39,8 +41,9 @@ class WaitReadyTest(unittest.TestCase):
             step("models", url, timeout)
             return {"data": [{"id": model} for model in models]}
 
-        def chat(url, model, messages, *, max_tokens, timeout, extra=None):
+        def chat(url, model, messages, *, max_tokens, timeout, extra=None, temperature=0.):
             self.extra = extra
+            self.temperature = temperature
             step("chat", url, model, max_tokens, timeout, len(messages[0]["content"].split()))
             result = next(responses)
             if isinstance(result, Exception):
@@ -72,8 +75,15 @@ class WaitReadyTest(unittest.TestCase):
     def test_tp3_requires_a_correct_stream_without_tp2_cache_work(self):
         self.assertEqual(self.probe("--recipe", "tp3", "--strict", replies=[reply(" READY\n")]), 0)
         self.assertEqual(self.extra, {"chat_template_kwargs": {"enable_thinking": False}})
+        self.assertEqual(self.temperature, 0)
         self.assertEqual(self.steps, ["models", "chat"])
         self.assertIn("ready:", self.out)
+        self.assertEqual(self.probe("--recipe", "tp3", "--strict", mtp="adaptive", replies=[reply("READY")]), 0)
+        self.assertEqual(self.temperature, 0.2)
+        self.assertEqual(self.steps, ["models", "chat"])
+        self.assertEqual(self.probe("--recipe", "tp3", "--url", "http://override", "--container", "",
+                                    "--keep-shard-cache", mtp="adaptive", replies=[reply("READY")]), 0)
+        self.assertEqual(self.temperature, 0.2)
         for bad in [reply("other"), reply("READY", finish="length"), reply("READY", finish=None)]:
             self.assertNotEqual(self.probe("--recipe", "tp3", "--strict", replies=[bad], running=False), 0)
             self.assertNotIn("ready:", self.out)

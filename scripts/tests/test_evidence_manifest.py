@@ -92,6 +92,13 @@ def test_tp3_manifest_identifies_the_export_not_the_sglang_checkout():
         assert "KT_NUM_GPU_EXPERTS" not in m["config"] and "DRY_RUN" not in m["config"]
         assert m["config"]["MAX_TOTAL_TOKENS"] == "1114112" and "hyperflare" in m["resolved_line"]
         assert home not in json.dumps(m)
+        assert m["config"]["TP3_MTP"] == "off"
+        other = root.with_name("tp3-adaptive")
+        other.mkdir()
+        (other / "install.json").write_text(json.dumps({**pins, "mtp": "adaptive", "core_id": "e" * 64}))
+        draft = em.collect({**env, "TP3_MTP": "adaptive"}, recipe="tp3", collectors=fake_collectors())
+        assert draft["hyperflare"]["core_id"] == "e" * 64 and draft["config"]["TP3_MTP"] == "adaptive"
+        assert "drafts=adaptive" in draft["resolved_line"]
 
 
 def test_hash_round_trip_and_tamper():

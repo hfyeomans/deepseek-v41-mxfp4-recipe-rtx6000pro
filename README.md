@@ -10,7 +10,7 @@ A measured answer to "can two RTX PRO 6000 Blackwell 96 GB serve DeepSeek-V4.1-F
 
 **For solo coding, try `PROFILE=adaptive`.** Adaptive DSpark completed 680 vs 521 correct programs/hour solo in that replay, but lost 8–29% of sustained four-stream throughput. See [which profile to use](docs/CONFIG.md#choose-a-tp2-profile), [how to switch](docs/CONFIG.md#preview-switch-and-verify) and [which settings to change](docs/CONFIG.md#settings-you-can-change).
 
-**With three cards, use `scripts/serve-hybrid.sh tp3 --wait`** after the [one-time Hyperflare install](docs/CONFIG.md#install-a-local-tp3-export-once). All routed experts stay on the GPUs. The target-only build supports true greedy decoding and uses no drafts. [Stop and restart](docs/CONFIG.md#switch-between-two-and-three-gpus) with `tp2` to return to SGLang + KT. Both recipes use the same endpoint and model alias. `PROFILE=adaptive` is a TP2 option only.
+**With three cards, use `scripts/serve-hybrid.sh tp3 --wait`** after the [one-time Hyperflare install](docs/CONFIG.md#install-a-local-tp3-export-once). All routed experts stay on the GPUs. The default TP3 build supports true greedy decoding. For sampled coding queues, [optional `TP3_MTP=adaptive`](docs/CONFIG.md#choose-a-tp3-build) finishes more programs per hour but delays first text. [Switch back to TP2](docs/CONFIG.md#switch-between-two-and-three-gpus) without changing the endpoint or model alias.
 
 | Flash-1214 recipe | Wall tok/s, 1 / 2 / 4 clients | Fresh 16K / 32K input tok/s | First text, 16K / 32K |
 |---|---:|---:|---:|

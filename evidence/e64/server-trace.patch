@@ -1,0 +1,50 @@
+--- a/helios/src/server/runtime.rs
++++ b/helios/src/server/runtime.rs
+@@ -765,6 +765,9 @@
+
+     fn record_generated(&self, at_ns: u64) {
+         let mut timings = self.timings.get();
++        if timings.first_token_ns.is_none() {
++            eprintln!("E64 first {} {} {}", self.arrival_ns, timings.first_step_ns.unwrap_or(0), at_ns);
++        }
+         timings.first_token_ns.get_or_insert(at_ns);
+         timings.last_token_ns = Some(at_ns);
+         self.timings.set(timings);
+@@ -4401,6 +4404,10 @@
+             }
+             if !incoming.readmitted {
+                 self.metrics.admitted.fetch_add(1, Ordering::Relaxed);
++                let tag = incoming.prompt.cache_salt().and_then(|s| s.strip_prefix("probe:"))
++                    .and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
++                eprintln!("E64 admit {} {} {} {} {} {}", tag, incoming.arrival_ns,
++                    super::observation::monotonic_ns(), slot, handle.generation, incoming.prompt.tokens.len());
+             }
+             if !pending_pool_answer {
+                 incoming.clear_pool_lookup();
+@@ -4735,6 +4742,12 @@
+             .progress(prefill, generated.len(), accepted, draft_rounds,
+                 verification_drafts, verification_rounds);
+         self.metrics.replay_completed(completed_at_ns, completion.timing, prefill);
++        let times = completion.timing;
++        eprintln!("E64 end {} {} {:?} {} {} {} {} {} {} {} {} {} {} {} {}", completion.fence.0,
++            completed_at_ns, selection.origin, selection.selected_at_ns, times.wall_ns,
++            times.readiness_wait_ns(), times.gpu_ns[0].unwrap_or(0), times.gpu_ns[1].unwrap_or(0),
++            times.gpu_ns[2].unwrap_or(0), prefill, generated.len(), verification_rounds,
++            draft_rounds, verification_drafts, accepted);
+         if prefill > 0 && self.store.is_some() {
+             self.observe_prefill_rate(&measured_step, prefill, completion.timing);
+         }
+@@ -5950,6 +5963,13 @@
+             return Err("executor refused a reserved scheduler submission".into());
+         }
+         observe_submission(self.metrics, &self.scheduler, step, executor.outstanding())?;
++        let lanes = step.lanes.iter().enumerate().map(|(i, lane)| {
++            format!("{}:{}:{:?}:{}:{}", lane.request.slot, lane.request.generation, step.lane_kind(i),
++                    lane.start_position, lane.tokens)
++        }).collect::<Vec<_>>().join(",");
++        eprintln!("E64 submit {} {} {} {:?} {} {} {} {} {} {}", fence.0, submitted_ns,
++            executor.manifest().graphs[graph].name, step.kind, step.batch_capacity, step.token_capacity,
++            step.packed_token_capacity, step.draft_tokens, executor.outstanding(), lanes);
+         if step.kind.is_text_forward()
+             || matches!(step.kind, GraphKind::Vision | GraphKind::AudioEncode)
+         {

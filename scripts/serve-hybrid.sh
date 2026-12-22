@@ -46,7 +46,7 @@ declare SNAPSHOT SERVED_MODEL_NAME KT_NUM_GPU_EXPERTS KT_EXPERT_MAP KT_CPUINFER 
   MEM_FRACTION_STATIC CHUNKED_PREFILL_SIZE CONTEXT_LENGTH MAX_RUNNING_REQUESTS CUDA_GRAPH_MAX_BS \
   CUDA_GRAPH_BS MAX_TOTAL_TOKENS EXTRA_SERVER_ARGS EXTRA_DOCKER_ENV EXTRA_DOCKER_ARGS DRY_RUN \
   CONTAINER_NAME BIND_ADDRESS API_KEY_FILE PORT HF_MODEL_DIR OVERLAY_DIR KERNEL_CACHE_DIR IMAGE MANIFEST_DIR HOST_THREAD_CPUS \
-  TP_GPU_IDS ENGRAM_PACKED_DIR SERIAL_SHARD_LOAD RESOLVED_LINE CONTAINER_ENV DIAG_ENV TP3_DIR ENGRAM_STORAGE ENGRAM_CACHE_SIZE
+  TP_GPU_IDS ENGRAM_PACKED_DIR SERIAL_SHARD_LOAD RESOLVED_LINE CONTAINER_ENV DIAG_ENV TP3_DIR TP3_MTP ENGRAM_STORAGE ENGRAM_CACHE_SIZE
 declare -a SHARED_BLOBS
 eval "$cfg"
 
@@ -190,6 +190,8 @@ docker_cmd=(
 if [[ $recipe == tp3 ]]; then
   auth=()
   if [[ -n "$API_KEY_FILE" ]]; then auth=(--api-key-file /run/secrets/api-key); fi
+  mtp=()
+  if [[ $TP3_MTP == adaptive ]]; then mtp=(--mtp-draft-tokens 5 --mtp-adaptive-verification); fi
   docker_cmd=(
     docker run -d --init --name "$CONTAINER_NAME" --pull never --network host
     --gpus "\"device=${TP_GPU_IDS}\"" --user "$(id -u):$(id -g)" --cap-drop ALL
@@ -202,7 +204,7 @@ if [[ $recipe == tp3 ]]; then
     --host "$BIND_ADDRESS" --port "$PORT" --no-advertise "${auth[@]}" --gpus "$TP_GPU_IDS" --bypass-performance-check
     --served-model-name "$SERVED_MODEL_NAME" --max-concurrency "$MAX_RUNNING_REQUESTS"
     --kv-cache-limit "$MAX_TOTAL_TOKENS" --kv-cache-extend off --embedding-table-storage "$ENGRAM_STORAGE"
-    --embedding-table-cache-size "$ENGRAM_CACHE_SIZE" /model/model.safetensors
+    --embedding-table-cache-size "$ENGRAM_CACHE_SIZE" "${mtp[@]}" /model/model.safetensors
   )
 else
   tp2_command
@@ -239,13 +241,17 @@ case "$state" in
     docker rm -f "$CONTAINER_NAME" >/dev/null || docker rm -f "$CONTAINER_NAME" >/dev/null ;;
 esac
 # nvidia-smi can return success with a missing card.
-cards="$(nvidia-smi -i "$TP_GPU_IDS" --query-gpu=index,memory.used --format=csv,noheader,nounits)"
+cards="$(nvidia-smi -i "$TP_GPU_IDS" --query-gpu=index,memory.used,memory.free --format=csv,noheader,nounits)"
 if [[ $(cut -d, -f1 <<<"$cards" | paste -sd, -) != "$TP_GPU_IDS" ]]; then
   echo "FAIL cannot find all GPUs in TP_GPU_IDS=$TP_GPU_IDS" >&2; exit 1
 fi
 busy="$(awk -F', *' '$2 > 1024 { printf "GPU%s=%sMiB ", $1, $2 }' <<<"$cards")"
 if [[ -n "$busy" ]]; then
   echo "FAIL GPU memory in use: ${busy}(another serve up? scripts/stop.sh, then nvidia-smi)"; exit 1
+fi
+if [[ $recipe == tp3 && $TP3_MTP == adaptive ]]; then
+  # Measured free-memory drop on all three cards: evidence/e64/README.md.
+  awk -F', *' '$3+0 < 96955 { print "FAIL adaptive MTP-5 needs 96955 MiB free; GPU" $1 " has " $3 " MiB"; exit 1 }' <<<"$cards"
 fi
 # Port preflight: ss when present, else a bind probe (R22: a missing ss used to skip the check).
 if command -v ss >/dev/null 2>&1; then
@@ -276,7 +282,7 @@ if (( wait_ready )); then
   API_KEY='' API_KEY_FILE="$API_KEY_FILE" python3 "$scripts/wait-ready.py" --recipe "$recipe" --strict --container "$cid" --interval 1
   [[ $(docker inspect -f '{{.State.Running}}' "$cid") == true ]] || { echo "FAIL $CONTAINER_NAME exited during startup" >&2; exit 1; }
 elif [[ $recipe == tp3 ]]; then
-  echo "then: scripts/wait-ready.py --recipe tp3 --strict --container $cid"
+  echo "then: TP3_MTP=$TP3_MTP scripts/wait-ready.py --recipe tp3 --strict --container $cid"
 else
   probe_host="$BIND_ADDRESS"; [[ "$probe_host" == "0.0.0.0" || "$probe_host" == "::" ]] && probe_host=127.0.0.1
   echo "then: scripts/wait-ready.py --url http://${probe_host}:${PORT} --container ${CONTAINER_NAME} && scripts/verify.py --url http://${probe_host}:${PORT} --model ${SERVED_MODEL_NAME}"

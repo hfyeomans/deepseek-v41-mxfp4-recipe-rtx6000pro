@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 from pathlib import Path
@@ -20,10 +21,19 @@ def validate(meta: dict, cfg: dict) -> None:
         raise ValueError("expected a signed Flash-1214 TP3 core at the recipe revision")
     if (model["max_active"] != int(cfg["MAX_RUNNING_REQUESTS"])
             or model["prefill_chunk_size"] != int(cfg["CHUNKED_PREFILL_SIZE"])
-            or model["max_sequence_tokens"] != int(cfg["CONTEXT_LENGTH"])
-            or meta["speculation"]["widths"] != []
-            or meta["sampling_defaults"]["ranges"]["temperature"] != {"min": 0, "max": 1}):
-        raise ValueError("expected the E71 target-only graph, four slots and greedy support")
+            or model["max_sequence_tokens"] != int(cfg["CONTEXT_LENGTH"])):
+        raise ValueError("expected four slots, 3840-token prefill and 1048576-token context")
+    temp = meta["sampling_defaults"]["ranges"]["temperature"]
+    spec = meta["speculation"]
+    if cfg["TP3_MTP"] == "adaptive":
+        params = {p["key"]: p["value"] for p in meta["preparation"].get("parameters", [])}
+        if (spec["widths"] != [1, 2, 3, 4, 5, 6] or spec["fixed_width"] is not None
+                or params.get("speculation.method") != "dspark" or params.get("speculation.draft_tokens") != 5
+                or params.get("speculation.adaptive") is not True or params.get("speculation.mtp_only") is not False
+                or not temp or struct.pack("f", temp["min"]) != struct.pack("f", 0.2) or temp["max"] != 1):
+            raise ValueError("TP3_MTP=adaptive requires the DSpark MTP-5 export with temperatures 0.2..1")
+    elif spec["widths"] != [] or temp != {"min": 0, "max": 1}:
+        raise ValueError("TP3_MTP=off requires the E71 target-only graph with greedy support")
     if ([r["rank"] for r in meta["ranks"]] != [0, 1, 2]
             or any(r["architecture"] != [12, 0] or r["device_pools"] or r["external_extents"]
                    or r["async_transfers"] for r in meta["ranks"])):
@@ -54,18 +64,21 @@ def stage(root: Path, core: Path, flare: Path, trust: Path, seccomp: Path, image
             link.parent.mkdir(parents=True, exist_ok=True)
             os.link(source, link)
         pins = {name: hashlib.sha256((dest / name).read_bytes()).hexdigest() for name in PINS}
-        receipt = dict(image=image, core_id=meta["core"]["core_id"], sha256=pins, companions=files)
+        receipt = dict(image=image, core_id=meta["core"]["core_id"], sha256=pins, companions=files,
+                       mtp="adaptive" if meta["speculation"]["widths"] else "off")
         (dest / "install.json").write_text(json.dumps(receipt, indent=2) + "\n")
         dest.rename(root)
 
 
-def installation(root: Path, *, preview: bool = False) -> dict:
+def installation(root: Path, *, mtp: str = "off", preview: bool = False) -> dict:
     path = root / "install.json"
     if not path.is_file():
         if preview:
             return {"image": "<TP3 image not installed>"}
         raise ValueError(f"missing {path}; install the signed export with scripts/tp3.py first")
     record = json.loads(path.read_text())
+    if record.get("mtp", "off") != mtp:
+        raise ValueError(f"{root} does not match TP3_MTP={mtp}. Select the matching TP3_DIR.")
     if not re.fullmatch(r"sha256:[a-f0-9]{64}", record["image"]):
         raise ValueError("expected an immutable local Docker image ID")
     if not preview:
@@ -100,6 +113,6 @@ if __name__ == "__main__":
                                                        "--trust-store", args.trust_store, args.core]))
         validate(metadata, config)
         stage(target, args.core, args.flare, args.trust_store, args.seccomp, image_id, metadata)
-        print(f"Installed {installation(target)['core_id']} at {target}")
+        print(f"Installed {installation(target, mtp=config['TP3_MTP'])['core_id']} at {target}")
     except (serve_config.ConfigError, ValueError, KeyError, OSError, subprocess.CalledProcessError) as exc:
         parser.error(str(exc))

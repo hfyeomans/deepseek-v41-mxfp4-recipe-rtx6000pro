@@ -223,7 +223,7 @@ def collect(env: dict[str, str], *, container: str | None = None, collectors: di
     selected = resolved["TP_GPU_IDS"].split(",")
     if recipe == "tp3":
         import tp3
-        bundle = tp3.installation(Path(resolved["TP3_DIR"]), preview=True)
+        bundle = tp3.installation(Path(resolved["TP3_DIR"]), mtp=resolved["TP3_MTP"], preview=True)
         resolved["IMAGE"] = bundle["image"]
         config = {k: v for k, v in resolved.items() if k != "DRY_RUN"}
     else:

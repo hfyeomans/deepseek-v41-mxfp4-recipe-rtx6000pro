@@ -26,6 +26,20 @@ The [target-only TP3 build](../evidence/e71/README.md) uses hybrid Engram, four 
 
 [TP3 at zero temperature](../evidence/e71/README.md#repeat-the-same-work-before-comparing-different-histories) passed 160/164 HumanEval, 151/164 strict HumanEval+ and 1,277/1,319 GSM8K twice. A cached conversation can take a different arithmetic path than a fresh prompt. The quality checks distinguish that from changing a verdict when replaying the same work.
 
+### Adaptive TP3 trades first text for completed programs
+
+[E64](../evidence/e64/README.md) ran each mode twice at temperature 1 in opposite orders. Compare the last two columns to isolate drafting. The [launcher](CONFIG.md#choose-a-tp3-build) selects either the target or adaptive, never the disabled predictor control.
+
+| Same inputs, launch 1 / 2 | Target only | Predictor loaded, off | Adaptive MTP-5 |
+|---|---:|---:|---:|
+| Solo wall tok/s | 153.52 / 153.49 | 153.49 / 153.54 | 217.70 / 218.25 |
+| Four equal-length streams, wall tok/s | 375.30 / 375.71 | 375.72 / 376.08 | 375.05 / 383.66 |
+| Four coding workers, correct programs/hour | 6,426 / 6,655 | 6,414 / 6,617 | 8,596 / 9,376 |
+| Median coding TTFT, ms | 115 / 115 | 115 / 115 | 319 / 208 |
+| HumanEval / strict HumanEval+, each out of 328 | 317 / 302 | 316 / 301 | 320 / 303 |
+
+The predictor accepts temperatures 0.2–1. It verified about 2.5 drafts per request round solo, but only 0.06–0.07 with four fixed streams. In the coding queue, clients replaced completed programs immediately. The model accepted about 90% of proposals there. The [paired grades](../evidence/e64/strict.jsonl) show no clear accuracy gain.
+
 ### Earlier TP3 builds and ablations
 
 **[E69, December 20: two Hyperflare starts without drafts](../evidence/e69/README.md#tp3-baseline-without-drafts).** All 15,360 routed experts occupied GPU memory. Engram used NVMe and a shared 32 GiB RAM cache. Each run served four simultaneous 262,144-token requests with host KV disabled. This required [extra GPU cache space for snapshots](../evidence/e69/README.md#four-full-contexts-need-more-than-four-windows-of-cache).
