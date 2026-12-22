@@ -2,6 +2,13 @@
 
 The original [checkpoint budget](scripts/checkpoint-budget.py) uses safetensors shard headers from September 20. [E51](evidence/e51/README.md) verified the December 1214 snapshot and compared its tensor layouts to 1017. The byte totals below exclude file headers.
 
+The [TP2 build](config/Dockerfile.dsv41-kt) verifies the [PyPI release](https://pypi.org/project/kt-kernel/0.7.0.post4/#files) before pruning it. Pruning reproduced the archive hash recorded by pip in the qualified `314749b5` image. The final image replaces only the AVX512 BF16 extension with the source build described below.
+
+| Build input | SHA-256 |
+|---|---|
+| `kt_kernel-0.7.0.post4-cp312-cp312-manylinux_2_35_x86_64.whl` | `b2788b96588e0e051d68f69e54a878559a66e0d19fc0d98e336c8e8b4dd372c3` |
+| After `config/prune_wheel.py` | `cf00d14d2d1367f2782fb8bc816ddca29e9e57648d91889aea85da1d7e7a02b8` |
+
 | Layer | Immutable identity | Bytes |
 |---|---|---:|
 | Target model ([E52](evidence/e52/README.md), `scripts/serve_config.py` and `scripts/load-env.sh`) | `deepseek-ai/DeepSeek-V4.1-Flash-1214@8108c1f477ea07125394e8be834696f6f9b13cfe` | 510,286,023,000 (475.24 GiB, 48 shards, 96,085 tensors) |

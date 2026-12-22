@@ -132,7 +132,7 @@ if [[ -n "$DSPARK_SPS_TABLE" ]]; then
 fi
 
 docker_cmd=(
-  docker run -d --init --name "$CONTAINER_NAME"
+  docker run -d --init --name "$CONTAINER_NAME" --pull never
   --gpus "\"device=${TP_GPU_IDS}\""
   --ipc=host --shm-size 32g
   --ulimit memlock=-1 --ulimit stack=67108864

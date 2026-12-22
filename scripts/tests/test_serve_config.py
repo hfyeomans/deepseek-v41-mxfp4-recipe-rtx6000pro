@@ -199,13 +199,17 @@ def test_explicit_recipe_preview() -> None:
             args = shlex.split(command)
             assert args[args.index("--gpus") + 1] == f'"device={ids}"'
             assert f"{key}:/run/secrets/api-key:ro" in args
+            assert "--pull" in args and args[args.index("--pull") + 1] == "never"
             if recipe == "tp2":
                 assert command == old.stdout.splitlines()[1] and "context=262144" in summary
             else:
                 assert "context=1048576" in summary and "sglang" not in command
                 assert "--offline" in args and "--verify-weights" in args and "--no-advertise" in args
-                assert "--dangerously-approve-key" not in args and "--pull" in args
-                for flag, value in {"--pull": "never", "--port": "8721", "--host": "127.0.0.1",
+                assert not {"--dangerously-approve-key", "--privileged", "--ipc=host", "--ipc"} & set(args)
+                security = {args[i + 1] for i, arg in enumerate(args) if arg == "--security-opt"}
+                assert security == {"no-new-privileges", f"seccomp={tmp}/.cache/dsv41-recipe/tp3/seccomp.json"}
+                for flag, value in {"--user": f"{os.getuid()}:{os.getgid()}", "--cap-drop": "ALL",
+                                    "--port": "8721", "--host": "127.0.0.1",
                                     "--api-key-file": "/run/secrets/api-key", "--served-model-name": "local",
                                     "--max-concurrency": "4", "--kv-cache-limit": "1114112", "--kv-cache-extend": "off",
                                     "--embedding-table-storage": "hybrid", "--embedding-table-cache-size": "112G"}.items():

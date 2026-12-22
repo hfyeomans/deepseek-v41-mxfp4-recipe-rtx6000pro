@@ -71,6 +71,10 @@ for name in required:
 lic = root / 'THIRD_PARTY_LICENSES/DeepSeek-V4.1-Flash-MIT.txt'
 if hashlib.sha256(lic.read_bytes()).hexdigest() != 'f2c6c602815669d292889e5be8c802f2ed950653b77999b1584e8e6aed25d040':
     raise SystemExit('DeepSeek MIT license hash mismatch')
+build = (root / 'config/Dockerfile.dsv41-kt').read_text()
+pin = re.search(r'--hash=sha256:([0-9a-f]{64})\b', build)
+if not pin or '--require-hashes' not in build or pin[1] not in (root / 'PROVENANCE.md').read_text():
+    raise SystemExit('Pin the kt-kernel wheel in the TP2 build and PROVENANCE.md')
 git_tree = (root / '.git').exists()
 if git_tree:
     staged = subprocess.check_output(['git', '-C', str(root), 'ls-files', '--stage', 'scripts'], text=True)

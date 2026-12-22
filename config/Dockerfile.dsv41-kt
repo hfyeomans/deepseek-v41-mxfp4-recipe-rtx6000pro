@@ -27,10 +27,11 @@ FROM ${BASE}
 ARG KT_KERNEL_VERSION=0.7.0.post4
 # Keep SGLang's Torch and CUDA 13 packages. The full wheel overwrites them with CUDA 12 builds.
 COPY prune_wheel.py /opt/recipe/prune_wheel.py
-RUN pip download --no-cache-dir --no-deps -d /tmp/ktw "kt-kernel==${KT_KERNEL_VERSION}" \
+RUN echo "kt-kernel==${KT_KERNEL_VERSION} --hash=sha256:b2788b96588e0e051d68f69e54a878559a66e0d19fc0d98e336c8e8b4dd372c3" > /tmp/ktw.txt \
+ && pip download --require-hashes --only-binary=:all: --no-cache-dir --no-deps -d /tmp/ktw -r /tmp/ktw.txt \
  && python3 /opt/recipe/prune_wheel.py /tmp/ktw/kt_kernel-*.whl /tmp/ktw/pruned kt_kernel \
  && pip install --no-cache-dir --no-deps /tmp/ktw/pruned/kt_kernel-*.whl \
- && rm -rf /tmp/ktw
+ && rm -rf /tmp/ktw /tmp/ktw.txt
 
 # CUDA graphs outlive temporary buffers. See scripts/tests/run-kt-buffer-tests.sh.
 COPY kt-kernel-patches /opt/recipe/kt-kernel-patches
