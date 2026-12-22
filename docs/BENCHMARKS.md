@@ -2,7 +2,7 @@
 
 [TP2 default](#flash-1214-on-two-gpus) · [TP2 contexts](#qualified-contexts) · [TP3 comparison](#flash-1214-on-three-gpus) · [Method](#standard-method-unless-noted) · [December trials](#december-trials) · [Earlier measurements](#earlier-measurements)
 
-These results apply to this host. Both Flash-1214 recipes use RTX PRO 6000 Blackwell Max-Q cards at **300 W each**. Earlier runs used caps from 250 to 325 W. Other hosts and 600 W cards are references only.
+[Clean-install checks](../evidence/e67/README.md) supplement these frozen measurements. Both Flash-1214 recipes use RTX PRO 6000 Blackwell Max-Q cards at **300 W each**. Earlier runs used caps from 250 to 325 W. Other hosts and 600 W cards are references only.
 
 **C1, C2 and C4** mean one, two and four concurrent clients. **Wall tok/s** counts all output tokens over the whole batch, including queues and time to first token (TTFT). Summed decode rates exclude each client's TTFT. Use wall rates to compare throughput.
 

@@ -274,7 +274,9 @@ Work top to bottom. [Protocols](EXPERIMENTS.md#dual-profile-experiments) define 
 | T10.0a | E67: [simplify both recipes](EXPERIMENTS.md#release-parity) against frozen references. | [Complete](../evidence/e67/README.md). Shared launcher and benchmark logic. Tested 2,430 configurations and 71 offline contracts. |
 | T10.0b | E67: independent security review of both recipes, including the installer, runtime and graders. | [Complete](../evidence/e67/README.md#the-grader-no-longer-mounts-host-files). Fixed the findings. Both installed builds passed the authenticated round trip. |
 | T10.0c | E67: shorten operator docs, starting with the [README](../README.md). | [Complete](../evidence/e67/README.md#the-launcher-kept-its-settings). The example returned `323` on both clean installs. The README shrank 82% and the other guides 57%. |
-| T10.1 | E67: reproduce the reviewed revision from clean installs, [switch](EXPERIMENTS.md#switching-recipes), test in OMP with the owner and rehearse rollback. | [Clean switch passed](../evidence/e67/README.md#switching-preserved-both-recipes). Finish both ladders and recovery. Then test coding, first useful tool call, interrupts and long sessions in OMP. T3.45 history edits and artifact deletion require separate approval. |
+| T10.1 TP2 | E67: [clean switch](EXPERIMENTS.md#switching-recipes), context ladder, recovery and rollback. | [Complete](../evidence/e67/README.md#tp2-reproduced-every-coding-verdict-across-the-rebuild). Four context sizes, both readers, 160/164 HumanEval. Shared throughput still varies during compaction. |
+| T10.1 TP3 | E67: [clean install](../evidence/e67/README.md#switching-preserved-both-recipes), context ladder, recovery and rollback. | Test the target, adaptive predictor and return to the target against E71 and E64. |
+| T10.1 OMP | Test both recipes with the owner. | Check coding, first useful tool call, interrupts and long sessions. T3.45 history edits and artifact deletion require separate approval. |
 
 ## Standing rules
 
