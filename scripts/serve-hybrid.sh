@@ -222,8 +222,10 @@ if command -v ss >/dev/null 2>&1; then
   port_busy=$(ss -ltn "( sport = :${PORT} )" | grep -c LISTEN || true)
 else
   port_busy=$(python3 -c 'import socket, sys
-s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-try: s.bind((sys.argv[1], int(sys.argv[2]))); print(0)
+host = sys.argv[1].strip("[]")
+s = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+try: s.bind((host, int(sys.argv[2]))); print(0)
 except OSError: print(1)' "$BIND_ADDRESS" "$PORT")
 fi
 if [[ "$port_busy" != 0 ]]; then
@@ -245,7 +247,9 @@ if (( wait_ready )); then
 elif [[ $recipe == tp3 ]]; then
   echo "then: TP3_MTP=$TP3_MTP scripts/wait-ready.py --recipe tp3 --strict --container $cid"
 else
-  probe_host="$BIND_ADDRESS"; [[ "$probe_host" == "0.0.0.0" || "$probe_host" == "::" ]] && probe_host=127.0.0.1
+  probe_host="$BIND_ADDRESS"
+  [[ $probe_host == "0.0.0.0" ]] && probe_host=127.0.0.1
+  [[ $probe_host == "[::]" ]] && probe_host='[::1]'
   echo "then: scripts/wait-ready.py --url http://${probe_host}:${PORT} --container ${CONTAINER_NAME} && scripts/verify.py --url http://${probe_host}:${PORT} --model ${SERVED_MODEL_NAME}"
 fi
 trap - EXIT

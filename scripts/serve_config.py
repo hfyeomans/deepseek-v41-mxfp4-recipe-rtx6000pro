@@ -57,7 +57,7 @@ OWNED_PREFIXES = (
 SYSFS_CPU = os.environ.get("DSV41_SYSFS_CPU", "/sys/devices/system/cpu")
 CPULIST_RE = re.compile(r"^\d+(-\d+)?(,\d+(-\d+)?)*$")
 MAX_CONTEXT_LENGTH = 1_048_576
-LOOPBACK_BINDS = ("127.0.0.1", "localhost", "::1")
+LOOPBACK_BINDS = ("127.0.0.1", "[::1]")
 REASONING_EFFORT_TIERS = ("low", "high", "xhigh", "max")
 
 SERVER_ARG = "server-arg"
@@ -630,8 +630,11 @@ def resolve(env: dict[str, str], *, recipe: str = "tp2") -> dict[str, str]:
         else:
             out[k.name] = k.default_value(out)
     out["PROFILE_OVERRIDES"] = " ".join(name for name in out if name in env and name not in NOT_OVERRIDES)
-    if not out["BIND_ADDRESS"]:
+    bind = out["BIND_ADDRESS"]
+    if bind in ("", "localhost"):
         out["BIND_ADDRESS"] = "127.0.0.1"
+    elif ":" in bind and not bind.startswith("["):
+        out["BIND_ADDRESS"] = f"[{bind}]"
     if out["HOST_THREAD_CPUS"] == "auto":
         out["HOST_THREAD_CPUS"] = smt_siblings(int(out["KT_CPUINFER"]))
         out["HOST_THREAD_CPUS_AUTO"] = "1"
@@ -909,9 +912,8 @@ def shell_fragment(r: dict[str, str], env: dict[str, str]) -> str:
 
 
 def endpoint_lines(r: dict[str, str]) -> list[str]:
-    """`URL=... MODEL=... CONTAINER=...` for the clients: the published port on loopback (a 0.0.0.0 bind is
-    reached at 127.0.0.1 from this host), the served model name and the container whose log is scanned."""
-    host = r["BIND_ADDRESS"] if r["BIND_ADDRESS"] not in ("0.0.0.0", "::", "") else "127.0.0.1"
+    bind = r["BIND_ADDRESS"]
+    host = {"0.0.0.0": "127.0.0.1", "[::]": "[::1]"}.get(bind, bind)
     return [f"URL=http://{host}:{r['PORT']}", f"MODEL={r['SERVED_MODEL_NAME']}", f"CONTAINER={r['CONTAINER_NAME']}"]
 
 

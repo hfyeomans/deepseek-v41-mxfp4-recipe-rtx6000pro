@@ -477,6 +477,21 @@ def test_literal_keys_never_reach_launch_output_or_manifests() -> None:
             raise AssertionError("profile key would enter the manifest")
 
 
+def test_tp2_publishes_and_probes_the_same_loopback_address() -> None:
+    for bind, host in [("localhost", "127.0.0.1"), ("::1", "[::1]"), ("[::1]", "[::1]")]:
+        env = dict(BIND_ADDRESS=bind, PORT="8011")
+        p = launcher(["tp2", "--print"], **env)
+        assert p.returncode == 0, p.stderr
+        summary, command = p.stdout.splitlines()
+        args = shlex.split(command)
+        assert args[args.index("-p") + 1] == f"{host}:8011:30000", bind
+        assert f"endpoint=http://{host}:8011 " in summary
+        assert sc.endpoint_lines(sc.resolve(env))[0] == f"URL=http://{host}:8011"
+    assert launcher(["tp2", "--print"], BIND_ADDRESS="::").returncode == 2
+    assert launcher(["tp3", "--print"], BIND_ADDRESS="::1").returncode == 2
+    assert sc.endpoint_lines(sc.resolve({"BIND_ADDRESS": "::"}))[0] == "URL=http://[::1]:8000"
+
+
 def test_endpoint_defaults() -> None:
     assert sc.endpoint_lines(sc.resolve({})) == ["URL=http://127.0.0.1:8000", "MODEL=dsv41-flash-hybrid", "CONTAINER=dsv41-kt"]
     assert sc.endpoint_lines(sc.resolve({"BIND_ADDRESS": "0.0.0.0", "PORT": "8011", "CONTAINER_NAME": "x"}))[0::2] == \
