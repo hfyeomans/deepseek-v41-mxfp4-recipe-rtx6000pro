@@ -7,8 +7,8 @@
 # MANIFEST_DIR default to its home) and is in the docker group.
 #   sudo systemctl daemon-reload && sudo systemctl enable --now dsv41-flash
 #
-# Knobs: the hybrid reads the environment and config/profiles/<PROFILE>.env only (never the repo
-# .env, which belongs to the legacy serve.sh chain). Set a qualified rung with a drop-in:
+# Service environment overrides .env.tp2, then config/profiles/<PROFILE>.env.
+# For example, select the qualified 1M × 1 configuration with a drop-in:
 #   sudo systemctl edit dsv41-flash
 #     [Service]
 #     Environment=CONTEXT_LENGTH=1048576 MAX_RUNNING_REQUESTS=1 MEM_FRACTION_STATIC=0.962
@@ -24,8 +24,8 @@ Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=@REPO@
 User=@USER@
-ExecStart=@REPO@/scripts/serve-hybrid.sh --wait
-ExecStop=@REPO@/scripts/stop.sh
+ExecStart=@REPO@/scripts/serve.sh tp2 --wait
+ExecStop=@REPO@/scripts/stop.sh tp2
 TimeoutStartSec=4000
 
 [Install]

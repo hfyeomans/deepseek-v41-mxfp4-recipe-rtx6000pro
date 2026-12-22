@@ -1,3 +1,5 @@
+#!/usr/bin/env python3
+"""Legacy E1b DRAM probe. Use bench-dram-suite.py for the E25 measurements."""
 import sys, torch, time, statistics
 out_path = sys.argv[1] if len(sys.argv) > 1 else "/w/results/e1b.json"
 n = 8 * 2**30 // 4

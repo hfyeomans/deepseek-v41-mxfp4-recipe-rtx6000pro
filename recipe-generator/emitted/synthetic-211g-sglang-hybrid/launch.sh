@@ -13,4 +13,4 @@ if [[ -n "${SERVE_CONFIG:-}" ]]; then
 fi
 echo "resolved profile=$PROFILE - see config/profiles/$PROFILE.env"
 echo "launch: docker run (image from PROVENANCE.md) with the overlay bind-mounted"
-exit 1  # replace with the parent recipe's serve-hybrid.sh invocation for this host
+exit 1  # adapt the parent recipe's scripts/serve.sh tp2 to this host

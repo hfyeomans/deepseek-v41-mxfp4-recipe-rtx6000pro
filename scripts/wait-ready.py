@@ -108,7 +108,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--recipe", choices=("tp2", "tp3"), default="tp2",
                     help="TP3 checks a short exact stream; only TP2 needs shard cleanup and a long prime")
-    ap.add_argument("--url", default=None, help="default: the port serve_config.py resolves from this environment")
+    ap.add_argument("--url", default=None, help="override the recipe endpoint; export client credentials separately")
     ap.add_argument("--model", default=None, help="default: SERVED_MODEL_NAME in strict mode, otherwise first from /v1/models")
     ap.add_argument("--strict", action="store_true", help="require the configured model, shard cleanup and a successful "
                     "prime before reporting ready; stop retrying if the container exits")
@@ -134,6 +134,9 @@ def main() -> int:
         try:
             cfg = serve_config.resolve(dict(os.environ), recipe=args.recipe)
             ep = dict(line.split("=", 1) for line in serve_config.endpoint_lines(cfg))
+            if args.url is None and cfg["API_KEY_FILE"] and not os.environ.get("API_KEY"):
+                serve_config.check_api_key(cfg)
+                os.environ["API_KEY_FILE"] = cfg["API_KEY_FILE"]
         except serve_config.ConfigError as exc:
             if require_config or not explicit:
                 hint = "" if require_config else " (pass --url and --container explicitly)"

@@ -8,7 +8,7 @@
 #
 #   scripts/release-smoke.sh serve --output-dir evidence/<dir> [--context 262144] [--slots 4] [--full]
 #                            [--url URL] [--model NAME] [--container NAME]   (defaults: serve_config.py endpoint)
-#       Against a server already launched by scripts/serve-hybrid.sh: waits for ready, refuses to
+#       Against a server already launched by scripts/serve.sh tp2: waits for ready, refuses to
 #       start unless the launch manifest describes the running container and its CONTEXT_LENGTH /
 #       MAX_RUNNING_REQUESTS equal --context / --slots and /v1/models reports max_model_len ==
 #       --context (R12: an evidence directory claims the shape it was gated at), then the
@@ -30,11 +30,14 @@
 # Exit 0 = every gate passed; 1 = a gate failed (the summary names it); 2 = usage / not ready / shape mismatch.
 set -uo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-# URL / model / container default from the registry (serve_config.py endpoint: the serve this
-# environment names), overridable with --url / --model / --container. Before 2026-10-11 an ambient
-# legacy CONTAINER_NAME (exported by load-env.sh) made `units` miss the running hybrid and `serve`
-# scan docker's "no such container" text as a clean log (T3.43a / R3).
-eval "$(python3 "$ROOT/scripts/serve_config.py" endpoint)" || { echo "serve_config.py endpoint failed; pass --url/--model/--container" >&2; exit 2; }
+endpoint=$(python3 "$ROOT/scripts/serve_config.py" endpoint tp2) || exit 2
+while IFS= read -r line; do
+  case $line in
+    URL=*) URL=${line#*=} ;;
+    MODEL=*) MODEL=${line#*=} ;;
+    CONTAINER=*) CONTAINER=${line#*=} ;;
+  esac
+done <<< "$endpoint"
 # E52: 1214's own reference, el8-mix map at 219/8192. Keep the two overrides independent.
 BASELINE_CORPUS="${BASELINE_CORPUS:-$ROOT/evidence/e52/a/nll/baseline}"
 IDENTITY_CORPUS="${IDENTITY_CORPUS:-$ROOT/evidence/e52/a/nll/baseline}"
@@ -68,8 +71,9 @@ gate() {  # gate <name> <command...>: run, record pass/fail, keep going
 }
 
 if [[ "$mode" == units ]]; then
-  if docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx "$CONTAINER"; then
-    echo "release-smoke units: container $CONTAINER exists; the GPU suites need the cards free (docker rm -f $CONTAINER)" >&2
+  existing=$(docker ps -a --format '{{.Names}}') || exit 2
+  if grep -Fqx -- "$CONTAINER" <<< "$existing"; then
+    echo "release-smoke units: container $CONTAINER exists; the GPU suites need the cards free" >&2
     exit 2
   fi
   for suite in run-indexer-tiling-tests.sh run-moe-workspace-tests.sh run-prefill-transient-tests.sh; do
@@ -93,7 +97,8 @@ else
   # must describe the running container, its CONTEXT_LENGTH / MAX_RUNNING_REQUESTS must equal
   # --context / --slots, and the server must report that ceiling. Anything else is a mislabelled
   # evidence directory, so it is a usage error (rc 2) before any gate runs.
-  eval "$(python3 "$ROOT/scripts/evidence_manifest.py" serve-shape)" || { echo "no readable launch manifest (serve through scripts/serve-hybrid.sh)" >&2; exit 2; }
+  shape=$(python3 "$ROOT/scripts/evidence_manifest.py" serve-shape) || { echo "no readable launch manifest (use scripts/serve.sh tp2)" >&2; exit 2; }
+  eval "$shape" || exit 2
   live_id="$(docker inspect "$CONTAINER" --format '{{.Id}}' 2>/dev/null || true)"
   model_len="$(python3 -c '
 import sys; sys.path.insert(0, sys.argv[3])
@@ -106,7 +111,7 @@ print(m.get("max_model_len", ""))' "$URL" "$MODEL" "$ROOT/scripts" 2>/dev/null |
   [[ "$MF_SLOTS" == "$SLOTS" ]] || { echo "manifest MAX_RUNNING_REQUESTS=$MF_SLOTS but --slots $SLOTS" >&2; shape_ok=0; }
   [[ "$model_len" == "$CONTEXT" ]] || { echo "/v1/models max_model_len='$model_len' but --context $CONTEXT" >&2; shape_ok=0; }
   [[ $shape_ok -eq 1 ]] || { echo "release-smoke serve: shape mismatch; pass the launch's --context/--slots or serve the rung you mean" >&2; exit 2; }
-  [[ -n "$MF_TP_GPU_IDS" ]] || { echo "manifest lacks TP_GPU_IDS; relaunch with serve-hybrid.sh" >&2; exit 2; }
+  [[ -n "$MF_TP_GPU_IDS" ]] || { echo "manifest lacks TP_GPU_IDS; relaunch with scripts/serve.sh tp2" >&2; exit 2; }
   export TP_GPU_IDS="$MF_TP_GPU_IDS"
   nvidia-smi -i "$TP_GPU_IDS" --query-gpu=index,memory.used,memory.total,memory.free --format=csv > "$OUT/vram-after-capture.txt" || exit 2
   echo "context=$CONTEXT slots=$SLOTS full=$FULL url=$URL model=$MODEL out=$OUT experts=$MF_EXPERTS chunk=$MF_CHUNK expert_map=${MF_EXPERT_MAP##*/} manifest=${MF_HASH:0:12}" > "$OUT/smoke-args.txt"

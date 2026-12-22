@@ -1,34 +1,8 @@
 #!/usr/bin/env python3
-"""Typed knob registry for scripts/serve-hybrid.sh (T3.19e).
+"""Settings for scripts/serve.sh tp2|tp3. See docs/CONFIG.md.
 
-Every environment knob the launcher or the overlay reads is declared once here: type,
-default, aliases, where it goes (server arg / container env / launcher / diagnostic) and
-the evidence that set its default. The launcher evals the output of `shell` instead of
-carrying its own `${VAR:-default}` lines and `fail_config` block; the guards below are the
-T3.16b / E34d / T3.29 refusals, moved verbatim, and `scripts/tests/test-serve-config.sh`
-plus `scripts/tests/test_serve_config.py` pin their messages and the `resolved:` line.
-
-    python3 scripts/serve_config.py shell          # KEY='value' lines for `eval`, or rc 2
-    python3 scripts/serve_config.py resolved       # the one-line resolved config
-    python3 scripts/serve_config.py markdown       # knob table for the docs
-    python3 scripts/serve_config.py check-overlay DIR   # every env the overlay reads is declared
-    python3 scripts/serve_config.py check-profiles      # every config/profiles/*.env loads and equals the defaults
-    python3 scripts/serve_config.py endpoint       # URL= MODEL= CONTAINER= of the serve this environment names
-
-Rules: an environment variable in an owned name family (OWNED_PREFIXES: KT_*, DSPARK*, NGRAM*, ENGRAM_*,
-SGLANG_DSV41_*, CUDA_GRAPH_*, EXTRA_*, MEM_FRACTION*, CONTEXT_LENGTH*, ...) that is not a declared knob is
-refused (rc 2) unless `ALLOW_UNKNOWN_KNOBS=1`; a removed knob is refused with the experiment that removed it;
-a value that does not parse as its type is refused. No docker, no GPU, no side effects.
-
-Profiles (T3.24a): `PROFILE=<name>` (default `qualified`) loads `config/profiles/<name>.env`, a
-file of `KNOB=value` lines, between the registry defaults and the caller's environment:
-
-    registry default  <  profile file  <  environment
-
-so an env override is still an experiment on top of a named profile, and the `resolved:` line
-(hence the launch manifest) names the profile and every knob the environment overrode. A profile
-may only name non-removed registry knobs; `unsafe` knobs and the `EXTRA_*` escape hatches are
-refused in every profile except `developer`. `{repo}` in a value expands to the recipe root.
+Precedence: registry < config/profiles/*.env < .env.tp2 or .env.tp3 < environment.
+Only init-env writes a file. Profile values are data, never shell code.
 """
 from __future__ import annotations
 
@@ -102,6 +76,8 @@ ADAPTIVE_DEFAULTS = {
 DEVELOPER_PROFILE = "developer"
 PROFILE_ONLY_DEVELOPER = ("EXTRA_SERVER_ARGS", "EXTRA_DOCKER_ENV", "EXTRA_DOCKER_ARGS")
 NOT_OVERRIDES = ("PROFILE", "PROFILE_OVERRIDES", "DRY_RUN")
+TP3_SHARED = ("CONTAINER_NAME", "SERVED_MODEL_NAME", "BIND_ADDRESS", "API_KEY_FILE", "PORT", "BIOS_SLOT", "MANIFEST_DIR")
+TP3_SETTINGS = (*TP3_SHARED, "TP_GPU_IDS", "TP3_DIR", "TP3_MTP")
 
 
 def developer_only(knob: Knob) -> str:
@@ -121,20 +97,19 @@ REGISTRY: tuple[Knob, ...] = (
          "`developer` = qualified settings with permission for diagnostics, EXTRA_* and unsafe knobs.",
          evidence="config/profiles/"),
     Knob("PROFILE_OVERRIDES", "str", "",
-         "Derived, not settable: the knobs the environment set on top of the profile, in registry order "
-         "(what the `resolved:` line prints as overrides=[...] and the launch manifest records)."),
+         "Derived: names set by the local file or shell, recorded in the launch manifest."),
     Knob("IMAGE", "str", "dsv41-kt:recipe", "Image built by config/Dockerfile.dsv41-kt (dev-dsv41 + pruned kt-kernel)."),
     Knob("TP_GPU_IDS", "str", "0,1",
          "Two ascending host nvidia-smi indices (e.g. 0,2). Docker exposes only this pair to TP2. "
          "Check PCI bus IDs after a hardware change. Release smoke takes the pair from the launch manifest.",
          evidence="evidence/e49/"),
-    Knob("CONTAINER_NAME", "str", "dsv41-kt", "docker container name; `docker rm -f` it to stop."),
+    Knob("CONTAINER_NAME", "str", "dsv41-kt", "Both recipes share this name by default. Stop the running recipe with `scripts/stop.sh tp2` or `scripts/stop.sh tp3`."),
     Knob("SERVED_MODEL_NAME", "str", "dsv41-flash-hybrid", "Name the OpenAI-compatible API serves.", sink=SERVER_ARG),
     Knob("BIND_ADDRESS", "str", "127.0.0.1",
          "Host interface. Empty selects loopback. Other interfaces require `API_KEY_FILE` unless `PROFILE=developer`."),
     Knob("API_KEY_FILE", "str", "",
          "Path to a private file you own (`chmod 0600`) containing one bearer token. The launcher mounts it "
-         "read-only. The probes read the same file. See [authentication](#authentication-and-trust)."),
+         "read-only. Export the path for standalone clients. See [authentication](#authentication-and-trust)."),
     Knob("PORT", "int", "8000", "Host port mapped to the container's 30000."),
     Knob("HF_MODEL_DIR", "str", lambda r: _home(".cache/huggingface/hub/models--deepseek-ai--DeepSeek-V4.1-Flash-1214"),
          "Hub model directory under ~/.cache/huggingface/hub, mounted read-only at /hfm. "
@@ -399,16 +374,38 @@ def profile_path(name: str) -> str:
     return name if os.sep in name else os.path.join(PROFILE_DIR, f"{name}.env")
 
 
-def load_profile(name: str) -> dict[str, str]:
-    path = profile_path(name)
+def init_env(recipe: str) -> None:
+    if recipe not in ("tp2", "tp3"):
+        raise ConfigError("choose tp2 or tp3")
+    template = Path(profile_path("tp3" if recipe == "tp3" else "qualified"))
+    path = Path(_repo(f".env.{recipe}"))
     try:
-        text = Path(path).read_text()
+        lines = template.read_text().splitlines()
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            print(f"# Uncomment only your overrides. Check with scripts/serve.sh {recipe} --print.", file=f)
+            print("# Use API_KEY_FILE for a key path. Never put the token here.\n", file=f)
+            for line in lines:
+                print(line if not line or line.startswith("#") else "# " + line, file=f)
+    except FileExistsError:
+        raise ConfigError(f"{path} already exists. Edit it in place.") from None
+    except OSError as exc:
+        raise ConfigError(f"cannot initialize {path}: {exc}") from None
+    print(f"Created {path}. Edit it, then run scripts/serve.sh {recipe} --print.")
+
+
+def load_profile(name: str, *, local: bool = False) -> dict[str, str]:
+    path = Path(_repo(f".env.{name}") if local else profile_path(name))
+    try:
+        text = path.read_text()
     except OSError as e:
-        known = sorted(p.stem for p in Path(PROFILE_DIR).glob("*.env")) if os.path.isdir(PROFILE_DIR) else []
+        if local and isinstance(e, FileNotFoundError) and not path.is_symlink():
+            return {}
+        known = sorted(p.stem for p in Path(PROFILE_DIR).glob("*.env") if p.stem != "tp3")
         raise ConfigError(f"PROFILE={name!r}: cannot read {path} ({e.strerror}); "
                           f"profiles in config/profiles/: {' '.join(known) or 'none'}") from None
-    repo_root = _repo("")[:-1]
-    developer = Path(path).stem == DEVELOPER_PROFILE   # by file name, so a local copy keeps its status
+    repo_root = str(Path(_repo("")))
+    developer = path.stem == DEVELOPER_PROFILE
     out: dict[str, str] = {}
     for lineno, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
@@ -416,20 +413,30 @@ def load_profile(name: str) -> dict[str, str]:
             continue
         m = _PROFILE_LINE.match(line)
         if not m:
-            raise ConfigError(f"{path}:{lineno}: expected KNOB=value, got {line!r}")
+            raise ConfigError(f"{path}:{lineno}: expected KNOB=value")
         key, value = m.group(1), m.group(2).strip()
+        if key in out:
+            raise ConfigError(f"{path}:{lineno}: {key} set twice")
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
             value = value[1:-1]
         value = value.replace("{repo}", repo_root)
         knob = BY_NAME.get(key)
+        if name == "tp3":
+            if key not in TP3_SETTINGS:
+                raise ConfigError(f"{path}:{lineno}: tp3 does not accept {key}")
+            out[key] = _parse(knob, value) if knob else value
+            continue
+        if local and key == "PROFILE":
+            if value not in ("qualified", "adaptive"):
+                raise ConfigError(f"{path}:{lineno}: PROFILE must be qualified or adaptive")
+            out[key] = value
+            continue
         if knob is None:
             raise ConfigError(f"{path}:{lineno}: {key} is not a knob declared in scripts/serve_config.py")
         if knob.removed:
             raise ConfigError(f"{path}:{lineno}: {knob.removed}")
         if key in NOT_OVERRIDES:
             raise ConfigError(f"{path}:{lineno}: {key} cannot be set from a profile")
-        if key in out:
-            raise ConfigError(f"{path}:{lineno}: {key} set twice")
         if not developer and (reason := developer_only(knob)):
             raise ConfigError(f"{path}:{lineno}: {key} is {reason}; "
                               f"only PROFILE={DEVELOPER_PROFILE} (a file named {DEVELOPER_PROFILE}.env) may carry it")
@@ -481,30 +488,25 @@ def smt_siblings(n_workers: int) -> str:
 
 
 def resolve_tp3(env: dict[str, str]) -> dict[str, str]:
-    shared = ("CONTAINER_NAME", "SERVED_MODEL_NAME", "BIND_ADDRESS", "API_KEY_FILE", "PORT",
-              "BIOS_SLOT", "MANIFEST_DIR", "DRY_RUN")
-    allowed = (*shared, "TP_GPU_IDS", "TP3_DIR", "TP3_MTP")
     invalid = sorted(k for k in env if (k in BY_NAME or k.startswith((*OWNED_PREFIXES, "TP3_")))
-                     and k not in allowed)
+                     and k not in TP3_SETTINGS and k != "DRY_RUN")
     if invalid:
         raise ConfigError(f"tp3 does not accept {', '.join(invalid)}. Unset TP2 overrides before switching.")
+    overrides = " ".join(k for k in TP3_SETTINGS if k in env)
+    env = {**load_profile("tp3"), **env}
     if env.get("TP_GPU_IDS", "0,1,2") != "0,1,2":
         raise ConfigError("tp3 requires TP_GPU_IDS=0,1,2")
     mtp = env.get("TP3_MTP", "off")
     if mtp not in ("off", "adaptive"):
         raise ConfigError("TP3_MTP must be off (greedy supported) or adaptive (sampling only)")
     r = {}
-    for name in shared:
+    for name in (*TP3_SHARED, "DRY_RUN"):
         knob = BY_NAME[name]
         r[name] = _parse(knob, env[name]) if name in env else knob.default_value(r)
     if not r["BIND_ADDRESS"]:
         r["BIND_ADDRESS"] = "127.0.0.1"
     if r["BIND_ADDRESS"] != "127.0.0.1":
         raise ConfigError("tp3 uses host networking on BIND_ADDRESS=127.0.0.1 only")
-    if not 1 <= int(r["PORT"]) <= 65535:
-        raise ConfigError("PORT must be in 1..65535")
-    if not r["SERVED_MODEL_NAME"].strip() or not r["CONTAINER_NAME"].strip():
-        raise ConfigError("tp3 requires SERVED_MODEL_NAME and CONTAINER_NAME")
     directory = "tp3-adaptive" if mtp == "adaptive" else "tp3"
     root = Path(env.get("TP3_DIR", Path(env.get("HOME", "~")) / ".cache/dsv41-recipe" / directory))
     if not root.is_absolute():
@@ -512,15 +514,27 @@ def resolve_tp3(env: dict[str, str]) -> dict[str, str]:
     r.update(TP3_DIR=str(root), TP3_MTP=mtp, TP_GPU_IDS="0,1,2", PROFILE="tp3", SNAPSHOT=BY_NAME["SNAPSHOT"].default,
              CONTEXT_LENGTH="1048576", MAX_RUNNING_REQUESTS="4", MAX_TOTAL_TOKENS="1114112",
              CHUNKED_PREFILL_SIZE="3840", ENGRAM_STORAGE="hybrid", ENGRAM_CACHE_SIZE="112G",
-             PROFILE_OVERRIDES=" ".join(k for k in allowed if k in env and k not in NOT_OVERRIDES))
+             PROFILE_OVERRIDES=overrides)
     return r
 
 
 def resolve(env: dict[str, str], *, recipe: str = "tp2") -> dict[str, str]:
-    if recipe == "tp3":
-        return resolve_tp3(env)
-    if recipe != "tp2":
+    if recipe not in ("tp2", "tp3"):
         raise ConfigError(f"unknown recipe: {recipe}")
+    if os.environ.get("DSV41_NO_LOCAL") != "1":
+        env = {**load_profile(recipe, local=True), **env}
+    r = resolve_tp3(env) if recipe == "tp3" else resolve_tp2(env)
+    if not 1 <= int(r["PORT"]) <= 65535:
+        raise ConfigError("PORT must be in 1..65535")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", r["CONTAINER_NAME"]):
+        raise ConfigError("CONTAINER_NAME must be a Docker name")
+    for name in ("SERVED_MODEL_NAME", "BIND_ADDRESS"):
+        if not r[name].strip() or len(r[name].splitlines()) != 1:
+            raise ConfigError(f"{name} must be a nonempty line")
+    return r
+
+
+def resolve_tp2(env: dict[str, str]) -> dict[str, str]:
     for k in REGISTRY:
         if k.removed and k.name in env:
             raise ConfigError(k.removed)
@@ -529,6 +543,8 @@ def resolve(env: dict[str, str], *, recipe: str = "tp2") -> dict[str, str]:
     profile_name = _parse(BY_NAME["PROFILE"], env.get("PROFILE", BY_NAME["PROFILE"].default))
     if not profile_name:
         raise ConfigError("PROFILE='': name a profile (config/profiles/*.env) or leave it unset for `qualified`")
+    if profile_name == "tp3":
+        raise ConfigError("PROFILE=tp3 is not a TP2 profile. Run scripts/serve.sh tp3 instead.")
     profile = load_profile(profile_name)
     if Path(profile_path(profile_name)).stem != DEVELOPER_PROFILE:
         for k in REGISTRY:
@@ -852,6 +868,8 @@ def profile_drift(name: str) -> list[str]:
             pure[k.name] = k.default_value(pure)
     if name == "adaptive":
         pure.update(ADAPTIVE_DEFAULTS)
+    elif name == "tp3":
+        pure.update(TP3_MTP="off", TP_GPU_IDS="0,1,2", TP3_DIR=_home(".cache/dsv41-recipe/tp3"))
     return [f"{k}: profile={v!r} registry={pure[k]!r}" for k, v in profile.items() if v != pure[k]]
 
 
@@ -887,7 +905,9 @@ def main(argv: list[str]) -> int:
     cmd = argv[1] if len(argv) > 1 else "shell"
     env = dict(os.environ)
     try:
-        if cmd == "tp3":
+        if cmd == "init-env" and len(argv) == 3:
+            init_env(argv[2])
+        elif cmd == "tp3":
             import tp3
             r = resolve(env, recipe="tp3")
             check_api_key(r)
@@ -910,7 +930,8 @@ def main(argv: list[str]) -> int:
             print(resolved_line(r))
         elif cmd == "endpoint":
             # A failed fit guard must not hide an already-running server from stop.sh.
-            for line in endpoint_lines(resolve(env)):
+            recipe = argv[2] if len(argv) > 2 else "tp2"
+            for line in endpoint_lines(resolve(env, recipe=recipe)):
                 print(line)
         elif cmd == "markdown":
             sys.stdout.write(markdown_table())

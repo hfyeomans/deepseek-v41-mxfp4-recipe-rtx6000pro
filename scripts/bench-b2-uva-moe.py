@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Legacy E30 experiment. The B2 serving path was removed at T3.16j.
 """T3.18 / B2 microbenchmark: can a GPU compute CPU-resident MXFP4 experts
 straight out of pinned host memory over PCIe, fast enough to matter?
 

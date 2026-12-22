@@ -24,10 +24,13 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 
+os.environ["DSV41_NO_LOCAL"] = "1"
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 spec = importlib.util.spec_from_file_location("evidence_manifest", HERE.parent / "evidence_manifest.py")
@@ -64,11 +67,13 @@ def make_manifest(home: str, container: str | None = "dsv41-kt", **overrides) ->
 
 def test_smoke_uses_launch_pair_not_idle_card():
     with tempfile.TemporaryDirectory() as home:
-        env = {**base_env(home), "TP_GPU_IDS": "0,2"}
+        expert_map = "/maps/Flash $HOME's 219.json"
+        env = {**base_env(home), "TP_GPU_IDS": "0,2", "KT_EXPERT_MAP": expert_map}
         cards = [{"index": i} for i in range(3)]
         m = em.finalize(em.collect(env, collectors=fake_collectors(gpu_state=lambda: cards)))
         assert [g["index"] for g in m["gpus"]] == [0, 2]
-        assert 'MF_TP_GPU_IDS="0,2"' in em.serve_shape_lines(m)
+        shell = "\n".join(em.serve_shape_lines(m)) + '\nprintf "%s\\n" "$MF_TP_GPU_IDS" "$MF_EXPERT_MAP"'
+        assert subprocess.check_output(["bash", "-c", shell], env=env, text=True).splitlines() == ["0,2", expert_map]
 
 
 def test_tp3_manifest_identifies_the_export_not_the_sglang_checkout():

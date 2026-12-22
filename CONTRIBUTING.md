@@ -23,10 +23,10 @@ Use free GPUs. Don’t interrupt another deployment. Report skipped checks and t
 
 ### TP2 release checks
 
-Start with the installed [TP2 default](docs/CONFIG.md#choose-a-tp2-profile). Use one shell and a fresh output directory. The smoke test waits for readiness and primes the server.
+Start with the installed [TP2 default](docs/CONFIG.md#choose-a-tp2-profile). Check `.env.tp2` for overrides. Use one shell and a fresh output directory. For a keyed server, export `API_KEY_FILE` for the probes. The smoke test waits for readiness and primes the server.
 
 ```bash
-scripts/serve-hybrid.sh tp2
+scripts/serve.sh tp2
 scripts/release-smoke.sh serve --context 262144 --slots 4 --full --output-dir results/release-262k
 ```
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""E4b: do CPU reads and GPU DMA reads of host DRAM contend, or add up?"""
+"""Legacy E4b contention probe. Use bench-dram-suite.py --gpu-dma 0,1 for E25."""
 import argparse
 import json
 import threading

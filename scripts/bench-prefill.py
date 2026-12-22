@@ -50,7 +50,7 @@ def run_pass(url: str, model: str, sizes: list[int], runs: int, seed: int) -> li
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--url", default="http://127.0.0.1:8010")
+    ap.add_argument("--url", default="http://127.0.0.1:8000")
     ap.add_argument("--model", default=None)
     ap.add_argument("--tokens", default="8192,32768,131072,262144")
     ap.add_argument("--runs", type=int, default=3)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T3.8d step 1: can co-activation / EMA placement beat the static el8 map?"""
+"""Legacy T3.8d offline replay: compare co-activation and EMA placement with static EL8."""
 import glob
 import json
 import os

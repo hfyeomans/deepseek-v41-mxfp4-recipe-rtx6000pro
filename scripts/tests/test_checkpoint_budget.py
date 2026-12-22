@@ -10,8 +10,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location("budget", HERE / "checkpoint-budget.py")
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts/checkpoint-budget.py"
+spec = importlib.util.spec_from_file_location("budget", SCRIPT)
 budget = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(budget)
 
@@ -73,7 +74,7 @@ def test_end_to_end_local():
         wm = {k: "a.safetensors" for k in s1} | {k: "b.safetensors" for k in s2}
         (root / "model.safetensors.index.json").write_text(json.dumps({"metadata": {"total_size": 8192 + 256 + 4096 + 256000 + 8000 + 512}, "weight_map": wm}))
         out = root / "budget.json"
-        subprocess.run([sys.executable, str(HERE / "checkpoint-budget.py"), str(root), "--quiet", "--output", str(out)], check=True, capture_output=True)
+        subprocess.run([sys.executable, SCRIPT, root, "--quiet", "--output", out], check=True, capture_output=True)
         rep = json.loads(out.read_text())
         assert rep["header_total_bytes"] == 8192 + 256 + 4096 + 256000 + 8000 + 512, rep["header_total_bytes"]
         assert rep["components"]["routed_experts"]["weight_bytes"] == 8192
@@ -89,7 +90,7 @@ def test_end_to_end_local():
 
 
 def test_committed_evidence_consistent():
-    ev = HERE.parent / "evidence" / "budget-upstream-bf16fp8.json"
+    ev = ROOT / "evidence" / "budget-upstream-bf16fp8.json"
     rep = json.loads(ev.read_text())
     assert rep["header_total_bytes"] == rep["index_total_size_bytes"] == 510286023000
     comps = rep["components"]

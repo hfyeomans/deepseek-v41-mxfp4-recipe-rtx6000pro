@@ -583,7 +583,7 @@ Separately verify two parallel tool calls per effort, two-stream pacing (seven 5
 
 - Question: what exactly happens when the two available engines are asked to do it?
 - Hypothesis: SGLang `dev-dsv41` with `SGLANG_ENABLE_DSV41_ENGRAM_HOST_TABLE=1 --tp 2` OOMs during weight load at ~140 GiB/GPU demand. vLLM `--cpu-offload-gb 110` either fails to construct the deepseek_v41 loader on SM120 or produces < 5 tok/s because it streams all offloaded parameters every step.
-- Procedure: `scripts/download-model.sh` (pinned), then `ALLOW_UNQUALIFIED=1 scripts/serve.sh --profile 2gpu-attempt` with each engine; capture the log tail (scrubbed) into `results/e5-*.log`.
+- Legacy procedure: `scripts/legacy/download-model.sh`, then `scripts/legacy/serve.sh --profile=2gpu-attempt` with `TP_SIZE=2`, `GPU_DEVICES=0,1` and `ALLOW_UNQUALIFIED=1` in the legacy `.env`. This launcher covers SGLang only. Test vLLM separately and save each scrubbed log tail in `results/e5-*.log`.
 - Pass criterion is documentation: the failure mode is recorded verbatim in TROUBLESHOOTING.md. If it unexpectedly serves, run `verify.py` and `bench-decode.py` and treat the number as the new 2-GPU result.
 
 ## E6 — Three-tier hybrid: CPU-computed experts (stage 0 GPU-free; stages 1–2 GPU)
@@ -618,7 +618,7 @@ Separately verify two parallel tool calls per effort, two-stream pacing (seven 5
 
 - Question: does the SGLang `dev-dsv41` + Engram-in-DRAM profile serve V4.1-Flash on 4 × RTX PRO 6000 Max-Q, and how does it compare with 0xSero's NVMe-Engram numbers and with E8?
 - Hypothesis: 180–230 tok/s at C1 with DSpark 5, 600–750 tok/s at C8, 5–7K tok/s prefill, DSpark acceptance 75–88%; Engram-in-DRAM improves prefill TTFT on long prompts versus NVMe mode by a measurable margin.
-- Procedure: `preflight.sh` (must pass on 4 GPUs), `serve.sh --profile 4gpu-sglang`, `wait-ready.py`, `verify.py`, E8's benchmark set, then the same with `OFFLOAD_MODE=nvme` for the A/B.
+- Legacy procedure: `scripts/legacy/preflight.sh` must pass on four GPUs. Run `scripts/legacy/serve.sh --profile=4gpu-sglang`, use the printed readiness and verification commands for port 8010, then run E8's benchmark set. The proposed NVMe comparison needs a separate implementation: this launcher has no `OFFLOAD_MODE=nvme` setting.
 - Pass: verify 6/6 needles at 262,144 and at the configured maximum; `17*19=323` sanity; tables recorded with power condition (300 W Max-Q).
 
 ## E10 — Speculative decoding under a CPU-bound MoE (GPU, after E6 stage 1)

@@ -262,7 +262,7 @@ def sglang_launcher(out: Path):
         "fi\n"
         "echo \"resolved profile=$PROFILE - see config/profiles/$PROFILE.env\"\n"
         "echo \"launch: docker run (image from PROVENANCE.md) with the overlay bind-mounted\"\n"
-        "exit 1  # replace with the parent recipe's serve-hybrid.sh invocation for this host\n")
+        "exit 1  # adapt the parent recipe's scripts/serve.sh tp2 to this host\n")
 
 
 def llama_files(plan, out: Path, model: str):

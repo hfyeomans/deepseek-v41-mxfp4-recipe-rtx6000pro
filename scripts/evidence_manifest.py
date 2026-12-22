@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Immutable evidence manifests (T3.19f).
 
-Every `scripts/serve-hybrid.sh` launch writes one manifest: what served (recipe SHA, overlay SHA,
+Every `scripts/serve.sh` launch writes one manifest: what served (recipe SHA, overlay SHA,
 image id, container id, every resolved knob), on what (BIOS slot as declared plus the HSMP-measured
 FCLK/MCLK, GPU power caps, kernel) and in what box state (`/proc/meminfo`, `/proc/pressure/*`,
 page-cache residency of the Engram shards). The manifest carries a content hash over everything
@@ -11,7 +11,7 @@ copy the manifest beside it as `manifest.json`, and refuse a manifest whose cont
 the one running. `ci.sh` then checks every stamped file under `evidence/` against its sibling.
 
     python3 scripts/evidence_manifest.py write --container dsv41-kt     # after docker run (the launcher does this)
-    python3 scripts/evidence_manifest.py show [PATH]                    # summary of a manifest (default: current)
+    python3 scripts/evidence_manifest.py show [PATH | --recipe tp2|tp3] # current manifest in the recipe's directory
     python3 scripts/evidence_manifest.py verify PATH                    # recompute the hash; rc 1 on mismatch
     python3 scripts/evidence_manifest.py check-evidence evidence/       # CI: stamped files match their sibling manifest
     python3 scripts/evidence_manifest.py rescrub evidence/<run>/        # re-scrub $HOME from a leaked manifest, re-stamp siblings
@@ -32,11 +32,13 @@ committed manifest passes the identifier scan in ci.sh.
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import importlib.util
 import json
 import os
 import platform
+import shlex
 import subprocess
 import sys
 import time
@@ -248,9 +250,9 @@ def collect(env: dict[str, str], *, container: str | None = None, collectors: di
     return _tilde(m, env.get("HOME"))  # one pass over everything: no collector may leak an account name
 
 
-def manifest_dir(env: dict[str, str] | None = None) -> Path:
+def manifest_dir(env: dict[str, str] | None = None, *, recipe: str = "tp2") -> Path:
     env = os.environ if env is None else env
-    return Path(_untilde(serve_config.resolve(env)["MANIFEST_DIR"]))
+    return Path(_untilde(serve_config.resolve(env, recipe=recipe)["MANIFEST_DIR"]))
 
 
 def write(manifest: dict, out_dir: Path, container: str | None) -> Path:
@@ -294,7 +296,7 @@ def stamp(report: dict, output: Path, tool: str, *, env: dict[str, str] | None =
                               "unmanifested": "EVIDENCE_MANIFEST=none"}
         return report
     if not path.exists():
-        raise ManifestError(f"no manifest at {path}: serve with scripts/serve-hybrid.sh (it writes one), point "
+        raise ManifestError(f"no manifest at {path}: launch with scripts/serve.sh tp2 or tp3, point "
                             f"EVIDENCE_MANIFEST at the right file, or set EVIDENCE_MANIFEST=none to record that on purpose")
     m = load(path)
     check = "skipped"
@@ -345,10 +347,10 @@ def serve_shape_lines(m: dict) -> list[str]:
     """The launch shape a smoke must agree with, as shell assignments (values are knob strings; a
     null knob prints empty). MF_CONTAINER_ID is the container the manifest describes."""
     cfg = m.get("config", {})
-    lines = [f"{var}={json.dumps(str(cfg.get(knob) if cfg.get(knob) is not None else ''))}" for var, knob in SHAPE_KNOBS.items()]
-    lines.append(f"MF_CONTAINER_ID={json.dumps((m.get('container') or {}).get('id') or '')}")
-    lines.append(f"MF_HASH={json.dumps(m['content_hash'])}")
-    return lines
+    fields = {var: cfg.get(knob) for var, knob in SHAPE_KNOBS.items()}
+    fields["MF_CONTAINER_ID"] = (m.get("container") or {}).get("id")
+    fields["MF_HASH"] = m["content_hash"]
+    return [f"{name}={shlex.quote('' if value is None else str(value))}" for name, value in fields.items()]
 
 
 def check_evidence(root: Path) -> list[str]:
@@ -470,19 +472,22 @@ def main(argv: list[str]) -> int:
                 print(f"unknown argument {a}", file=sys.stderr)
                 return 2
         m = collect(dict(os.environ), container=container, recipe=recipe)
-        path = write(m, out_dir or manifest_dir(), container)
+        path = write(m, out_dir or manifest_dir(recipe=recipe), container)
         print(_tilde(str(path), os.environ.get("HOME")))
         for e in m["errors"]:
             print(f"warning: {e}", file=sys.stderr)
         return 0
-    if cmd == "show":
-        path = Path(rest[0]) if rest else manifest_dir() / "current.json"
-        print(summary(load(path)))
-        return 0
-    if cmd == "serve-shape":
-        path = Path(rest[0]) if rest else manifest_dir() / "current.json"
-        for line in serve_shape_lines(load(path)):
-            print(line)
+    if cmd in ("show", "serve-shape"):
+        parser = argparse.ArgumentParser(prog=f"evidence_manifest.py {cmd}")
+        source = parser.add_mutually_exclusive_group()
+        source.add_argument("path", nargs="?", type=Path)
+        source.add_argument("--recipe", choices=("tp2", "tp3"), default="tp2")
+        args = parser.parse_args(rest)
+        try:
+            m = load(args.path or manifest_dir(recipe=args.recipe) / "current.json")
+        except (OSError, ValueError, ManifestError, serve_config.ConfigError) as exc:
+            parser.error(str(exc))
+        print(summary(m) if cmd == "show" else "\n".join(serve_shape_lines(m)))
         return 0
     if cmd == "verify":
         try:

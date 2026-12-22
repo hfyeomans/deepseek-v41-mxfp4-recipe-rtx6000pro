@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Launcher config-guard tests for scripts/serve-hybrid.sh, run with DRY_RUN=1 so nothing is
+# Launcher config-guard tests for scripts/serve.sh tp2, run with DRY_RUN=1 so nothing is
 # started. Each case pins a fail_config refusal or an accepted qualified profile to the
 # evidence that set it (E28/E29, E34d, T3.29). No docker, no GPU; safe while a server runs.
 set -uo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
-SERVE="$ROOT/scripts/serve-hybrid.sh"
+SERVE="$ROOT/scripts/serve.sh"
+export DSV41_NO_LOCAL=1
 pass=0; fail=0
 
 # expect_ok NAME ENV...   -> rc 0 and a "resolved:" line
@@ -16,7 +17,7 @@ run_case() {
   # are stderr lines that must not shift the asserted stream (T3.43a / R1).
   local out err rc errfile
   errfile="$(mktemp)"
-  out="$(env "$@" DRY_RUN=1 bash "$SERVE" 2>"$errfile")"; rc=$?
+  out="$(env "$@" DRY_RUN=1 bash "$SERVE" tp2 2>"$errfile")"; rc=$?
   err="$(cat "$errfile")"; rm -f "$errfile"
   if [[ "$want" == ok && $rc -eq 0 && "$out" == resolved:* ]]; then
     echo "ok   $name"; pass=$((pass + 1))

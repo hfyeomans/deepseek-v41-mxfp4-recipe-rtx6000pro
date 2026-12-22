@@ -6,7 +6,7 @@ Flash-1214 runs on [TP2 (SGLang + KT) or TP3 (Hyperflare)](CONFIG.md#switch-betw
 
 ## Access and HTTP errors
 
-Both recipes default to `http://127.0.0.1:8000/v1` and model `dsv41-flash-hybrid`. Give recipe probes `--url http://127.0.0.1:8000` **without** `/v1`; they append the route. In particular, `verify.py` otherwise tries the legacy port 8010.
+Both recipes default to `http://127.0.0.1:8000/v1` and model `dsv41-flash-hybrid`. `verify.py`, `bench-decode.py` and `bench-prefill.py` use port 8000. For another port, pass `--url http://127.0.0.1:8100` **without** `/v1`; probes append the route.
 
 | Symptom | Check and fix |
 |---|---|
@@ -18,7 +18,7 @@ Both recipes default to `http://127.0.0.1:8000/v1` and model `dsv41-flash-hybrid
 
 ### The key is set but the client still fails
 
-1. Set [API_KEY_FILE](CONFIG.md#authentication-and-trust) in the launch environment, **not** the legacy `.env`. Use a regular file owned by the launching user, mode `0600`, containing one token on one line without whitespace. Both launchers mount it read-only at `/run/secrets/api-key`. TP2 uses `SGLANG_API_KEY_FILE`; TP3 uses `--api-key-file`. Never put a secret in `EXTRA_*`, argv or evidence.
+1. Set [API_KEY_FILE](CONFIG.md#authentication-and-trust) in the shell or [`.env.tp2` or `.env.tp3`](CONFIG.md#save-local-settings). The launcher ignores `.env`. Use a regular file owned by the launching user, mode `0600`, containing one token on one line without whitespace. Both recipes mount it read-only at `/run/secrets/api-key`. Never put a secret in profile files, `EXTRA_*`, argv or evidence.
 2. For [recipe clients](../scripts/openai_client.py), `unset API_KEY` and export the same `API_KEY_FILE`. A nonempty `API_KEY` overrides the file for clients only. The launcher's `--wait` clears that override, so it can succeed while a separate probe fails. Check the destination before sending credentials.
 3. On TP2 [apply the overlay](../patches/sglang/README.md#apply) through 0069. Patches 0068–0069 are required for keyed launches. **Rotate keys used on older builds**: the [switch test](../evidence/e71/README.md#switching-recipes) caught one in startup logs.
 
@@ -97,17 +97,17 @@ Compact early. A prompt at or above the window still fails; at 262,282 tokens ev
 
 ## Launch failures
 
-For `FAIL config: …`, preview with `scripts/serve-hybrid.sh tp2 --print` or `scripts/serve-hybrid.sh tp3 --print`. Inspect `profile=` and `overrides=[…]` on TP2. The [registry](../scripts/serve_config.py) checks settings before Docker starts; a preview doesn't prove they fit.
+For `FAIL config: …`, preview with `scripts/serve.sh tp2 --print` or `scripts/serve.sh tp3 --print`. Inspect `profile=` and `overrides=[…]` on TP2 and `drafts=` on TP3. The [registry](../scripts/serve_config.py) checks settings before Docker starts; a preview doesn't prove they fit.
 
 | Symptom | Cause and fix |
 |---|---|
-| `unknown knob(s)` or `expected int` | Check spelling, type and exported variables. Environment overrides the TP2 profile. Declare new settings in the registry, not the shell launcher. For obsolete names see [retired workarounds](#retired-workarounds-what-an-old-evidence-readme-or-launch-log-may-still-show). |
+| `unknown knob(s)` or `expected int` | Check spelling, type and exported variables. Shell values override the [local settings](CONFIG.md#save-local-settings). For obsolete names see [retired workarounds](#retired-workarounds-what-an-old-evidence-readme-or-launch-log-may-still-show). |
 | `PROFILE=qualified refuses it` or `PROFILE=adaptive refuses it` | Remove non-default diagnostics, guard bypasses and `EXTRA_*` from the environment and profile. For isolated tests use `PROFILE=developer`, which starts with drafts off and enables no bypass by itself. |
-| `adaptive DSpark requires …` | Keep the 204 GPU / 180 CPU expert map, five drafts, [compact table](../evidence/e61/compact.json), graph sizes and 262K × 4 allocation together. Patches 0065–0066 fix [cross-request state](../evidence/e61/README.md#e61d-compact-verification-needs-per-request-boundaries). To [roll back](CONFIG.md#adaptive-tp2-and-rollback), clear overrides and `unset PROFILE`. Don't set `DSPARK=0` inside `adaptive`. |
+| `adaptive DSpark requires …` | Keep the 204 GPU / 180 CPU expert map, five drafts, [compact table](../evidence/e61/compact.json), graph sizes and 262K × 4 allocation together. Patches 0065–0066 fix [cross-request state](../evidence/e61/README.md#e61d-compact-verification-needs-per-request-boundaries). To [roll back](CONFIG.md#adaptive-tp2-and-rollback), clear overrides in the shell and `.env.tp2`. Don't set `DSPARK=0` inside `adaptive`. |
 | `tp3 does not accept …` or wrong export | Use a clean shell. Remove `PROFILE`, `KT_*`, `DSPARK` and TP2 sizing overrides; TP3 needs GPUs `0,1,2`. `TP3_MTP` selects a separately installed build, not a TP2 profile. Never edit a hard-linked export in place. |
 | `adaptive MTP-5 needs 96955 MiB free` | Check **each** GPU with `nvidia-smi`. Free the cards or use the TP3 target-only build. The predictor stays resident even when not drafting. [E64](../evidence/e64/README.md) had only 265 MiB left on the tightest card at four full windows. |
-| `checkpoint does not fit` in `preflight.sh` | This tests the legacy resident layout, short about 112 GiB on two cards even with host Engram. Use [the hybrid](CONFIG.md), not `ALLOW_UNQUALIFIED=1`. E5's predicted ~140 GiB/card weight-load OOM was [a projection](FEASIBILITY.md), not a measured crash. |
-| `download-model.sh` refuses to start | The legacy downloader needs `hf` and about 500 GiB at `MODEL_DIR` including existing data. Vision, drafts and text span all 48 shards. For TP2 use the [Hub repository directory and matching snapshot](CONFIG.md#using-a-cached-checkpoint), not `snapshots/` itself. |
+| `checkpoint does not fit` in `scripts/legacy/preflight.sh` | This tests the legacy resident layout, short about 112 GiB on two cards even with host Engram. Use [TP2](CONFIG.md), not `ALLOW_UNQUALIFIED=1`. E5's predicted ~140 GiB/card weight-load OOM was [a projection](FEASIBILITY.md), not a measured crash. |
+| `scripts/legacy/download-model.sh` refuses to start | The legacy downloader needs `hf` and about 500 GiB at `MODEL_DIR` including existing data. Vision, drafts and text span all 48 shards. For TP2 use the [Hub repository directory and matching snapshot](CONFIG.md#using-a-cached-checkpoint), not `snapshots/` itself. |
 
 ## TP2 runs out of VRAM
 
@@ -126,7 +126,7 @@ If updates slow despite free RAM, compare `kcompactd0` CPU time with gaps at the
 
 ## Slow loading, prefill or decode
 
-Launch with `scripts/serve-hybrid.sh tp2 --wait` or `scripts/serve-hybrid.sh tp3 --wait`. If you omitted `--wait`, run `python3 scripts/wait-ready.py --strict` in the same environment instead. Add `--recipe tp3` for TP3.
+Launch with `scripts/serve.sh tp2 --wait` or `scripts/serve.sh tp3 --wait`. If you omitted `--wait`, run the printed `wait-ready.py` command in the same environment. It checks the existing server without starting another container.
 
 TP2 checks a reply, requests eviction of the 46 ordinary shards without touching Engram and primes a full chunk plus a tail. Only non-strict checks allow `--keep-shard-cache` and `--no-prime`. TP3 checks a short stream without the long prime.
 
@@ -251,7 +251,7 @@ For `FAIL evidence manifest: …`, run `python3 scripts/evidence_manifest.py sho
 
 | Error | Fix |
 |---|---|
-| `no manifest at …` | Launch through `serve-hybrid.sh`. Check `MANIFEST_DIR/current.json` (default directory `~/.cache/dsv41-recipe/manifests/`) or name the right file with `EVIDENCE_MANIFEST`. `none` explicitly records an unmanifested run. |
+| `no manifest at …` | Launch through `scripts/serve.sh`. Check `scripts/evidence_manifest.py show --recipe tp3` (or `tp2`). If using a custom directory, give standalone probes `EVIDENCE_MANIFEST=/absolute/path/to/current.json`. `none` explicitly records an unmanifested run. |
 | `different container` or `cannot be inspected` | Restore inspection or relaunch. `EVIDENCE_MANIFEST_ALLOW_STALE=1` records `allowed_stale`, not a match. |
 | `a different manifest` | Keep one launch per output directory. Start a fresh directory, never overwrite its `manifest.json`. |
 | `content hash does not match` | The file changed. Rerun rather than patching the hash. Don't edit signed-off evidence to make a check pass. |

@@ -2,7 +2,7 @@
 
 Serve [Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) locally with **four 262,144-token sessions**. Both recipes use the checkpoint’s native MXFP4 routed experts and expose the same OpenAI-compatible endpoint. Switching engines takes a restart.
 
-| | Two 96 GB cards · `tp2` (default) | Three 96 GB cards · `tp3` |
+| | Two 96 GB cards · `tp2` | Three 96 GB cards · `tp3` |
 |---|---|---|
 | Engine | SGLang + KTransformers | Patched Hyperflare |
 | Routed experts per layer | 219 on GPUs, 165 on CPU | All 384 on GPUs |
@@ -13,7 +13,20 @@ The [test machine](docs/HARDWARE.md) has a Threadripper PRO 9955WX, 256 GB of RA
 
 ## Install the recipe you need
 
-Run commands from this checkout. The launcher ignores `.env`. On a shared machine, [create a private key file](docs/CONFIG.md#authentication-and-trust) and keep `API_KEY_FILE` exported for both the server and client. Other local users can reach loopback. Rotate any key used before TP2 patch 0069.
+Run commands from the repository root. On a shared machine, [create a private key file](docs/CONFIG.md#authentication-and-trust) and keep `API_KEY_FILE` exported for both server and client. Other local users can reach loopback. Rotate any key used before TP2 patch 0069.
+
+### First run: defaults or custom settings
+
+**Use the tested defaults:** Skip `--init-env` and go straight to [two GPUs](#two-gpus) or [three GPUs](#three-gpus).
+
+**Save your own settings:** Run `--init-env` once for your recipe. It creates a private file in the repository root and exits without starting the server.
+
+| Recipe | Run once | Edit | Preview without launching |
+|---|---|---|---|
+| TP2 | `scripts/serve.sh tp2 --init-env` | `.env.tp2` | `scripts/serve.sh tp2 --print` |
+| TP3 | `scripts/serve.sh tp3 --init-env` | `.env.tp3` | `scripts/serve.sh tp3 --print` |
+
+Uncomment only the [settings you want to change](docs/CONFIG.md#save-local-settings). Each start reads the matching file automatically. Leave `config/profiles/` unchanged.
 
 ### Two GPUs
 
@@ -28,7 +41,7 @@ docker build -t dsv41-kt:recipe -f config/Dockerfile.dsv41-kt config
 [Apply the SGLang overlay](patches/sglang/README.md#apply) and verify its tree. The launcher mounts it at runtime. Then start the server:
 
 ```bash
-scripts/serve-hybrid.sh tp2 --wait
+scripts/serve.sh tp2 --wait
 ```
 
 ### Three GPUs
@@ -36,12 +49,14 @@ scripts/serve-hybrid.sh tp2 --wait
 Use a trusted [target-only export](evidence/e71/README.md#build-the-target-only-export) and its patched `flare` binary. A stock community build lacks the required greedy sampler. The export occupies about 461 GiB, separate from the original checkpoint. [Install it on the same filesystem](docs/CONFIG.md#install-a-local-tp3-export-once) with `scripts/tp3.py`. The installer links the weights without copying them. You don’t need the TP2 image or overlay.
 
 ```bash
-scripts/serve-hybrid.sh tp3 --wait
+scripts/serve.sh tp3 --wait
 ```
 
 ## Check the answer, then connect your client
 
-`--wait` starts **one** container and checks a real answer. TP2 also primes a long prompt. When the command succeeds, this [request](examples/openai-request.json) should print `323`:
+`--wait` starts **one** container and checks a real answer. TP2 also primes a long prompt. Once it succeeds, you can connect your client.
+
+**Optional check:** With either default recipe, this [request](examples/openai-request.json) should print `323`. For [adaptive TP3](docs/CONFIG.md#choose-a-tp3-build), set `body["temperature"] = 0.2` before sending it. That build rejects zero.
 
 ```bash
 PYTHONPATH=scripts python3 - <<'PY'
@@ -62,12 +77,12 @@ Use `http://127.0.0.1:8000/v1` on the host and model `dsv41-flash-hybrid`. Set `
 Finish active requests first. Stopping removes the container and its conversation cache. In a shell without TP2 overrides, switch from TP2 to an installed TP3:
 
 ```bash
-scripts/serve-hybrid.sh tp3 --print
-scripts/stop.sh
-scripts/serve-hybrid.sh tp3 --wait
+scripts/serve.sh tp3 --print
+scripts/stop.sh tp2
+scripts/serve.sh tp3 --wait
 ```
 
-To return, stop again and run `scripts/serve-hybrid.sh tp2 --wait`. [Configuration](docs/CONFIG.md) lists the context limits, overrides and rollback steps. Both defaults support temperature zero.
+To return, run `scripts/stop.sh tp3` then `scripts/serve.sh tp2 --wait`. [Configuration](docs/CONFIG.md) lists the context limits, overrides and rollback steps. Both defaults support temperature zero.
 
 ## Measured on the same workstation
 

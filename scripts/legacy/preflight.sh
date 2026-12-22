@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
+# Legacy all-GPU preflight. TP2 and TP3 checks run inside scripts/serve.sh.
 set -euo pipefail
-ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-# shellcheck source=scripts/load-env.sh
-source "$ROOT/scripts/load-env.sh"
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=scripts/legacy/load-env.sh
+source "$ROOT/scripts/legacy/load-env.sh"
 
 fail() { echo "FAIL $*" >&2; exit 1; }
 ok() { echo "ok   $*"; }
@@ -32,7 +33,7 @@ fi
 host_gib="$(awk '/MemTotal/ {printf "%.1f", $2 / 1048576}' /proc/meminfo)"
 
 [[ -n "$MODEL_DIR" ]] || fail "MODEL_DIR is not set"
-[[ -f "$MODEL_DIR/RECIPE_PIN.txt" ]] || fail "missing $MODEL_DIR/RECIPE_PIN.txt (run scripts/download-model.sh)"
+[[ -f "$MODEL_DIR/RECIPE_PIN.txt" ]] || fail "missing $MODEL_DIR/RECIPE_PIN.txt (run scripts/legacy/download-model.sh)"
 [[ "$(<"$MODEL_DIR/RECIPE_PIN.txt")" == "$MODEL_PIN" ]] || fail "RECIPE_PIN.txt does not match $MODEL_PIN"
 python3 - "$MODEL_DIR" "$MODEL_SHARDS" "$MODEL_TOTAL_BYTES" <<'PY'
 import json, sys

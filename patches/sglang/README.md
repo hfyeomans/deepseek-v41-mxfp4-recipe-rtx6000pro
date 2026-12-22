@@ -33,7 +33,7 @@ For a new TP2 install, run this from the recipe root. It checks out the base in 
 
 **Keyed TP2 launches require 0068 and 0069.** The earlier file mount protected the process arguments but SGLang could still print the bearer token in startup logs and return it in `/server_info`. Rotate keys used with those builds. The launcher checks the mounted source files because `git am` can change commit IDs.
 
-Only `python/sglang/` is mounted at runtime. [`scripts/serve-hybrid.sh`](../../scripts/serve-hybrid.sh) bind-mounts `$OVERLAY_DIR/python/sglang` read-only over `/sgl-workspace/sglang/python/sglang` inside `dsv41-kt:recipe`, so a checkout produced by the commands above can serve by setting `OVERLAY_DIR` to it. `config/Dockerfile.dsv41-kt` builds the image (base image digest + pruned kt-kernel wheel + the kt patches); the overlay is applied at run time, not build time.
+Set `OVERLAY_DIR` to the checkout above. [`scripts/serve.sh tp2`](../../scripts/serve.sh) mounts `$OVERLAY_DIR/python/sglang` read-only over `/sgl-workspace/sglang/python/sglang` inside `dsv41-kt:recipe`. `config/Dockerfile.dsv41-kt` builds the image with the pruned kt-kernel wheel and kt patches. Updating the overlay only requires restarting TP2.
 
 ## Keep in sync
 

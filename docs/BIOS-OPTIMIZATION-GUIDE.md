@@ -414,4 +414,4 @@ That qualified the historical D=4, bs ≤ 4 profile: **slot 3 = Boot 1 policy + 
 - [ ] Save the known-good profile and private photos (§5 step 1). Confirm the recovery path. Collect the owner-only baselines in steps 1–2.
 - [ ] Approve the exact settings, rollback slot and stop criteria. Only the owner changes setup or reboots. For T3, record live baseline clocks first (HSMP, not the Monitor screen).
 - [ ] After each reboot repeat §5 step 4 and check GPU caps before comparing runs. The old two-card host reset to 300 W; the owner reapplied `sudo nvidia-smi -pl 325` for Boot 1. [Today's recipes use 300 W](HARDWARE.md#power-and-cooling); leave the old `systemd/gpu-power-limit.service` disabled.
-- [ ] If a stale `dsv41-kt` blocks `serve-hybrid.sh`, confirm with `docker ps -a` that it is **exited** and yours before removing it (`docker rm dsv41-kt`). Never force-remove a running service.
+- [ ] If a stale `dsv41-kt` blocks `scripts/serve.sh`, confirm with `docker ps -a` that it is **exited** and yours before removing it (`docker rm dsv41-kt`). Never force-remove a running service.

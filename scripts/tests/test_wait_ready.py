@@ -2,7 +2,9 @@
 """Readiness CLI with a fake clock, endpoint, log scan and shard cleanup."""
 import importlib.util
 import io
+import os
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -12,7 +14,7 @@ from unittest.mock import patch
 spec = importlib.util.spec_from_file_location("wait_ready", Path(__file__).resolve().parents[1] / "wait-ready.py")
 wr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wr)
-from openai_client import StreamResult  # noqa: E402
+from openai_client import StreamResult, auth_headers  # noqa: E402
 
 
 def reply(text, tokens=13, finish="stop"):
@@ -20,9 +22,9 @@ def reply(text, tokens=13, finish="stop"):
 
 
 class WaitReadyTest(unittest.TestCase):
-    def probe(self, *args, models=("other", "configured"), replies=None, cleanup=(46, 0), running=True, mtp="off"):
+    def probe(self, *args, models=("other", "configured"), replies=None, cleanup=(46, 0), running=True, mtp="off", key=""):
         cfg = dict(BIND_ADDRESS="0.0.0.0", PORT="8123", SERVED_MODEL_NAME="configured", CONTAINER_NAME="server",
-                   HF_MODEL_DIR="unused", SNAPSHOT="rev", CHUNKED_PREFILL_SIZE="4096")
+                   API_KEY_FILE=key, HF_MODEL_DIR="unused", SNAPSHOT="rev", CHUNKED_PREFILL_SIZE="4096")
         if "tp3" in args:
             cfg["TP3_MTP"] = mtp
         responses = iter(replies if replies is not None else [reply("yes"), reply("DONE", 5109)])
@@ -38,6 +40,7 @@ class WaitReadyTest(unittest.TestCase):
             self.now += seconds
 
         def get_json(url, timeout=10):
+            self.auth = auth_headers()
             step("models", url, timeout)
             return {"data": [{"id": model} for model in models]}
 
@@ -62,6 +65,7 @@ class WaitReadyTest(unittest.TestCase):
 
         clock = SimpleNamespace(monotonic=lambda: self.now, sleep=sleep)
         with patch.object(sys, "argv", ["wait-ready.py", "--timeout", "8", *args]), \
+             patch.dict(os.environ, {}, clear=True), \
              patch.object(wr.serve_config, "resolve", return_value=cfg), \
              patch.object(wr.subprocess, "run", inspect), \
              patch.multiple(wr, time=clock, get_json=get_json, chat_stream=chat, drop_stale_shard_cache=drop,
@@ -71,6 +75,21 @@ class WaitReadyTest(unittest.TestCase):
         self.out, self.err = out.getvalue(), err.getvalue()
         self.steps = [e[0] for e in self.events]
         return status
+
+    def test_profile_key_only_goes_to_the_profile_endpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            key = Path(tmp) / "key"
+            key.write_text("private-probe\n")
+            key.chmod(0o600)
+            for recipe in ("tp2", "tp3"):
+                args = ("--recipe", recipe, "--no-prime", "--keep-shard-cache")
+                self.assertEqual(self.probe(*args, key=str(key), replies=[reply("READY")]), 0)
+                self.assertEqual(self.auth, {"Authorization": "Bearer private-probe"})
+                self.assertEqual(self.probe(*args, "--url", "http://other", key=str(key), replies=[reply("READY")]), 0)
+                self.assertEqual(self.auth, {})
+            key.chmod(0o644)
+            self.assertEqual(self.probe(*args, key=str(key)), 2)
+            self.assertFalse(self.events)
 
     def test_tp3_requires_a_correct_stream_without_tp2_cache_work(self):
         self.assertEqual(self.probe("--recipe", "tp3", "--strict", replies=[reply(" READY\n")]), 0)

@@ -4,13 +4,13 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 scripts="$ROOT/scripts"
 tests="$scripts/tests"
 
-for f in "$scripts"/*.sh "$tests"/*.sh; do bash -n "$f"; done
+for f in "$scripts"/*.sh "$scripts"/legacy/*.sh "$tests"/*.sh; do bash -n "$f"; done
 python3 -m py_compile "$scripts"/*.py "$tests"/*.py
 python3 -m json.tool "$ROOT/examples/openai-request.json" >/dev/null
 for f in "$ROOT"/evidence/*.json; do python3 -m json.tool "$f" >/dev/null; done
 
-"$scripts/test-load-env.sh"
-for f in "$scripts"/test-{checkpoint-budget,feasibility-calc,openai-client}.py \
+"$scripts/legacy/test-load-env.sh"
+for f in "$tests"/test_{checkpoint_budget,feasibility_calc,openai_client}.py \
          "$tests"/test_{humaneval,gsm8k,wait_ready,disconnect_abort,packed_engram,nll_stats}.py \
          "$tests"/test_{trace_prefix_memory,step_profile,summarize_power,tp3_prefill,agent_sessions}.py; do
   python3 "$f"
@@ -53,7 +53,7 @@ if [[ $rc -ne 3 ]]; then echo "FAIL feasibility-calc.py did not run (exit $rc); 
 if ! python3 "$ROOT/scripts/feasibility-calc.py" "$ROOT/evidence/budget-upstream-bf16fp8.json" --gpus 2 --layout hybrid-cpu --engram nvme >/dev/null; then
   echo 'FAIL calculator says the 2-GPU hybrid does not fit; README verdict is stale'; exit 1
 fi
-if command -v shellcheck >/dev/null; then shellcheck -x -P "$ROOT" "$ROOT"/scripts/*.sh; else echo 'shellcheck not installed; skipped'; fi
+if command -v shellcheck >/dev/null; then shellcheck -x -P "$ROOT" "$scripts"/*.sh "$scripts"/legacy/*.sh; else echo 'shellcheck not installed; skipped'; fi
 python3 - "$ROOT" <<'PY'
 from pathlib import Path
 import hashlib, re, subprocess, sys

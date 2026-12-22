@@ -2,30 +2,44 @@
 
 ## Switch between two and three GPUs
 
-**Choose `tp2` or `tp3` at launch.** No argument still starts TP2. A switch restarts the server and drops its conversation cache. Both use `http://127.0.0.1:8000/v1` and `dsv41-flash-hybrid` by default. Keep the same `PORT`, `SERVED_MODEL_NAME`, `API_KEY_FILE` and `CONTAINER_NAME` if you override them.
+**Use `scripts/serve.sh tp2 --wait` or `scripts/serve.sh tp3 --wait`.** The recipe selects the engine. Both default to `http://127.0.0.1:8000/v1` and `dsv41-flash-hybrid`. Match `PORT`, `SERVED_MODEL_NAME` and `API_KEY_FILE` across recipes to keep the same client settings.
 
 **Set [reasoning effort](TROUBLESHOOTING.md#thinking-mode-surprises) explicitly when switching.** Omitting it means off on TP2 and 75 on TP3. Send `none` for off on either. For effort 50 use `high` on TP2 and `low` on TP3.
 
 | Recipe | Engine and devices | Capacity | `--wait` |
 |---|---|---|---|
-| `tp2` (default) | SGLang + KT, GPUs 0 and 1 plus CPU experts | 262,144 tokens × 4 at the default settings | Check the model, release shard pages and prime one long prompt. |
+| `tp2` | SGLang + KT, GPUs 0 and 1 plus CPU experts | 262,144 tokens × 4 at the default settings | Check the model, release shard pages and prime one long prompt. |
 | `tp3` | Patched Hyperflare, GPUs 0, 1 and 2, all routed experts resident | 262,144 × 4 or up to 1,048,576 for one request, sharing 1,114,112 GPU cache tokens | Verify the signed core and weights, then require a short, correct streamed answer. No long prime. |
 
-Preview both without starting a container. A preview before TP3 installation shows a placeholder for its Docker image. Stop the old server only after its requests finish. Use a clean shell for the next launch: TP3 rejects `PROFILE`, `KT_*`, `DSPARK`, TP2 fit overrides and any `TP_GPU_IDS` other than `0,1,2`. It never falls back to TP2.
+Preview the next launch first. Before installation TP3 shows a placeholder image. Finish active requests before stopping: a switch removes the old container and its conversation cache. Use the running recipe’s settings to stop it, especially if you changed `CONTAINER_NAME`.
 
 ```bash
-scripts/serve-hybrid.sh tp2 --print
-scripts/serve-hybrid.sh tp3 --print
+# TP2 → TP3 after installing both
+scripts/serve.sh tp3 --print
+scripts/stop.sh tp2
+scripts/serve.sh tp3 --wait
+scripts/evidence_manifest.py show --recipe tp3
 
-# After the one-time TP3 install, from a running TP2 server:
-scripts/stop.sh
-scripts/serve-hybrid.sh tp3 --wait
-python3 scripts/evidence_manifest.py show
-
-# Return to the two-card default:
-scripts/stop.sh
-scripts/serve-hybrid.sh tp2 --wait
+# TP3 → TP2
+scripts/serve.sh tp2 --print
+scripts/stop.sh tp3
+scripts/serve.sh tp2 --wait
 ```
+
+### Save local settings
+
+**Edit the private file at the repository root.** The files in [`config/profiles/`](../config/profiles/) ship with the recipe. The launcher reads them even if you never create a private file.
+
+| Create once if needed | Private file | Shipped default | Optional setting |
+|---|---|---|---|
+| `scripts/serve.sh tp2 --init-env` | `.env.tp2` | [`qualified.env`](../config/profiles/qualified.env) | [`PROFILE=adaptive`](#choose-a-tp2-profile) |
+| `scripts/serve.sh tp3 --init-env` | `.env.tp3` | [`tp3.env`](../config/profiles/tp3.env) | [`TP3_MTP=adaptive`](#choose-a-tp3-build) requires a separate export |
+
+`--init-env` creates a commented template (mode `0600`, ignored by Git). It never overwrites your file or starts Docker. Uncomment only the settings you need, one `NAME=value` per line. Use absolute paths or `{repo}` for this checkout. No shell commands or `$HOME` expansion. Comment out a line to inherit future defaults.
+
+**Shell overrides win**, followed by the selected local file, the [shipped profile](../config/profiles/) and the [registry](../scripts/serve_config.py). For example, `PORT=8100 scripts/serve.sh tp3 --print` previews one change without editing `.env.tp3`. Keep TP2 variables out of the shell when switching to TP3. Changes take effect on restart.
+
+`serve.sh` runs `serve_config.py` internally. Don’t source any files. `serve-hybrid.sh` remains a compatibility name for older commands, including implicit TP2. The old four-card and E5 scripts, `load-env.sh` and `example.env` moved to [scripts/legacy/](../scripts/legacy/). Only that launcher reads `.env`.
 
 ### Authentication and trust
 
@@ -38,7 +52,9 @@ mkdir -p "$(dirname "$API_KEY_FILE")"
 (umask 077; set -C; openssl rand -hex 32 > "$API_KEY_FILE")  # first use only
 ```
 
-Both launchers mount the file read-only. The launching user must own it, with no group or other access (`chmod 0600`). Keep one token on one line. Clients send it to the URL you specify. A nonempty `API_KEY` overrides the file **for clients only**. Use [overlay 0069](../patches/sglang/README.md#apply) and rotate keys used with older TP2 builds: startup logs could expose them. The [switch test](../evidence/e71/README.md#switching-recipes) checks log hygiene and unauthenticated rejection.
+Both recipes mount the file read-only. The launching user must own it, with no group or other access (`chmod 0600`). Keep one token on one line. Save only the **path** in `.env.tp2` or `.env.tp3`. `--wait` uses that file automatically. For standalone clients, benchmarks and probes with an explicit `--url`, export `API_KEY_FILE` separately. A nonempty `API_KEY` overrides the file for clients only.
+
+Use [overlay 0069](../patches/sglang/README.md#apply) and rotate keys used with older TP2 builds: startup logs could expose them. The [switch test](../evidence/e71/README.md#switching-recipes) checks log hygiene and unauthenticated rejection.
 
 | Recipe | What you must trust |
 |---|---|
@@ -57,7 +73,9 @@ scripts/tp3.py --core "$CORE_DIR/model.safetensors" --flare "$FLARE" \
 
 The installer hard-links the read-only core and companions into `~/.cache/dsv41-recipe/tp3`. If the export lives on another filesystem, set `TP3_DIR` to an unused absolute path **on that filesystem**, both for installation and launch. Never edit a linked export in place. Use another directory for a different build. The receipt records the image ID, core ID and file hashes. A compatible shape and signature do not prove a different build passed [the same tests](../evidence/e71/README.md).
 
-TP3 binds only to `127.0.0.1`. Both builds use a 218 GiB container limit, hybrid Engram at 112 GiB, 3,840-token chunks and temperature 1 unless the client specifies it. Omit sampler overrides such as `top_p: 0.9` or `top_k: 1`: unsupported values return HTTP 400. For non-thinking requests the shared client field is `reasoning_effort: "none"`.
+The [TP3 profile](../config/profiles/tp3.env) lets you set `TP3_MTP`, `TP3_DIR`, `PORT`, `CONTAINER_NAME`, `SERVED_MODEL_NAME`, `API_KEY_FILE`, `MANIFEST_DIR` and `BIOS_SLOT`. The installer and launcher use the same profile. GPUs `0,1,2`, loopback `127.0.0.1`, four slots, the token limits above, a 218 GiB container limit, 112 GiB hybrid Engram and 3,840-token chunks stay fixed. TP3 rejects TP2 settings such as `PROFILE`, `KT_*` or `DSPARK`.
+
+Both TP3 builds default to temperature 1. Omit sampler overrides such as `top_p: 0.9` or `top_k: 1`: unsupported values return HTTP 400. Send `reasoning_effort: "none"` to disable thinking.
 
 ### Choose a TP3 build
 
@@ -72,15 +90,15 @@ TP3 binds only to `127.0.0.1`. Both builds use a 218 GiB container limit, hybrid
 TP3_MTP=adaptive scripts/tp3.py --core "$PREDICTOR_DIR/model.safetensors" --flare "$FLARE" \
   --trust-store "$TRUST_STORE" --image "$RUNTIME_IMAGE" \
   --seccomp "$HYPERFLARE/selene-manager/deploy/seccomp-io-uring.json"
-TP3_MTP=adaptive scripts/serve-hybrid.sh tp3 --print
+TP3_MTP=adaptive scripts/serve.sh tp3 --print
 
 # Drain any running requests before each switch.
-scripts/stop.sh
-TP3_MTP=adaptive scripts/serve-hybrid.sh tp3 --wait
+scripts/stop.sh tp3
+TP3_MTP=adaptive scripts/serve.sh tp3 --wait
 
 # Restore the greedy-capable target.
-scripts/stop.sh
-scripts/serve-hybrid.sh tp3 --wait
+scripts/stop.sh tp3
+TP3_MTP=off scripts/serve.sh tp3 --wait
 ```
 
 The adaptive install uses `~/.cache/dsv41-recipe/tp3-adaptive`. The launcher checks for at least 96,955 MiB free **on each card**. Our tightest card had only 265 MiB left while serving four full windows. Readiness probes at 0.2. Clients that send zero (including the greedy benchmarks) must use the target instead. Switching takes a restart. `PROFILE=adaptive` selects a different TP2 configuration.
@@ -101,23 +119,17 @@ Start with **`qualified`** for shared use, long prompts or the context ladder. T
 
 ### Preview, switch and verify
 
-From the repo root, preview without starting a container. `DRY_RUN=1` prints the resolved settings. `--print` also shows the complete Docker command.
+`DRY_RUN=1` prints the resolved settings. `--print` also shows the complete Docker command. Switch a running TP2 server after its requests finish:
 
 ```bash
-DRY_RUN=1 bash scripts/serve-hybrid.sh
-PROFILE=adaptive bash scripts/serve-hybrid.sh --print
+PROFILE=adaptive scripts/serve.sh tp2 --print
+scripts/stop.sh tp2
+PROFILE=adaptive scripts/serve.sh tp2 --wait
 ```
 
-After current requests finish, run `bash scripts/stop.sh` **with the old settings**. It removes the serving container and interrupts any remaining requests. Then choose one profile and use the same shell for launch, readiness and benchmarks:
+With systemd, change `Environment=PROFILE=...` in the [unit drop-in](../systemd/dsv41-flash.service.in) and restart the service instead. The unit uses `--wait` once. It refuses a conflicting serve rather than stopping it on startup.
 
-```bash
-export PROFILE=adaptive    # or: export PROFILE=qualified
-bash scripts/serve-hybrid.sh --wait
-```
-
-Both profiles use `http://127.0.0.1:8000/v1` and `dsv41-flash-hybrid` unless overridden. With systemd, change `Environment=PROFILE=...` in the [unit drop-in](../systemd/dsv41-flash.service.in) and restart the service instead. The unit uses `--wait` once. It refuses a conflicting serve rather than stopping it on startup.
-
-`--wait` returns success after the configured model answers, the launcher requests release of the ordinary shard pages and a full chunk plus a tail completes. A failed startup removes only the container this launch created. Clients should wait for the command to succeed: the HTTP port can open earlier. To launch in the background instead, run `bash scripts/serve-hybrid.sh` and then `python3 scripts/wait-ready.py` in the same environment. That standalone check treats a failed prime as a warning unless you add `--strict`.
+The HTTP port can open before `--wait` finishes. A failed readiness check removes only the container this launch created. For background startup, omit `--wait` and run the printed `wait-ready.py` check with the same environment. It checks the existing container.
 
 **What is running now?** A preview describes the next launch. To check the current server, match the container name and ID in the last launch record to a running container, then read `profile=`, `overrides=[...]` and the resolved values. If the IDs differ, the record describes a different server.
 
@@ -132,7 +144,7 @@ Install the [current overlay](../patches/sglang/README.md#apply) for both profil
 
 For `adaptive`, expect `profile=adaptive`, `dspark=1`, `dspark_k=5` and `verify=compact`. The server log should show `DSpark ragged-verify scheduler enabled (mode=compact` and `sps_table=/tmp/compact.json`. The launcher mounts the [cost table](../evidence/e61/compact.json) read-only.
 
-To roll back, stop the server, run `unset PROFILE`, clear any experimental overrides and relaunch. Changing profiles does **not** clear other exported variables. Expect `profile=qualified`, `gpu=219 cpu=165` and `dspark=0`. **`dspark_k=5` alone does not enable drafts.** Don't toggle `DSPARK` to switch profiles: the map, count, draft flag and table must change together. The launcher rejects incompatible adaptive settings rather than falling back silently.
+To roll back, stop TP2, clear experimental overrides in the shell and `.env.tp2`, then run `PROFILE=qualified scripts/serve.sh tp2 --wait`. Expect `profile=qualified`, `gpu=219 cpu=165` and `dspark=0`. **`dspark_k=5` alone does not enable drafts.** Switch profiles rather than toggling `DSPARK`: the map, count, draft flag and table must change together.
 
 ### Settings you can change
 
@@ -152,7 +164,7 @@ Settings below apply at the next start unless marked per request. A successful p
 
 For example, a fresh 9,215-token prompt alone takes two passes. The GPUs stream the host experts for the first 8,192 tokens. The last 1,023 fall just below the cutoff, so the CPU handles those experts. [Lowering the cutoff to 896](../evidence/e60/README.md#which-pacing-decisions-deserve-another-test) changes only the second pass in this example. It doesn't change how many experts stay on each device.
 
-**Context ladder** for `qualified` in a clean shell. Prefix `bash scripts/serve-hybrid.sh` with the overrides in one row, or export them for the session. On `adaptive`, keep the default 262K × 4 allocation, chunk, memory fraction, token pool and graph sizes even for a single agent.
+**Context ladder** for `qualified`. Prefix `scripts/serve.sh tp2 --wait` with the overrides in one row, or put them on separate lines in `.env.tp2`. On `adaptive`, keep the default 262K × 4 allocation, chunk, memory fraction, token pool and graph sizes even for a single agent.
 
 | Per-request limit × slots | Overrides from the default |
 |---|---|
@@ -163,9 +175,9 @@ For example, a fresh 9,215-token prompt alone takes two passes. The GPUs stream 
 
 ## Configuration rules
 
-On TP2, **environment values override the profile, which overrides [registry defaults](../scripts/serve_config.py)**. The launcher checks the result before starting Docker. It rejects invalid values, removed settings, known unsafe combinations and typos in names it owns, such as `KT_*` and `DSPARK*`. An empty `MAX_TOTAL_TOKENS` or `CUDA_GRAPH_BS` delegates sizing to SGLang.
+The launcher checks the [combined settings](#save-local-settings) before starting Docker. It rejects unknown or duplicate file keys, invalid types, removed settings and known unsafe combinations. On TP2 an empty `MAX_TOTAL_TOKENS` or `CUDA_GRAPH_BS` delegates sizing to SGLang.
 
-`PROFILE=developer` permits diagnostic variables, `EXTRA_*` arguments and explicit guard overrides. Setting `ALLOW_UNKNOWN_KNOBS=1` there disables the unknown-name check. Keep these out of measured defaults. A preview cannot prove the settings fit.
+Only the shell can select `PROFILE=developer` or a custom TP2 profile path. `developer` permits diagnostic variables, `EXTRA_*` arguments and explicit guard overrides. Setting `ALLOW_UNKNOWN_KNOBS=1` there disables the unknown-name check. Keep these out of measured defaults. A preview cannot prove the settings fit.
 
 ## Using a cached checkpoint
 
@@ -174,10 +186,9 @@ The launcher expects [1214](../evidence/e51/README.md) at
 `8108c1f477ea07125394e8be834696f6f9b13cfe`. For the same revision in a different cache, set
 `HF_MODEL_DIR` to the Hub repository directory, not its `snapshots` subdirectory.
 
-To roll back to 1017, stop the current server and export the matching path and revision in
-the shell running both the launcher and `wait-ready.py`. The readiness check uses these
-values to release cached pages from the correct shards. The last two variables select the
-1017 numerical references if you run `release-smoke.sh`.
+To roll back to 1017, stop the current server and clear any 1214 overrides in `.env.tp2`.
+Export the matching path and revision so readiness releases the correct shards. The last
+two variables select the 1017 references for `release-smoke.sh`.
 
 ```bash
 unset PROFILE ENGRAM_PACKED_DIR
@@ -185,8 +196,7 @@ export HF_MODEL_DIR=/models_engrams/huggingface/hub/models--deepseek-ai--DeepSee
 export SNAPSHOT=1bae0e1088993b9b82de08f59de5be5a34e42170
 export BASELINE_CORPUS="$PWD/evidence/t1017/nll/baseline"
 export IDENTITY_CORPUS="$BASELINE_CORPUS"
-bash scripts/serve-hybrid.sh
-python3 scripts/wait-ready.py
+scripts/serve.sh tp2 --wait
 ```
 
 The launcher mounts the repository read-only at `/hfm`. For Hub caches that link outside the
@@ -209,18 +219,14 @@ For each launch, use the same environment for the server, readiness and benchmar
 
 ```bash
 export ENGRAM_PACKED_DIR="$HOME/.cache/dsv41-recipe/engram-1214-v1"
-bash scripts/serve-hybrid.sh --wait
+scripts/serve.sh tp2 --wait
 ```
 
-The builder checks both source hashes and reads back both outputs before publishing the directory. Launch checks the layout and local file identities without hashing hundreds of GiB again. To audit all bytes, run `python3 scripts/packed_engram.py verify "$ENGRAM_PACKED_DIR"`. A missing or stale cache stops launch. Build into a new directory or **stop the server, run `unset ENGRAM_PACKED_DIR` and relaunch** to read the original files.
+The builder checks both source hashes and reads back both outputs before publishing the directory. Launch checks the layout and local file identities without hashing hundreds of GiB again. To audit all bytes, run `python3 scripts/packed_engram.py verify "$ENGRAM_PACKED_DIR"`. A missing or stale cache stops launch. Build into a new directory or clear `ENGRAM_PACKED_DIR` in both shell and `.env.tp2`, then restart to read the original files.
 
-## Save local TP2 settings
+## Custom TP2 profiles and cache experiments
 
-Copy [`qualified.env`](../config/profiles/qualified.env) outside the checkout. Edit existing `NAME=value` lines, set `export PROFILE="$HOME/my-tp2.env"` to your copy and preview it. Use literal paths or `{repo}` for the repository root. The parser does not run shell commands or expand `$HOME` inside the file. It rejects duplicate or unknown keys and nested `PROFILE` settings. A file named `developer.env` has developer privileges.
-
-Recheck your copy after upgrades. The manifest and `resolved:` line list **environment overrides**. `overrides=[]` does not mean a custom file matches the shipped profile. `python3 scripts/serve_config.py check-profiles` checks the shipped files only.
-
-**Neither recipe reads `.env`.** That file belongs to the legacy `scripts/serve.sh` launcher. Putting a key path there leaves this server unauthenticated. Export settings or use a [systemd drop-in](../systemd/dsv41-flash.service.in). Keep the same environment for readiness, benchmarks and shutdown. On TP2, `python3 scripts/serve_config.py endpoint` shows the URL, model and container.
+Use [`.env.tp2`](#save-local-settings) for everyday overrides. For a separate experiment, copy [`qualified.env`](../config/profiles/qualified.env) outside the checkout and preview with `PROFILE="$HOME/my-tp2.env" scripts/serve.sh tp2 --print`. The copy replaces the shipped profile, so `.env.tp2` settings still override it. A file named `developer.env` has developer privileges. Recheck custom copies after upgrades: `overrides=[]` compares against the selected file, not the shipped defaults.
 
 For cache experiments, `wait-ready.py --keep-shard-cache` keeps the 46 ordinary shards cached and `--no-prime` skips the long prompt. `KERNEL_CACHE_DIR` persists compiled kernels separately. Row caching, admission prefetch and live mask logging need [experimental overlays](../evidence/e53/). Confirm hits or log records before timing.
 
@@ -232,13 +238,13 @@ The TP2 registry sends `server-arg` settings to SGLang, `container-env` into Doc
 | knob | type | default | sink | doc | evidence |
 |---|---|---|---|---|---|
 | `PROFILE` | str | `qualified` | launcher | Profile file to load under the environment: a name -> config/profiles/<name>.env, or a path. `qualified` = drafts off and context ladder. `adaptive` = Flash-1214 TP2 compact DSpark at 262K x 4. `developer` = qualified settings with permission for diagnostics, EXTRA_* and unsafe knobs. | config/profiles/ |
-| `PROFILE_OVERRIDES` | str | `""` | launcher | Derived, not settable: the knobs the environment set on top of the profile, in registry order (what the `resolved:` line prints as overrides=[...] and the launch manifest records). |  |
+| `PROFILE_OVERRIDES` | str | `""` | launcher | Derived: names set by the local file or shell, recorded in the launch manifest. |  |
 | `IMAGE` | str | `dsv41-kt:recipe` | launcher | Image built by config/Dockerfile.dsv41-kt (dev-dsv41 + pruned kt-kernel). |  |
 | `TP_GPU_IDS` | str | `0,1` | launcher | Two ascending host nvidia-smi indices (e.g. 0,2). Docker exposes only this pair to TP2. Check PCI bus IDs after a hardware change. Release smoke takes the pair from the launch manifest. | evidence/e49/ |
-| `CONTAINER_NAME` | str | `dsv41-kt` | launcher | docker container name; `docker rm -f` it to stop. |  |
+| `CONTAINER_NAME` | str | `dsv41-kt` | launcher | Both recipes share this name by default. Stop the running recipe with `scripts/stop.sh tp2` or `scripts/stop.sh tp3`. |  |
 | `SERVED_MODEL_NAME` | str | `dsv41-flash-hybrid` | server-arg | Name the OpenAI-compatible API serves. |  |
 | `BIND_ADDRESS` | str | `127.0.0.1` | launcher | Host interface. Empty selects loopback. Other interfaces require `API_KEY_FILE` unless `PROFILE=developer`. |  |
-| `API_KEY_FILE` | str | `""` | launcher | Path to a private file you own (`chmod 0600`) containing one bearer token. The launcher mounts it read-only. The probes read the same file. See [authentication](#authentication-and-trust). |  |
+| `API_KEY_FILE` | str | `""` | launcher | Path to a private file you own (`chmod 0600`) containing one bearer token. The launcher mounts it read-only. Export the path for standalone clients. See [authentication](#authentication-and-trust). |  |
 | `PORT` | int | `8000` | launcher | Host port mapped to the container's 30000. |  |
 | `HF_MODEL_DIR` | str | `derived` | launcher | Hub model directory under ~/.cache/huggingface/hub, mounted read-only at /hfm. Set both HF_MODEL_DIR and SNAPSHOT to use another checkpoint. |  |
 | `SNAPSHOT` | str | `8108c1f477ea07125394e8be834696f6f9b13cfe` | launcher | Checkpoint snapshot under HF_MODEL_DIR/snapshots. | PROVENANCE.md, evidence/e52/ |

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Experiment E1: host DRAM copy bandwidth, standard library only."""
+"""Legacy E1 DRAM copy probe. Use bench-dram-suite.py for E25 read bandwidth."""
 from __future__ import annotations
 
 import argparse

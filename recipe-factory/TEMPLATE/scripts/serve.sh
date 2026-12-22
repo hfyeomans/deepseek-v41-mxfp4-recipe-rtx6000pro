@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Serve launcher template for a new recipe. Pattern lifted from the reference recipe's
-# scripts/serve-hybrid.sh: the launcher carries NO ${VAR:-default} lines of its own — it evals the
-# typed registry (serve_config.py), which resolves, validates and guards every knob, and prints the
-# one resolved: line that names the configuration. DRY_RUN=1 / --print probe without launching.
+# Template based on scripts/serve.sh tp2. Keep defaults and validation in serve_config.py.
+# DRY_RUN=1 / --print probe without launching.
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 

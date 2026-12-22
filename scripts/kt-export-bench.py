@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""E22a: how fast can kt-kernel hand its CPU-resident MXFP4 experts to the GPUs?"""
+"""Legacy E22a CPU expert transfer benchmark. Defaults to the old 208-GPU-expert layout."""
 
 from __future__ import annotations
 

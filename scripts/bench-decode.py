@@ -80,7 +80,7 @@ def one_run(url: str, model: str, concurrency: int, max_tokens: int, seed: int, 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--url", default="http://127.0.0.1:8010")
+    ap.add_argument("--url", default="http://127.0.0.1:8000")
     ap.add_argument("--model", default=None)
     ap.add_argument("--concurrency", default="1,2,4,8")
     ap.add_argument("--max-tokens", type=int, default=256)

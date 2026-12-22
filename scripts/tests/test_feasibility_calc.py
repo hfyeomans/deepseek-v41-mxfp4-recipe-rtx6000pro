@@ -8,16 +8,17 @@ import subprocess
 import sys
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-EVIDENCE = HERE.parent / "evidence" / "budget-upstream-bf16fp8.json"
-spec = importlib.util.spec_from_file_location("calc", HERE / "feasibility-calc.py")
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts/feasibility-calc.py"
+EVIDENCE = ROOT / "evidence/budget-upstream-bf16fp8.json"
+spec = importlib.util.spec_from_file_location("calc", SCRIPT)
 calc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(calc)
 GIB = 2**30
 
 
 def run(*args: str) -> tuple[int, dict]:
-    p = subprocess.run([sys.executable, str(HERE / "feasibility-calc.py"), str(EVIDENCE), "--json", *args], capture_output=True, text=True)
+    p = subprocess.run([sys.executable, SCRIPT, EVIDENCE, "--json", *args], capture_output=True, text=True)
     return p.returncode, json.loads(p.stdout)
 
 
@@ -109,7 +110,7 @@ def test_split_ceiling_sums_bandwidths_not_times():
 
 
 def test_bad_gpu_list_is_an_input_error():
-    p = subprocess.run([sys.executable, str(HERE / "feasibility-calc.py"), str(EVIDENCE), "--gpus", "2,x"], capture_output=True, text=True)
+    p = subprocess.run([sys.executable, SCRIPT, EVIDENCE, "--gpus", "2,x"], capture_output=True, text=True)
     assert p.returncode == 2 and "--gpus" in p.stderr
 
 

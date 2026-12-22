@@ -1,8 +1,10 @@
 # Current architecture of the V4.1-Flash hybrid, and the Engram placement decision
 
+**Historical TP2 snapshot, September 2026.** See [current TP2 and TP3 settings](../CONFIG.md) for the serving recipes.
+
 > **Update 2026-09-23 (E28):** expert placement moved from 208 GPU / 176 CPU experts per layer to **226 / 158**, with the KV pool capped at 147,456 tokens (`--max-total-tokens`; ≈ 0.6 GB/card instead of 3.3) and `MEM_FRACTION_STATIC=0.96`. The diagram and RAM table below carry the new numbers; prose that says "176 CPU experts" describes the E19–E26 configuration and its measurements. C1 is now 41.2 summed / 36.1 wall tok/s (BENCHMARKS "E28").
 
-Written 2026-09-22. §1 describes what `scripts/serve-hybrid.sh` actually runs today (overlay `dsv41-kt-hybrid` at `95f2fe3d`, image `dsv41-kt:recipe`), so that later changes can be diffed against it. §2 records the Engram decision (T3.12) with its measurements and RAM accounting. Labels per [README.md](README.md).
+Written 2026-09-22. §1 describes the `scripts/serve-hybrid.sh` launch at the time (overlay `dsv41-kt-hybrid` at `95f2fe3d`, image `dsv41-kt:recipe`). §2 records the Engram decision (T3.12) with its measurements and RAM accounting. Labels per [README.md](README.md).
 
 ## 1. Current architecture
 

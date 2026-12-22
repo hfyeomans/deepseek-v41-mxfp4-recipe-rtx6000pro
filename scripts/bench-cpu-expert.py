@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Experiment E6 stage 0: can this CPU compute the DRAM-resident routed experts
-of the 2-GPU three-tier layout fast enough? GPU-free; needs torch (run inside
-any torch-bearing image on this host *without* --gpus).
+"""Legacy E6 stage 0: synthetic CPU proxy, not the KT expert kernel.
+Run in a PyTorch image without --gpus.
 
 Synthetic DeepSeek-V4.1-Flash expert: gate+up [2*2304, 5120] and down
 [5120, 2304], 35.4 M parameters. A pool of --pool experts (default 256, well

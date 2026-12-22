@@ -1,6 +1,6 @@
 # Research notes — index
 
-Durable write-ups of design discussions that happened in Amp threads rather than in experiments. They preserve the numbers, tables, diagrams, assumptions and decision criteria so nothing lives only in a chat log. Written 2026-09-22 from the recipe repository's evidence plus the discussion thread; where a thread figure could not be matched to a file under `evidence/` it is labelled accordingly.
+These notes describe the hardware, builds and open questions at the time of each study. For current TP2 and TP3 defaults, see the [setup guide](../../README.md) and [configuration reference](../CONFIG.md).
 
 Every number in these notes carries one of five labels:
 

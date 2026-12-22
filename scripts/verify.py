@@ -19,7 +19,7 @@ PROMPT_MIN_FRACTION = 0.95
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--url", default="http://127.0.0.1:8010")
+    ap.add_argument("--url", default="http://127.0.0.1:8000")
     ap.add_argument("--model", default=None)
     ap.add_argument("--context", type=int, default=262144, help="needle prompt size in tokens (approximate; server usage is recorded)")
     ap.add_argument("--needles", type=int, default=6, help=f"1..{len(NEEDLE_DEPTHS)} records at fixed depths")

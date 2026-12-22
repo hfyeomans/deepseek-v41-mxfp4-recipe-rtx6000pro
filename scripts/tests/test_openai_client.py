@@ -15,7 +15,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+SCRIPTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS))
 from openai_client import StreamResult, auth_headers, chat_stream  # noqa: E402
 
 RECEIVED: list[dict] = []
@@ -70,8 +71,18 @@ def test_stream_parsing_and_request_shape():
     assert body["min_tokens"] == 8 and body["max_tokens"] == 8
 
 
+def test_probes_use_recipe_endpoint_by_default():
+    for name in ("verify.py", "bench-decode.py", "bench-prefill.py"):
+        with patch.object(sys, "argv", [name]), patch("openai_client.get_json", side_effect=StopIteration) as get:
+            try:
+                runpy.run_path(str(SCRIPTS / name))["main"]()
+            except StopIteration:
+                pass
+            get.assert_called_once_with("http://127.0.0.1:8000/v1/models")
+
+
 def test_decode_gaps_exclude_ttft_and_usage():
-    bench = runpy.run_path(str(Path(__file__).with_name("bench-decode.py")))
+    bench = runpy.run_path(str(SCRIPTS / "bench-decode.py"))
     with HTTPServer(("127.0.0.1", 0), Handler) as srv:
         thread = threading.Thread(target=srv.serve_forever, daemon=True)
         thread.start()
@@ -89,7 +100,7 @@ def test_tp3_first_packet_is_neither_first_read_nor_first_text():
     times = [ms * 1_000_000 for ms in (1000, 1009, 1009, 1025, 1038, 1040)]
     with patch("http.client.HTTPConnection") as http, patch("time.perf_counter_ns", side_effect=times), \
             patch("time.time_ns", side_effect=[12_000_000_000, 12_009_000_000]):
-        bench = runpy.run_path(str(Path(__file__).with_name("bench-tp3-stream.py")))
+        bench = runpy.run_path(str(SCRIPTS / "bench-tp3-stream.py"))
         conn = http.return_value
         cmsg = (socket.SOL_SOCKET, bench["SO_TIMESTAMPNS_NEW"], struct.pack("=qq", 12, 2_000_000))
         conn.sock.recvmsg.return_value = (b"H", [cmsg], 0, None)
@@ -151,9 +162,9 @@ def test_teacher_forcing_authenticates_generate_and_both_cache_methods():
         try:
             with patch.object(sys, "argv", args + ["--corpus-json-dir", tmp, "--fresh-random", "0",
                                                     "--k0", "3", "--ext-count", "1"]):
-                runpy.run_path(str(Path(__file__).with_name("tf-score.py")), run_name="__main__")
+                runpy.run_path(str(SCRIPTS / "tf-score.py"), run_name="__main__")
             with patch.object(sys, "argv", args + ["--flush-cache", "--long-tokens", "0"]), patch("time.sleep"):
-                assert runpy.run_path(str(Path(__file__).with_name("spec-consistency.py")))["main"]() == 0
+                assert runpy.run_path(str(SCRIPTS / "spec-consistency.py"))["main"]() == 0
         finally:
             srv.shutdown()
     generate = ("POST", "/generate", "Bearer test-probe")
@@ -175,6 +186,7 @@ def test_decode_tps_uses_usage_and_excludes_ttft():
 
 if __name__ == "__main__":
     for fn in (test_stream_parsing_and_request_shape, test_api_key_file_sets_bearer_on_every_request,
+               test_probes_use_recipe_endpoint_by_default,
                test_teacher_forcing_authenticates_generate_and_both_cache_methods,
                test_decode_tps_uses_usage_and_excludes_ttft, test_decode_gaps_exclude_ttft_and_usage,
                test_tp3_first_packet_is_neither_first_read_nor_first_text):

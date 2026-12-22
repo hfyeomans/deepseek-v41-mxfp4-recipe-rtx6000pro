@@ -3,7 +3,7 @@
 
 Run against a serve launched with the injection hook armed, e.g.
 
-    KT_NAN_INJECT=row=1,bs=4,step=3,layer=20 bash scripts/serve-hybrid.sh
+    PROFILE=developer KT_NAN_INJECT=row=1,bs=4,step=3,layer=20 scripts/serve.sh tp2
 
 The hook (overlay kt_nan_inject.py) adds NaN to row 1's hidden state after MoE
 layer 20 on rank 0's third bs=4 decode replay. This script then:
